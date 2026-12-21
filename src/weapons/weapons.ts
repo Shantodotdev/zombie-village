@@ -166,6 +166,48 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     tipTop = b.tipTop;
     tipBot = b.tipBot;
   }
+  // the limbs flex with the draw (same curve in the shader and for the string ends)
+  const flex = { value: 0 };
+  const TIP_BACK = 0.085;
+  const flexTip = (tip: THREE.Vector3, out: THREE.Vector3) =>
+    out.set(
+      tip.x,
+      tip.y * (1 - 0.05 * flex.value),
+      tip.z + TIP_BACK * flex.value,
+    );
+  if (bowGlb) {
+    bowRoot.updateMatrixWorld(true);
+    const toBow = bowRoot.matrixWorld.clone().invert();
+    bowGlb.obj.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+      const m = toBow.clone().multiply(mesh.matrixWorld);
+      const mat = mesh.material.clone();
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uFlex = flex;
+        sh.uniforms.uToBow = { value: m };
+        sh.uniforms.uFromBow = { value: m.clone().invert() };
+        sh.vertexShader = sh.vertexShader
+          .replace(
+            "#include <common>",
+            "#include <common>\nuniform float uFlex;\nuniform mat4 uToBow;\nuniform mat4 uFromBow;",
+          )
+          .replace(
+            "#include <begin_vertex>",
+            `#include <begin_vertex>
+            {
+              vec3 b = (uToBow * vec4(transformed, 1.0)).xyz;
+              float t = clamp((abs(b.y) - 0.07) / ${(tipTop.y - 0.07).toFixed(4)}, 0.0, 1.1);
+              b.z += ${TIP_BACK.toFixed(4)} * uFlex * t * t;
+              b.y *= 1.0 - 0.05 * uFlex * t;
+              transformed = (uFromBow * vec4(b, 1.0)).xyz;
+            }`,
+          );
+      };
+      mat.customProgramCacheKey = () => "bow-flex";
+      mesh.material = mat;
+    });
+  }
   const stringMat = new THREE.MeshStandardMaterial({
     color: 0x756850,
     roughness: 0.9,
@@ -178,19 +220,6 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
 
   const arrowVM = makeArrow();
   lift(arrowVM);
-  // the pale fletching glares this close to the eye: dim the held arrow
-  arrowVM.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) return;
-    const dim = (mat: THREE.Material) => {
-      const c = mat.clone() as THREE.MeshStandardMaterial;
-      c.color?.multiplyScalar(0.5);
-      return c;
-    };
-    m.material = Array.isArray(m.material)
-      ? m.material.map(dim)
-      : dim(m.material);
-  });
   bowRoot.add(arrowVM);
   // where the arrow rests (bow frame), and where the left fist closes
   const rest = bowGlb
@@ -938,9 +967,10 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
         : 0;
     const nockZ =
       tipTop.z + (nocked ? pullVis * MAX_PULL : 0) + (nocked ? 0 : osc * 0.35);
-    v1.set(tipTop.x, tipTop.y, tipTop.z);
+    flex.value = nocked ? pullVis : osc;
+    flexTip(tipTop, v1);
     v2.set(0, nocked ? rest.y : 0, nockZ);
-    v3.set(tipBot.x, tipBot.y, tipBot.z);
+    flexTip(tipBot, v3);
     span(strUp, v2, v1);
     span(strDn, v2, v3);
     strUp.scale.x = strUp.scale.z = strDn.scale.x = strDn.scale.z = 1;

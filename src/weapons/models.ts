@@ -329,6 +329,33 @@ function order(size: THREE.Vector3): number[] {
 }
 
 /**
+ * models/weapons/*.glb (tools/weapons/build_weapons.py) are authored at their final
+ * size in the frame the game uses, so nothing has to be measured or turned.
+ * Null when the file is missing: the older CC0 models take over.
+ */
+async function loadOwn(
+  ctx: GameContext,
+  name: string,
+): Promise<THREE.Object3D | null> {
+  try {
+    const gltf = await ctx.assets.gltf(`models/weapons/${name}.glb`);
+    const obj = gltf.scene.clone(true);
+    obj.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mat = m.material as THREE.MeshStandardMaterial;
+      // seen along their length: keep the grain and the thread sharp
+      for (const t of [mat.map, mat.normalMap, mat.roughnessMap])
+        if (t) t.anisotropy = 8;
+    });
+    lift(obj);
+    return obj;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Long-thin tools (arrow, knife): length axis -> Z with the tip toward -Z.
  * `tipAtOrigin`: shift so the tip sits at the origin; otherwise the tail end is at z=tailZ.
  */
@@ -338,6 +365,8 @@ export async function loadLongModel(
   length: number,
   mode: "arrow" | "knife",
 ): Promise<THREE.Object3D | null> {
+  const own = await loadOwn(ctx, mode);
+  if (own) return own;
   try {
     const gltf = await ctx.assets.gltf("models/" + file);
     const obj = gltf.scene.clone(true);
@@ -391,10 +420,34 @@ export interface BowModel {
   shelf: THREE.Vector3;
 }
 
+/** Fixed points of models/weapons/bow.glb; the same as those of the older bow. */
+const OWN_BOW = {
+  gripZ: 0.01545,
+  tipY: 0.4432,
+  tipZ: 0.11855,
+  shelfX: -0.0134,
+  shelfY: 0.05646,
+};
+
 export async function loadBowModel(
   ctx: GameContext,
   height: number,
 ): Promise<BowModel | null> {
+  const own = await loadOwn(ctx, "bow");
+  if (own) {
+    const wrap = new THREE.Group();
+    wrap.add(own);
+    const k = height / 0.9; // authored 0.9 m tall, grip centre at the origin
+    own.scale.setScalar(k);
+    own.position.z = OWN_BOW.gripZ;
+    return {
+      obj: wrap,
+      tipTop: new THREE.Vector3(0, OWN_BOW.tipY * k, OWN_BOW.tipZ),
+      tipBot: new THREE.Vector3(0, -OWN_BOW.tipY * k, OWN_BOW.tipZ),
+      grip: new THREE.Vector3(0, 0, OWN_BOW.gripZ),
+      shelf: new THREE.Vector3(OWN_BOW.shelfX, OWN_BOW.shelfY, OWN_BOW.gripZ),
+    };
+  }
   try {
     const gltf = await ctx.assets.gltf("models/bow.glb");
     const obj = gltf.scene.clone(true);

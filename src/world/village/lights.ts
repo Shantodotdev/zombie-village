@@ -3,12 +3,19 @@ import type { GameContext, System } from "../../core/types";
 import type { LanternSpot } from "./houses";
 import type { Mats } from "./util";
 
+// A lamp is not a point: without this, whatever is within a hand of one burns out to white.
+THREE.ShaderChunk.lights_pars_begin =
+  THREE.ShaderChunk.lights_pars_begin.replace(
+    "max( pow( lightDistance, decayExponent ), 0.01 )",
+    "( pow( lightDistance, decayExponent ) + 1.1 )",
+  );
+
 /** Tuning knobs for the night lighting. */
 export const NIGHT = {
   maxPointLights: 6,
   lightColor: 0xffa45c,
   /** candela */
-  lightIntensity: 22,
+  lightIntensity: 25,
   lightDistance: 17,
   haloSize: 0.85,
   windowGlow: 1.7,
