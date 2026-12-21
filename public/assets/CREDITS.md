@@ -41,6 +41,7 @@ Processed (decimated, re-packed foliage cards, merged, resized) by `tools/assets
 
 ## Own work (CC0 1.0)
 
+- `models/arms/`: first-person arms from the MPFB / MakeHuman base mesh (CC0), posed and textured by `tools/weapons/`.
 - `models/bow.glb`, `models/arrow.glb`: modelled in Blender by `tools/assets/model_weapons.py`, with procedural textures from `tools/assets/texgen.py`.
 - `textures/plowed_field/{diff,nor,arm}.jpg`, `textures/water_ripples/nor.jpg`: tileable procedural textures from `tools/assets/gen_textures.py` (ambientCG was unreachable from the build machine).
 

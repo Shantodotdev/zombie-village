@@ -5,7 +5,7 @@ import type { GameContext } from "../core/types";
 export const ARROW_LEN = 0.62;
 export const BOW_HALF = 0.45;
 
-/** Tint so the view-models never go fully black at night (moonlight only). */
+/** View-model setup: always drawn, no shadows, lit only by the scene (no glow). */
 export function lift(root: THREE.Object3D): void {
   root.traverse((o) => {
     const m = o as THREE.Mesh;
@@ -13,17 +13,6 @@ export function lift(root: THREE.Object3D): void {
     m.frustumCulled = false;
     m.castShadow = false;
     m.receiveShadow = false;
-    const mats = Array.isArray(m.material) ? m.material : [m.material];
-    for (const mat of mats) {
-      const s = mat as THREE.MeshStandardMaterial;
-      if (s.isMeshStandardMaterial && s.emissive) {
-        s.emissive.setRGB(0.055, 0.045, 0.036);
-        if (s.map) {
-          s.emissiveMap = s.map;
-          s.emissive.setRGB(0.09, 0.09, 0.09);
-        }
-      }
-    }
   });
 }
 
@@ -397,6 +386,9 @@ export interface BowModel {
   obj: THREE.Object3D;
   tipTop: THREE.Vector3;
   tipBot: THREE.Vector3;
+  /** Grip centre and arrow shelf, local to `obj`. */
+  grip: THREE.Vector3;
+  shelf: THREE.Vector3;
 }
 
 export async function loadBowModel(
@@ -439,12 +431,18 @@ export async function loadBowModel(
     const wrap = new THREE.Group();
     wrap.add(outer);
     lift(wrap);
+    wrap.updateMatrixWorld(true);
+    // points from manifest.json, in the model's own frame
+    const grip = obj.localToWorld(new THREE.Vector3(0, 0, 0));
+    const shelf = obj.localToWorld(new THREE.Vector3(-0.024, 0.092, 0));
     const half = height / 2;
     const tz = box.max.z - box.min.z - 0.01;
     return {
       obj: wrap,
       tipTop: new THREE.Vector3(0, half * 0.985, tz),
       tipBot: new THREE.Vector3(0, -half * 0.985, tz),
+      grip,
+      shelf,
     };
   } catch {
     return null;

@@ -4,6 +4,7 @@ import { BOW, KNIFE } from "../core/config";
 import { playerStatus as ps, weaponStatus as ws } from "../player/status";
 import { sfx } from "../player/audio";
 import { SolidIndex } from "./solids";
+import { loadArms, placeArm } from "./arms";
 import {
   ARROW_LEN,
   BOW_HALF,
@@ -110,11 +111,12 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     ctx.terrain ? ctx.terrain.heightAt(x, z) : -1e9;
 
   // ------------------------------------------------------------ models
-  const [woodMat, arrowGlb, knifeGlb, bowGlb] = await Promise.all([
+  const [woodMat, arrowGlb, knifeGlb, bowGlb, arms] = await Promise.all([
     makeWoodMaterial(ctx),
     loadLongModel(ctx, "arrow.glb", ARROW_LEN, "arrow"),
     loadLongModel(ctx, "fish_knife.glb", 0.3, "knife"),
     loadBowModel(ctx, BOW_HALF * 2),
+    loadArms(ctx),
   ]);
 
   const arrowProto: THREE.Object3D = arrowGlb ?? buildArrowProcedural();
@@ -129,37 +131,6 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
   const vm = new THREE.Group();
   vm.name = "viewmodel";
   cam.add(vm);
-
-  // sleeves / skin
-  const sleeveMat = new THREE.MeshStandardMaterial({
-    color: 0x2e2b25,
-    roughness: 0.95,
-    emissive: new THREE.Color(0.012, 0.012, 0.01),
-  });
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: 0x3b2a1d,
-    roughness: 0.62,
-    emissive: new THREE.Color(0.015, 0.01, 0.007),
-  });
-  const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 10);
-  const makeSleeve = (r: number) => {
-    const m = new THREE.Mesh(cylGeo, sleeveMat);
-    m.userData.r = r;
-    m.frustumCulled = false;
-    return m;
-  };
-  const sleeveSpan = (m: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3) => {
-    span(m, a, b);
-    const r = m.userData.r as number;
-    m.scale.x = m.scale.z = r;
-  };
-  const handGeo = new THREE.SphereGeometry(1, 12, 10);
-  const makeHand = (sx: number, sy: number, sz: number) => {
-    const m = new THREE.Mesh(handGeo, skinMat);
-    m.scale.set(sx, sy, sz);
-    m.frustumCulled = false;
-    return m;
-  };
 
   // ============================================================ BOW view-model
   const bowRoot = new THREE.Group();
@@ -178,9 +149,8 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     tipBot = b.tipBot;
   }
   const stringMat = new THREE.MeshStandardMaterial({
-    color: 0xd8cdb4,
+    color: 0x756850,
     roughness: 0.9,
-    emissive: new THREE.Color(0.08, 0.075, 0.06),
   });
   const strGeo = new THREE.CylinderGeometry(0.0016, 0.0016, 1, 5);
   const strUp = new THREE.Mesh(strGeo, stringMat);
@@ -190,12 +160,26 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
 
   const arrowVM = makeArrow();
   lift(arrowVM);
+  // the pale fletching glares this close to the eye: dim the held arrow
+  arrowVM.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const dim = (mat: THREE.Material) => {
+      const c = mat.clone() as THREE.MeshStandardMaterial;
+      c.color?.multiplyScalar(0.5);
+      return c;
+    };
+    m.material = Array.isArray(m.material)
+      ? m.material.map(dim)
+      : dim(m.material);
+  });
   bowRoot.add(arrowVM);
-  const handL = makeHand(0.034, 0.04, 0.045);
-  const handR = makeHand(0.03, 0.026, 0.045);
-  const sleeveL = makeSleeve(0.036);
-  const sleeveR = makeSleeve(0.036);
-  bowRoot.add(handL, handR, sleeveL, sleeveR);
+  // where the arrow rests (bow frame), and where the left fist closes
+  const rest = bowGlb
+    ? new THREE.Vector3(bowGlb.shelf.x, bowGlb.shelf.y + 0.004, bowGlb.grip.z)
+    : new THREE.Vector3(-0.016, 0.04, 0);
+  const gripAt = new THREE.Vector3(0, -0.018, bowGlb ? bowGlb.grip.z : 0);
+  vm.add(arms.grip.mesh, arms.draw.mesh);
 
   // ============================================================ KNIFE view-model
   const knifeRoot = new THREE.Group();
@@ -205,18 +189,20 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
   const knifeMesh = knifeGlb ?? buildKnifeProcedural();
   lift(knifeMesh);
   knifeInner.add(knifeMesh);
-  const kHand = makeHand(0.034, 0.036, 0.05);
-  kHand.position.set(0, -0.004, 0.06);
-  const kSleeve = makeSleeve(0.038);
-  knifeInner.add(kHand, kSleeve);
-  // Primitive hands read as toy-like; hide them until real first-person arms exist.
-  for (const m of [handL, handR, sleeveL, sleeveR, kHand, kSleeve])
-    m.visible = false;
-  {
-    const a = new THREE.Vector3(0, -0.01, 0.09);
-    const b = new THREE.Vector3(0.05, -0.2, 0.5);
-    sleeveSpan(kSleeve, a, b);
-  }
+  // the knife sits in the fist: blade (-Z) out of the index side (+Y)
+  knifeRoot.add(arms.knife.mesh);
+  const KNIFE_GRIP = 0.075; // handle centre, along the knife's +Z
+  knifeInner.quaternion.setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, -1, 0),
+    ),
+  );
+  knifeInner.position
+    .set(0, 0, -KNIFE_GRIP)
+    .applyQuaternion(knifeInner.quaternion);
+  arms.knife.mesh.add(knifeInner);
 
   // ============================================================ state
   let weapon: WeaponName = "bow";
@@ -741,41 +727,15 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     const nockZ =
       tipTop.z + (nocked ? pullVis * MAX_PULL : 0) + (nocked ? 0 : osc * 0.35);
     v1.set(tipTop.x, tipTop.y, tipTop.z);
-    v2.set(0, 0, nockZ);
+    v2.set(0, nocked ? rest.y : 0, nockZ);
     v3.set(tipBot.x, tipBot.y, tipBot.z);
     span(strUp, v2, v1);
     span(strDn, v2, v3);
     strUp.scale.x = strUp.scale.z = strDn.scale.x = strDn.scale.z = 1;
 
-    arrowVM.visible = nocked;
-    arrowVM.position.set(
-      0,
-      0.02 - (1 - smooth(renockT)) * 0.03,
-      nockZ - ARROW_LEN,
-    );
-    arrowVM.scale.setScalar(1);
-
-    // hands
-    const gripZ = 0.035;
-    handL.position.set(0.004, -0.012, gripZ);
-    v1.set(-0.1, -0.42, 0.62);
-    v2.set(0.004, -0.02, gripZ + 0.02);
-    sleeveSpan(sleeveL, v2, v1);
-    const hz = nockZ + 0.034;
-    const handTarget = nocked ? 1 : 0;
-    handR.position.set(
-      0.012 + (1 - handTarget) * 0.06,
-      -0.006 - (1 - handTarget) * 0.12,
-      hz + (1 - handTarget) * 0.12,
-    );
-    v1.set(0.34, -0.45, 0.7);
-    v2.copy(handR.position);
-    v2.z += 0.02;
-    sleeveSpan(sleeveR, v2, v1);
-
     // ---- pose of the whole bow in camera space
-    const hip = { x: -0.15, y: -0.22, z: -0.55, ry: 0.55, rz: -0.42, rx: 0.08 };
-    const aim = { x: -0.045, y: -0.075, z: -0.47, ry: 0.0, rz: 0.0, rx: 0.0 };
+    const hip = { x: -0.3, y: -0.25, z: -0.58, ry: -0.06, rz: 0.34, rx: -0.04 };
+    const aim = aimPose;
     const e = smooth(aimBlend);
     let px = hip.x + (aim.x - hip.x) * e;
     let py = hip.y + (aim.y - hip.y) * e;
@@ -829,7 +789,72 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
 
     bowRoot.position.set(px, py, pz);
     bowRoot.rotation.set(rx, ry, rz);
+    poseHands(nockZ);
   }
+
+  // Full draw: the nock is anchored under the right eye and the arrow points
+  // at the crosshair.
+  const aimPose = (() => {
+    const anchor = new THREE.Vector3(0.12, -0.125, -0.26);
+    const nock = new THREE.Vector3(0, rest.y, tipTop.z + MAX_PULL);
+    const local = rest.clone().sub(nock).normalize();
+    const dir = new THREE.Vector3(0, 0, -20).sub(anchor).normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(local, dir);
+    q.premultiply(new THREE.Quaternion().setFromAxisAngle(dir, 0.14));
+    const pos = anchor.clone().sub(nock.applyQuaternion(q));
+    const r = new THREE.Euler().setFromQuaternion(q);
+    return { x: pos.x, y: pos.y, z: pos.z, rx: r.x, ry: r.y, rz: r.z };
+  })();
+
+  const nockP = new THREE.Vector3();
+  const handP = new THREE.Vector3();
+  const axisP = new THREE.Vector3();
+  const elbowP = new THREE.Vector3();
+  const away = new THREE.Vector3();
+  const releaseP = new THREE.Vector3();
+  function poseHands(nockZ: number) {
+    const q = bowRoot.quaternion;
+    const e = smooth(aimBlend);
+    axisP.set(0, 1, 0).applyQuaternion(q);
+
+    // left fist round the grip
+    handP.copy(gripAt).applyQuaternion(q).add(bowRoot.position);
+    elbowP.set(-0.36, -0.52, -0.22);
+    placeArm(arms.grip, handP, axisP, elbowP);
+    const sw = switchOffset("bow");
+    arms.grip.mesh.visible = bowRoot.visible;
+
+    // right hand: on the string, or off to the quiver for the next arrow
+    let fetch: number;
+    if (nocked) fetch = 1 - smooth(renockT);
+    else fetch = smooth(clamp01((twangT - 0.06) / 0.18));
+    // at rest the hand stays below the view; it comes up with the draw
+    let gone = fetch;
+    if (nocked) gone = Math.max(fetch, 1 - smooth(clamp01(aimBlend * 1.7)));
+    nockP.set(0, rest.y, nockZ).applyQuaternion(q).add(bowRoot.position);
+    // follow-through: after the release the hand stays where it let go (at the
+    // cheek), not riding the bow, then drops for the next arrow
+    if (nocked) releaseP.copy(nockP);
+    else nockP.copy(releaseP);
+    away.set(0.1, -0.34, 0.02);
+    handP.copy(nockP).addScaledVector(away, gone);
+    elbowP.set(0.4, -0.6, -0.22);
+    elbowP.y += sw * -0.4;
+    placeArm(arms.draw, handP, axisP, elbowP);
+    arms.draw.mesh.visible = bowRoot.visible && gone < 0.98;
+
+    // the arrow: nock on the string (in the fingers), shaft across the shelf
+    arrowVM.visible = nocked;
+    if (!nocked) return;
+    v1.set(0, rest.y, nockZ);
+    v2.copy(rest).sub(v1).normalize();
+    arrowVM.quaternion.setFromUnitVectors(NEG_Z, v2);
+    arrowVM.position.copy(v1).addScaledVector(v2, ARROW_LEN);
+    // carried in by the hand while being nocked
+    v3.copy(away).multiplyScalar(fetch).applyQuaternion(qInv.copy(q).invert());
+    arrowVM.position.add(v3);
+  }
+  const qInv = new THREE.Quaternion();
   let sprintBlendBow = 0;
   let sprintBlendKnife = 0;
 
@@ -859,6 +884,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
           ws.weapon = weapon;
           bowRoot.visible = weapon === "bow";
           knifeRoot.visible = weapon === "knife";
+          arms.grip.mesh.visible = arms.draw.mesh.visible = bowRoot.visible;
           if (weapon === "knife") swOffsetKnife = 1;
           else swOffsetBow = 1;
           emitWeapon();
@@ -1007,13 +1033,14 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
   }
 
   const kSway = { x: 0, y: 0 };
+  const kEuler = new THREE.Euler();
   function poseKnife(dt: number, time: number) {
-    let px = 0.21;
-    let py = -0.2;
-    let pz = -0.4;
-    let rx = 0.55;
-    let ry = 0.35;
-    let rz = 0.25;
+    let px = 0.2;
+    let py = -0.22;
+    let pz = -0.46;
+    let rx = 0.95;
+    let ry = 0.4;
+    let rz = 0.1;
     kSway.x +=
       (clamp(-ps.lookDX * 0.0006, -0.05, 0.05) - kSway.x) *
       Math.min(1, dt * 10);
@@ -1049,8 +1076,12 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     const sw = switchOffset("knife");
     py -= 0.4 * sw;
     rx -= 0.9 * sw;
-    knifeRoot.position.set(px, py, pz);
-    knifeRoot.rotation.set(rx, ry, rz);
+    // the fist turns round the blade axis so the forearm stays low and right
+    qInv.setFromEuler(kEuler.set(rx, ry, rz));
+    axisP.set(0, 0, -1).applyQuaternion(qInv);
+    elbowP.set(0.38 + (px - 0.2) * 0.4, -0.66 + (py + 0.22) * 0.4, -0.3);
+    handP.set(px, py, pz);
+    placeArm(arms.knife, handP, axisP, elbowP);
   }
 
   // ============================================================ frame update
