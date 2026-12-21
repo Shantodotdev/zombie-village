@@ -1,0 +1,53 @@
+# Credits and licences
+
+Everything in `models/` and the extra `textures/` below is CC0 1.0 / public domain; credit is not required, it is given here for transparency.
+
+Processed (decimated, re-packed foliage cards, merged, resized) by `tools/assets/`. The originals are untouched in `raw-assets/`.
+
+## Poly Haven (CC0 1.0, https://polyhaven.com)
+
+- Lantern_01: https://polyhaven.com/a/Lantern_01 -> Lantern_01
+- boulder_01: https://polyhaven.com/a/boulder_01 -> boulder_01
+- celandine_01: https://polyhaven.com/a/celandine_01 -> celandine_01, celandine_01b
+- dandelion_01: https://polyhaven.com/a/dandelion_01 -> dandelion_01
+- dead_tree_trunk: https://polyhaven.com/a/dead_tree_trunk -> dead_tree_trunk
+- fish_knife: https://polyhaven.com/a/fish_knife -> fish_knife
+- grass_medium_01: https://polyhaven.com/a/grass_medium_01 -> grass_medium_01, grass_medium_01b, grass_tall_01
+- grass_medium_02: https://polyhaven.com/a/grass_medium_02 -> grass_medium_02, grass_medium_02b
+- hatchet: https://polyhaven.com/a/hatchet -> hatchet
+- island_tree_01: https://polyhaven.com/a/island_tree_01 -> island_tree_01
+- island_tree_02: https://polyhaven.com/a/island_tree_02 -> island_tree_02
+- island_tree_03: https://polyhaven.com/a/island_tree_03 -> island_tree_03
+- nettle_plant: https://polyhaven.com/a/nettle_plant -> nettle_plant, nettle_plant_b
+- rock_moss_set_01: https://polyhaven.com/a/rock_moss_set_01 -> rock_moss_01, rock_moss_02, rock_moss_03, rock_moss_04
+- shrub_01: https://polyhaven.com/a/shrub_01 -> shrub_01
+- shrub_02: https://polyhaven.com/a/shrub_02 -> shrub_02
+- shrub_03: https://polyhaven.com/a/shrub_03 -> shrub_03
+- shrub_04: https://polyhaven.com/a/shrub_04 -> shrub_04
+- stone_01: https://polyhaven.com/a/stone_01 -> stone_01
+- stone_fire_pit: https://polyhaven.com/a/stone_fire_pit -> stone_fire_pit
+- tree_small_02: https://polyhaven.com/a/tree_small_02 -> tree_small_02
+- tree_stump_01: https://polyhaven.com/a/tree_stump_01 -> tree_stump_01
+- wicker_basket_01: https://polyhaven.com/a/wicker_basket_01 -> wicker_basket_01
+- wooden_barrels_01: https://polyhaven.com/a/wooden_barrels_01 -> wooden_barrel_01, wooden_barrel_02
+- wooden_bucket_01: https://polyhaven.com/a/wooden_bucket_01 -> wooden_bucket_01
+- wooden_crate_01: https://polyhaven.com/a/wooden_crate_01 -> wooden_crate_01
+- wooden_lantern_01: https://polyhaven.com/a/wooden_lantern_01 -> wooden_lantern_01
+- wooden_picnic_table: https://polyhaven.com/a/wooden_picnic_table -> wooden_picnic_table
+
+## Quaternius via Poly Pizza (CC0 1.0)
+
+- Cow (Animated Animal Pack): https://poly.pizza/m/26zM1outCr, author Quaternius (https://quaternius.com) -> `models/cow.glb` (rescaled, clips renamed Idle/Idle2/IdleHeadLow/Eat/Walk/Run/Death/Headbutt/Kick)
+
+## Own work (CC0 1.0)
+
+- `models/bow.glb`, `models/arrow.glb`: modelled in Blender by `tools/assets/model_weapons.py`, with procedural textures from `tools/assets/texgen.py`.
+- `textures/plowed_field/{diff,nor,arm}.jpg`, `textures/water_ripples/nor.jpg`: tileable procedural textures from `tools/assets/gen_textures.py` (ambientCG was unreachable from the build machine).
+
+## Existing textures (Poly Haven CC0)
+
+bark_brown_02, brown_mud_leaves_01, clay_roof_tiles_02, forest_ground_04, leafy_grass, medieval_wood, etc. were provided with the project (Poly Haven, CC0).
+
+## Not used (not on the approved source list)
+
+- A more realistic rigged dairy cow (CC0, 24k tris, https://corevault.dev/examples/dairy-cow-rig) exists on corevault.dev, which is not one of the approved sources, so it was NOT downloaded.

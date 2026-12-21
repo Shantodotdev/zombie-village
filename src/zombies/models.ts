@@ -204,11 +204,14 @@ function buildTemplate(
   // head sphere (a very short capsule)
   {
     const geo = new THREE.SphereGeometry(headRadius * 1.1, 8, 6);
-    const local = new THREE.Matrix4().makeTranslation(
-      headLocal.x,
-      headLocal.y,
-      headLocal.z,
-    );
+    // headLocal is a point in bone space; the bone may carry a large scale, so build the
+    // matrix from a unit-scale world transform like the other segments.
+    const local = new THREE.Matrix4()
+      .copy(head.matrixWorld)
+      .invert()
+      .multiply(
+        new THREE.Matrix4().makeTranslation(centre.x, centre.y, centre.z),
+      );
     segments.push({
       bone: head.name,
       geometry: geo,

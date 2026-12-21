@@ -1,6 +1,7 @@
 """Shared helpers for the asset pipeline (run inside Blender)."""
 import bpy, bmesh, os, sys, math, glob, json, random, mathutils
 import numpy as np
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pylib"))
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 RAW = os.path.join(ROOT, "raw-assets", "polyhaven", "models")

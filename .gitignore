@@ -4,3 +4,5 @@ raw-assets
 __pycache__/
 *.pyc
 tools/assets/previews/
+dist/
+tools/assets/pylib/
