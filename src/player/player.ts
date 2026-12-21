@@ -133,6 +133,16 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     }
   };
   const onClick = () => requestLock();
+  if (new URLSearchParams(location.search).has("debug")) {
+    // test hook: aim the camera without pointer lock (automated play-tests)
+    (window as unknown as { __look: (y: number, p: number) => void }).__look = (
+      y: number,
+      p: number,
+    ) => {
+      yaw = y;
+      pitch = p;
+    };
+  }
   const onLockChange = () => {
     const locked = document.pointerLockElement === dom;
     ctx.playing = locked && player.alive;
