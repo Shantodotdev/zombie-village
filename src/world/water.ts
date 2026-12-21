@@ -206,11 +206,13 @@ export async function createWater(ctx: GameContext): Promise<System> {
   };
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.07,
+    roughness: 0.1,
     metalness: 0,
     transparent: true,
     depthWrite: false,
-    emissive: new THREE.Color(0.035, 0.05, 0.06),
+    // the sky PMREM is bright; keep the pond dark and murky rather than icy
+    envMapIntensity: 0.4,
+    emissive: new THREE.Color(0.01, 0.016, 0.018),
   });
   mat.customProgramCacheKey = () => "village-pond-water";
   mat.onBeforeCompile = (shader) => {

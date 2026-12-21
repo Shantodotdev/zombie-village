@@ -32,7 +32,7 @@ export const ENV_TUNING = {
   bloomThresholdNight: 1.0,
   bloomRadius: 0.6,
   /** Image-based light and hemisphere ambient. */
-  envIntensityDay: 1.0,
+  envIntensityDay: 0.6, // matches the visible sky gain (uSkyGain) so reflections are not brighter than the sky
   envIntensityNight: 0.12,
   hemiDay: 0.9,
   hemiNight: 2.4,
