@@ -43,7 +43,9 @@ const GradeShader = {
       vec3 c = tex.rgb;
       float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
       // saturation: slightly rich by day, drained at night
-      c = mix( vec3( l ), c, mix( 1.07, 0.70, uNight ) );
+      c = mix( vec3( l ), c, mix( 1.14, 0.78, uNight ) );
+      // gentle filmic contrast around middle grey (cuts the flat, hazy look)
+      c = 0.18 * pow( max( c, 0.0 ) / 0.18, vec3( mix( 1.12, 1.04, uNight ) ) );
       // warm day / golden hour grade, teal-blue night grade
       vec3 dayTint = mix( vec3( 1.03, 1.0, 0.95 ), vec3( 1.09, 0.98, 0.85 ), uGold );
       vec3 nightTint = vec3( 0.80, 0.97, 1.18 );

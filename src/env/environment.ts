@@ -26,9 +26,9 @@ export const ENV_TUNING = {
   fogGold: 0.0024,
   fogNight: 0.0075,
   /** Bloom strength / threshold (threshold is pre-exposure HDR). */
-  bloomStrengthDay: 0.14,
+  bloomStrengthDay: 0.05,
   bloomStrengthNight: 0.4,
-  bloomThresholdDay: 1.5,
+  bloomThresholdDay: 3.0,
   bloomThresholdNight: 1.0,
   bloomRadius: 0.6,
   /** Image-based light and hemisphere ambient. */

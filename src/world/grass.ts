@@ -23,9 +23,9 @@ interface Lod {
   segs: number; // blade segments
 }
 const LODS: Lod[] = [
-  { cell: 1.0, n: 44, per: 56, ring: [-10, -5, 15, 21], width: 1, segs: 4 },
-  { cell: 1.5, n: 76, per: 30, ring: [13, 21, 44, 54], width: 1.7, segs: 2 },
-  { cell: 2.0, n: 94, per: 18, ring: [46, 56, 70, 88], width: 3.0, segs: 1 },
+  { cell: 1.0, n: 44, per: 120, ring: [-10, -5, 15, 21], width: 1, segs: 4 },
+  { cell: 1.5, n: 76, per: 70, ring: [13, 21, 44, 54], width: 1.6, segs: 2 },
+  { cell: 2.0, n: 94, per: 40, ring: [46, 56, 70, 88], width: 2.6, segs: 1 },
 ];
 const FLOWER = { cell: 1.6, n: 46, per: 3 };
 
@@ -97,7 +97,7 @@ void grassBlade(out vec3 P, out vec3 N) {
   float nMd = texture2D(uNoise, wxz * 0.011 + 0.37).g;
   float meadow = smoothstep(0.35, 0.75, nMd);
   float r5 = R(seed, 5u);
-  float h = mix(0.26, 0.62, 0.5 * r5 * r5 + 0.5 * R(seed, 6u));
+  float h = mix(0.13, 0.46, 0.6 * r5 * r5 + 0.4 * R(seed, 6u));
   h *= (0.85 + 0.55 * meadow) * mix(1.0, 0.55, sB.r) * scale;
   float dry = clamp(R(seed, 7u) * R(seed, 7u) * 0.7 + (1.0 - nLo) * 0.35 + sB.r * 0.25, 0.0, 1.0);
 
@@ -108,7 +108,7 @@ void grassBlade(out vec3 P, out vec3 N) {
   vec2 vh = delta / max(dist, 0.001);
   vec2 perp = vec2(-vh.y, vh.x);
   Tv = normalize(mix(Tv, perp * (dot(Tv, perp) >= 0.0 ? 1.0 : -1.0), 0.35));
-  float width = mix(0.024, 0.04, R(seed, 9u)) * uWidthMul * scale;
+  float width = mix(0.011, 0.022, R(seed, 9u)) * uWidthMul * scale;
   float wt = width * (1.0 - 0.7 * t);
 
   float la = R(seed, 10u) * 6.2831853;
@@ -123,8 +123,8 @@ void grassBlade(out vec3 P, out vec3 N) {
   N = normalize(vec3(0.0, 1.0, 0.0) + bn * 0.35 + vec3(Tv.x, 0.0, Tv.y) * side * 0.25);
 
   float r12 = R(seed, 13u);
-  vec3 baseF = mix(vec3(0.030, 0.085, 0.012), vec3(0.060, 0.140, 0.020), r12);
-  vec3 tipF = mix(vec3(0.110, 0.260, 0.040), vec3(0.190, 0.340, 0.060), r12);
+  vec3 baseF = mix(vec3(0.028, 0.070, 0.014), vec3(0.055, 0.115, 0.022), r12);
+  vec3 tipF = mix(vec3(0.120, 0.230, 0.050), vec3(0.230, 0.300, 0.080), r12);
   vec3 baseD = vec3(0.10, 0.085, 0.03);
   vec3 tipD = vec3(0.34, 0.28, 0.09);
   vec3 bC = mix(baseF, baseD, dry);
