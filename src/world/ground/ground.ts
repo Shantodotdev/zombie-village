@@ -102,22 +102,45 @@ function segDist(
   return Math.hypot(px - (ax + abx * t), pz - (az + abz * t));
 }
 
-/** 0..1, 1 on the path centre line. `inner` 0..1 narrows the footprint. */
+interface Seg {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  min: number[];
+  max: number[];
+  path: number;
+}
+const SEGS: Seg[] = [];
+PATHS.forEach((p, pi) => {
+  for (let i = 0; i < p.pts.length - 1; i++) {
+    const a = p.pts[i];
+    const b = p.pts[i + 1];
+    const pad = p.width + 1;
+    SEGS.push({
+      ax: a[0],
+      az: a[1],
+      bx: b[0],
+      bz: b[1],
+      min: [Math.min(a[0], b[0]) - pad, Math.min(a[1], b[1]) - pad],
+      max: [Math.max(a[0], b[0]) + pad, Math.max(a[1], b[1]) + pad],
+      path: pi,
+    });
+  }
+});
+
+/** 0..1, 1 on the path centre line. `narrow` 0..1 tightens the footprint. */
 export function pathMask(x: number, z: number, narrow = 0): number {
   let best = 0;
-  for (const p of PATHS) {
-    let d = 1e9;
-    for (let i = 0; i < p.pts.length - 1; i++) {
-      const a = p.pts[i];
-      const b = p.pts[i + 1];
-      const dd = segDist(x, z, a[0], a[1], b[0], b[1]);
-      if (dd < d) d = dd;
-    }
+  for (const s of SEGS) {
+    if (x < s.min[0] || x > s.max[0] || z < s.min[1] || z > s.max[1]) continue;
+    const width = PATHS[s.path].width;
+    const d = segDist(x, z, s.ax, s.az, s.bx, s.bz);
     const w =
       1 -
       smoothstep(
-        p.width * (0.3 - narrow * 0.1),
-        p.width * 0.5 + 0.7 - narrow * 0.6,
+        width * (0.3 - narrow * 0.1),
+        width * 0.5 + 0.7 - narrow * 0.6,
         d,
       );
     if (w > best) best = w;
@@ -336,6 +359,7 @@ function bakeSplats() {
       const r = Math.hypot(x - SQUARE.x, z - SQUARE.z);
       dirt = Math.max(dirt, 1 - smoothstep(SQUARE.r - 1, SQUARE.r + 2, r));
       for (const s of HOUSES) {
+        if (Math.abs(x - s.x) > 14 || Math.abs(z - s.z) > 14) continue;
         const sd = sdRotBox(
           x,
           z,
@@ -349,14 +373,22 @@ function bakeSplats() {
       }
 
       // pond mud
-      const q = pondQ(x, z);
-      const mud = 1 - smoothstep(1.02, 1.6, q);
+      const mud =
+        Math.abs(x - POND.x) > 45 || Math.abs(z - POND.z) > 45
+          ? 0
+          : 1 - smoothstep(1.02, 1.6, pondQ(x, z));
 
       // forest floor
       const m =
         0.5 * Math.hypot(x, z) + 0.5 * Math.max(Math.abs(x), Math.abs(z));
-      const wob = (valueNoise(x * 0.03, z * 0.03, 9) - 0.5) * 22;
-      const forest = smoothstep(FOREST_INNER - 20, FOREST_INNER + 6, m + wob);
+      const forest =
+        m < FOREST_INNER - 30
+          ? 0
+          : smoothstep(
+              FOREST_INNER - 20,
+              FOREST_INNER + 6,
+              m + (valueNoise(x * 0.03, z * 0.03, 9) - 0.5) * 22,
+            );
 
       // tilled soil
       let crop = 1 - smoothstep(-1.5, 1.5, sdRect(x, z, CROP_FIELD));

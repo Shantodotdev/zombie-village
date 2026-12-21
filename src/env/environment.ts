@@ -17,14 +17,14 @@ export const ENV_TUNING = {
   /** Tone-mapping exposure: day, golden hour, night. */
   exposureDay: 0.55,
   exposureGold: 0.55,
-  exposureNight: 2.1,
+  exposureNight: 2.6,
   /** Sun / moon light intensity (three physical units). */
   sunIntensity: 4.5,
-  moonIntensity: 1.25,
+  moonIntensity: 1.8,
   /** FogExp2 density: clear day, golden hour, night. */
   fogDay: 0.0016,
   fogGold: 0.0024,
-  fogNight: 0.011,
+  fogNight: 0.0075,
   /** Bloom strength / threshold (threshold is pre-exposure HDR). */
   bloomStrengthDay: 0.14,
   bloomStrengthNight: 0.4,
@@ -35,7 +35,7 @@ export const ENV_TUNING = {
   envIntensityDay: 1.0,
   envIntensityNight: 0.5,
   hemiDay: 0.9,
-  hemiNight: 2.6,
+  hemiNight: 3.2,
   /** Film grain and vignette. */
   grainNight: 0.1,
   grainDay: 0.02,
@@ -94,7 +94,7 @@ export async function createEnvironment(
   patchSkyForFog(sky, fogColor);
   const su = sky.material.uniforms;
   su.rayleigh.value = 1.3;
-  su.mieCoefficient.value = 0.005;
+  su.mieCoefficient.value = 0.0035;
   su.mieDirectionalG.value = 0.85;
   su.cloudCoverage.value = 0.38;
   su.cloudDensity.value = 0.42;

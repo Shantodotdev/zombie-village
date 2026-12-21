@@ -12,16 +12,18 @@ export function patchSkyForFog(sky: Sky, fogColor: THREE.Color): void {
   m.fragmentShader = m.fragmentShader
     .replace(
       "uniform float pixelAngle;",
-      "uniform float pixelAngle;\nuniform vec3 uFogColor;\nuniform float uHorizonMix;",
+      "uniform float pixelAngle;\nuniform vec3 uFogColor;\nuniform float uHorizonMix;\nuniform float uSkyGain;",
     )
     .replace(
       marker,
-      `float hz = 1.0 - smoothstep( 0.0, 0.2, direction.y );
+      `texColor *= uSkyGain;
+			float hz = 1.0 - smoothstep( 0.0, 0.2, direction.y );
 			texColor = mix( texColor, uFogColor, hz * uHorizonMix );
 			gl_FragColor = vec4( texColor, 1.0 );`,
     );
   m.uniforms.uFogColor = { value: fogColor };
   m.uniforms.uHorizonMix = { value: 0.92 };
+  m.uniforms.uSkyGain = { value: 0.6 };
   m.needsUpdate = true;
 }
 

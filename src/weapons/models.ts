@@ -154,7 +154,9 @@ export function buildBowProcedural(wood: THREE.Material): BowParts {
   );
   rest.position.set(-0.016, 0.03, -0.004);
   const rg = rest.geometry;
-  const col = new Float32Array(rg.getAttribute("position").count * 3).fill(0.12);
+  const col = new Float32Array(rg.getAttribute("position").count * 3).fill(
+    0.12,
+  );
   rg.setAttribute("color", new THREE.BufferAttribute(col, 3));
   group.add(rest);
 
@@ -307,10 +309,22 @@ function axisOf(v: THREE.Vector3, i: number): THREE.Vector3 {
 function wrapWith(obj: THREE.Object3D, bY: THREE.Vector3, bZ: THREE.Vector3) {
   const bX = new THREE.Vector3().crossVectors(bY, bZ);
   const m = new THREE.Matrix4().set(
-    bX.x, bX.y, bX.z, 0,
-    bY.x, bY.y, bY.z, 0,
-    bZ.x, bZ.y, bZ.z, 0,
-    0, 0, 0, 1,
+    bX.x,
+    bX.y,
+    bX.z,
+    0,
+    bY.x,
+    bY.y,
+    bY.z,
+    0,
+    bZ.x,
+    bZ.y,
+    bZ.z,
+    0,
+    0,
+    0,
+    0,
+    1,
   );
   const holder = new THREE.Group();
   holder.quaternion.setFromRotationMatrix(m);
@@ -366,7 +380,8 @@ export async function loadLongModel(
     wrap.add(outer);
     outer.position.x -= c2.x;
     outer.position.y -= c2.y;
-    if (mode === "arrow") outer.position.z -= b2.min.z; // tip at origin
+    if (mode === "arrow")
+      outer.position.z -= b2.min.z; // tip at origin
     else outer.position.z -= b2.max.z - 0.14; // rear of the handle sits behind the hand
     lift(wrap);
     return wrap;
@@ -397,12 +412,15 @@ export async function loadBowModel(
     const front = parseDir(entry?.tip); // optional: direction of the string side
     if (front) bZ = front.clone();
     else if (
-      a.centroid.getComponent(ord[1]) - a.center.getComponent(ord[1]) < 0
+      a.centroid.getComponent(ord[1]) - a.center.getComponent(ord[1]) <
+      0
     )
       bZ.negate();
     const outer = wrapWith(obj, bY, bZ);
     outer.updateMatrixWorld(true);
-    const sz = new THREE.Box3().setFromObject(outer).getSize(new THREE.Vector3());
+    const sz = new THREE.Box3()
+      .setFromObject(outer)
+      .getSize(new THREE.Vector3());
     outer.scale.setScalar(height / Math.max(sz.y, 1e-4));
     outer.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(outer);

@@ -1,0 +1,408 @@
+import * as THREE from "three";
+import type { GameContext } from "../core/types";
+import { clone as SkeletonUtilsClone } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { grimeMaterial, TINTS } from "./materials";
+
+export type ClipKey =
+  | "idle"
+  | "walk"
+  | "run"
+  | "crawl"
+  | "crawlRun"
+  | "attack1"
+  | "attack2"
+  | "attackRun"
+  | "scream"
+  | "hit"
+  | "death1"
+  | "death2"
+  | "crawlDeath";
+
+/** Hit proxy: capsule between two bones (stored relative to the first bone). */
+export interface ProxySeg {
+  bone: string;
+  geometry: THREE.BufferGeometry;
+  matrix: THREE.Matrix4;
+  head: boolean;
+}
+
+export interface Template {
+  id: string;
+  source: THREE.Object3D;
+  clips: Partial<Record<ClipKey, THREE.AnimationClip>>;
+  /** Per mesh name, material variants (grimed). */
+  variants: Map<string, THREE.Material[]>;
+  headBone: string;
+  hipsBone: string;
+  /** Head centre in head-bone space. */
+  headLocal: THREE.Vector3;
+  segments: ProxySeg[];
+  boundCenter: Map<string, THREE.Vector3>;
+  boundRadius: number;
+  height: number;
+  /** "mixamo" or "cc0" - informational. */
+  origin: string;
+}
+
+export interface ModelSet {
+  origin: "mixamo" | "cc0";
+  templates: Template[];
+}
+
+const TARGET_HEIGHT = 1.78;
+
+function norm(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/^mixamorig/, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+const BONE_ALIASES: Record<string, string[]> = {
+  head: ["head"],
+  neck: ["neck"],
+  hips: ["hips", "body"],
+  chest: ["torso", "spine2", "chest", "spine1"],
+  uArmL: ["upperarml", "leftarm"],
+  lArmL: ["lowerarml", "leftforearm"],
+  handL: ["leftmiddle1", "middle1l", "lefthand"],
+  uArmR: ["upperarmr", "rightarm"],
+  lArmR: ["lowerarmr", "rightforearm"],
+  handR: ["rightmiddle1", "middle1r", "righthand"],
+  uLegL: ["upperlegl", "leftupleg"],
+  lLegL: ["lowerlegl", "leftleg"],
+  footL: ["footl", "leftfoot"],
+  uLegR: ["upperlegr", "rightupleg"],
+  lLegR: ["lowerlegr", "rightleg"],
+  footR: ["footr", "rightfoot"],
+};
+
+function makeBoneFinder(root: THREE.Object3D) {
+  const map = new Map<string, THREE.Object3D>();
+  root.traverse((o) => {
+    if ((o as THREE.Bone).isBone) map.set(norm(o.name), o);
+  });
+  return (key: string): THREE.Object3D | null => {
+    for (const a of BONE_ALIASES[key] ?? []) {
+      const b = map.get(a);
+      if (b) return b;
+    }
+    return null;
+  };
+}
+
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _up = new THREE.Vector3(0, 1, 0);
+const _m = new THREE.Matrix4();
+
+function buildTemplate(
+  id: string,
+  gltfScene: THREE.Object3D,
+  clips: Partial<Record<ClipKey, THREE.AnimationClip>>,
+  origin: string,
+): Template {
+  const source = gltfScene;
+  const nodeNames = new Set<string>();
+  source.traverse((o) => nodeNames.add(o.name));
+  const fclips: Partial<Record<ClipKey, THREE.AnimationClip>> = {};
+  const cache = new Map<THREE.AnimationClip, THREE.AnimationClip>();
+  for (const k of Object.keys(clips) as ClipKey[]) {
+    const c = clips[k]!;
+    let f = cache.get(c);
+    if (!f) {
+      const tracks = c.tracks.filter((t) =>
+        nodeNames.has(t.name.slice(0, t.name.lastIndexOf("."))),
+      );
+      f = new THREE.AnimationClip(c.name, c.duration, tracks);
+      cache.set(c, f);
+    }
+    fclips[k] = f;
+  }
+  source.traverse((o) => {
+    if ((o as THREE.Light).isLight) o.visible = false;
+  });
+  // normalise size, feet on the ground
+  source.scale.setScalar(1);
+  source.position.set(0, 0, 0);
+  source.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(source, true);
+  const h0 = Math.max(0.1, box.max.y - box.min.y);
+  // crawl-posed or oddly sized files: use Box height but guard
+  const s = TARGET_HEIGHT / h0;
+  source.scale.setScalar(s);
+  source.updateMatrixWorld(true);
+  box.setFromObject(source, true);
+  source.position.y = -box.min.y;
+  source.updateMatrixWorld(true);
+  box.setFromObject(source, true);
+  const height = box.max.y - box.min.y;
+
+  const find = makeBoneFinder(source);
+  const head = find("head");
+  const hips = find("hips");
+  if (!head || !hips)
+    throw new Error(`zombie rig ${id}: head/hips bone not found`);
+
+  // head centre
+  head.getWorldPosition(_a);
+  const top = box.max.y;
+  const centre = new THREE.Vector3(
+    _a.x,
+    _a.y + Math.max(0.05, (top - _a.y) * 0.5),
+    _a.z,
+  );
+  const headLocal = head.worldToLocal(centre.clone());
+
+  const segments: ProxySeg[] = [];
+  const capsule = (
+    keyA: string,
+    keyB: string | null,
+    radius: number,
+    extraLen = 0,
+  ) => {
+    const A = find(keyA);
+    const B = keyB ? find(keyB) : null;
+    if (!A) return;
+    A.getWorldPosition(_a);
+    if (B) B.getWorldPosition(_b);
+    else _b.set(_a.x, _a.y - 0.3, _a.z);
+    const dir = _b.clone().sub(_a);
+    const len = Math.max(0.05, dir.length() + extraLen);
+    dir.normalize();
+    const mid = _a
+      .clone()
+      .addScaledVector(dir, (len - extraLen) * 0.5 + extraLen * 0.25);
+    _q.setFromUnitVectors(_up, dir);
+    const world = new THREE.Matrix4().compose(
+      mid,
+      _q.clone(),
+      new THREE.Vector3(1, 1, 1),
+    );
+    const local = _m.copy(A.matrixWorld).invert().multiply(world).clone();
+    const geo = new THREE.CapsuleGeometry(
+      radius,
+      Math.max(0.01, len - radius * 2),
+      2,
+      6,
+    );
+    segments.push({ bone: A.name, geometry: geo, matrix: local, head: false });
+  };
+  // torso + pelvis
+  capsule("hips", "neck", 0.21);
+  capsule("uArmL", "lArmL", 0.075);
+  capsule("lArmL", "handL", 0.065, 0.1);
+  capsule("uArmR", "lArmR", 0.075);
+  capsule("lArmR", "handR", 0.065, 0.1);
+  capsule("uLegL", "lLegL", 0.11);
+  capsule("lLegL", "footL", 0.09);
+  capsule("uLegR", "lLegR", 0.11);
+  capsule("lLegR", "footR", 0.09);
+  // head sphere (a very short capsule)
+  {
+    const geo = new THREE.SphereGeometry(0.17, 8, 6);
+    const local = new THREE.Matrix4().makeTranslation(
+      headLocal.x,
+      headLocal.y,
+      headLocal.z,
+    );
+    segments.push({
+      bone: head.name,
+      geometry: geo,
+      matrix: local,
+      head: true,
+    });
+  }
+
+  // bounding spheres per skinned mesh (mesh-local space), generous so any pose stays visible
+  const boundCenter = new Map<string, THREE.Vector3>();
+  const worldCentre = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const worldRadius = Math.max(size.x, size.y, size.z) * 0.75 + 0.5;
+  let boundRadius = worldRadius;
+  source.traverse((o) => {
+    const sm = o as THREE.SkinnedMesh;
+    if (sm.isSkinnedMesh) {
+      const c = sm.worldToLocal(worldCentre.clone());
+      boundCenter.set(sm.name, c);
+      const ws = new THREE.Vector3();
+      sm.matrixWorld.decompose(_a, _q, ws);
+      boundRadius = worldRadius / Math.max(1e-6, ws.x);
+    }
+  });
+
+  // material variants
+  const variants = new Map<string, THREE.Material[]>();
+  source.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mat = Array.isArray(mesh.material)
+      ? mesh.material[0]!
+      : mesh.material;
+    variants.set(
+      mesh.name,
+      TINTS.map((t) => grimeMaterial(mat, t)),
+    );
+  });
+
+  return {
+    id,
+    source,
+    clips: fclips,
+    variants,
+    headBone: head.name,
+    hipsBone: hips.name,
+    headLocal,
+    segments,
+    boundCenter,
+    boundRadius,
+    height,
+    origin,
+  };
+}
+
+/* ---------------------------------------------------------------- CC0 set */
+
+const CC0_SKINS = [
+  "zombie_base",
+  "zombie_sam",
+  "zombie_matt",
+  "zombie_shaun",
+  "zombie_lis",
+];
+
+async function loadCC0(ctx: GameContext): Promise<ModelSet> {
+  const base = await ctx.assets.gltf("zombies/zombie_base.glb");
+  const byName = new Map(base.animations.map((c) => [c.name, c]));
+  const g = (n: string) => byName.get(n);
+  const clips: Partial<Record<ClipKey, THREE.AnimationClip>> = {};
+  const set = (k: ClipKey, c?: THREE.AnimationClip) => {
+    if (c) clips[k] = c;
+  };
+  set("idle", g("Idle"));
+  set("walk", g("Walk"));
+  set("run", g("Run"));
+  set("crawl", g("Crawl"));
+  set("crawlRun", g("Crawl"));
+  set("attack1", g("Punch"));
+  set("attack2", g("Idle_Attack"));
+  set("attackRun", g("Run_Attack"));
+  set("scream", g("Idle_Attack"));
+  set("hit", g("HitReact"));
+  set("death1", g("Death"));
+  set("death2", g("Death"));
+  const templates: Template[] = [];
+  for (const name of CC0_SKINS) {
+    try {
+      const gl =
+        name === "zombie_base"
+          ? base
+          : await ctx.assets.gltf(`zombies/${name}.glb`);
+      // GLTF scenes are cached by Assets; template mutates source scale, so clone first.
+      const src = SkeletonUtilsClone(gl.scene);
+      templates.push(buildTemplate(name, src, clips, "cc0"));
+    } catch (e) {
+      console.warn("[zombies] skin failed", name, e);
+    }
+  }
+  if (!templates.length) throw new Error("no CC0 zombie skins loaded");
+  return { origin: "cc0", templates };
+}
+
+/* ------------------------------------------------------------- Mixamo set */
+
+interface MixamoManifest {
+  characters: string[];
+  animations: Record<string, string>;
+}
+
+function makeInPlace(clip: THREE.AnimationClip): void {
+  for (const tr of clip.tracks) {
+    if (!/hips\.position$/i.test(tr.name)) continue;
+    const v = tr.values as unknown as Float32Array;
+    const x0 = v[0]!;
+    const z0 = v[2]!;
+    for (let i = 0; i < v.length; i += 3) {
+      v[i] = x0;
+      v[i + 2] = z0;
+    }
+  }
+}
+
+async function loadMixamo(
+  ctx: GameContext,
+  man: MixamoManifest,
+): Promise<ModelSet> {
+  const clips: Partial<Record<ClipKey, THREE.AnimationClip>> = {};
+  await Promise.all(
+    Object.entries(man.animations).map(async ([key, file]) => {
+      try {
+        const gl = await ctx.assets.gltf(`mixamo/${file}`);
+        const src = gl.animations[0];
+        if (!src) return;
+        const clip = src.clone();
+        clip.name = key;
+        makeInPlace(clip);
+        clips[key as ClipKey] = clip;
+      } catch (e) {
+        console.warn("[zombies] mixamo clip failed", key, file, e);
+      }
+    }),
+  );
+  // sensible fallbacks
+  const fb = (k: ClipKey, ...from: ClipKey[]) => {
+    if (clips[k]) return;
+    for (const f of from) if (clips[f]) return void (clips[k] = clips[f]);
+  };
+  fb("idle", "walk");
+  fb("walk", "idle");
+  fb("run", "walk");
+  fb("crawl", "walk");
+  fb("crawlRun", "crawl");
+  fb("attack1", "attack2", "idle");
+  fb("attack2", "attack1");
+  fb("attackRun", "attack1");
+  fb("scream", "attack2", "attack1", "idle");
+  fb("hit", "idle");
+  fb("death1", "death2");
+  fb("death2", "death1");
+  fb("crawlDeath", "death1", "death2");
+  if (!clips.idle || !clips.walk)
+    throw new Error("mixamo manifest lacks idle/walk");
+  const templates: Template[] = [];
+  for (const file of man.characters) {
+    try {
+      const gl = await ctx.assets.gltf(`mixamo/${file}`);
+      templates.push(
+        buildTemplate(file, SkeletonUtilsClone(gl.scene), clips, "mixamo"),
+      );
+    } catch (e) {
+      console.warn("[zombies] mixamo character failed", file, e);
+    }
+  }
+  if (!templates.length) throw new Error("no mixamo characters loaded");
+  return { origin: "mixamo", templates };
+}
+
+export async function loadModelSet(ctx: GameContext): Promise<ModelSet> {
+  try {
+    const res = await fetch("/assets/mixamo/manifest.json", {
+      cache: "no-cache",
+    });
+    if (res.ok) {
+      const man = (await res.json()) as MixamoManifest;
+      if (
+        man &&
+        Array.isArray(man.characters) &&
+        man.characters.length &&
+        man.animations
+      ) {
+        return await loadMixamo(ctx, man);
+      }
+    }
+  } catch {
+    /* no mixamo set (404 / html fallback / bad json): use the CC0 characters */
+  }
+  return loadCC0(ctx);
+}

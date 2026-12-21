@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { GameContext, System } from "../core/types";
 import { MAP_HALF } from "./layout";
+import { chunksPresent } from "./ground/glsl";
 import {
   buildGround,
   CELLS,
@@ -153,6 +154,11 @@ if (wMud > 0.003) {
 }
 if (wDirt > 0.003) {
   TxL t = fetchLayer(2.0, 2.6, wp, wdx, wdy);
+  // warm, earthy village dirt: tint the grey gravel and blend in packed mud
+  TxL m2 = fetchLayer(3.0, 3.4, wp + 17.0, wdx, wdy);
+  float earth = 0.35 + 0.4 * smoothstep(0.3, 0.7, nMd + (nHi - 0.5) * 0.5);
+  t.alb = mix(t.alb * vec3(1.1, 0.93, 0.74), m2.alb * vec3(1.05, 0.95, 0.82), earth);
+  t.nor = mix(t.nor, m2.nor, earth * 0.6);
   acc.alb = mix(acc.alb, t.alb, wDirt); acc.nor = mix(acc.nor, t.nor, wDirt); acc.arm = mix(acc.arm, t.arm, wDirt);
 }
 // furrow shading (rows along x; matches FURROW_* in ground.ts)
@@ -187,6 +193,20 @@ export async function createTerrain(ctx: GameContext): Promise<System> {
   });
   material.customProgramCacheKey = () => "village-terrain-splat";
   material.onBeforeCompile = (shader) => {
+    if (
+      !chunksPresent(
+        shader,
+        ["#include <common>", "#include <begin_vertex>"],
+        [
+          "#include <common>",
+          "#include <map_fragment>",
+          "#include <roughnessmap_fragment>",
+          "#include <normal_fragment_maps>",
+          "#include <aomap_fragment>",
+        ],
+      )
+    )
+      return;
     Object.assign(shader.uniforms, {
       uDiff: { value: arrays.diff },
       uNor: { value: arrays.nor },

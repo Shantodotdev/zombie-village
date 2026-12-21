@@ -1,6 +1,441 @@
-// STUB — replaced by a subagent.
+import * as THREE from "three";
 import type { GameContext, System } from "../core/types";
+import { MAP_HALF } from "./layout";
+import { getGround } from "./ground/ground";
+import { GROUND_GLSL, WIND_GLSL, chunksPresent } from "./ground/glsl";
 
-export async function createGrass(_ctx: GameContext): Promise<System> {
-  return { update() {} };
+/**
+ * GPU-driven grass. No CPU placement: every blade is an instance whose position, size, colour and
+ * wind sway are derived in the vertex shader from a hash of its world-snapped grid cell, so the
+ * field is stable while the camera moves and there are no chunk rebuild hitches.
+ * Ground height comes from the terrain height texture, masks (paths, pond, field, forest) from the splat maps.
+ *
+ * Three blade LODs (near/mid/far) fade into each other by shrinking blades (no hard ring),
+ * plus sparse wildflowers. Tuning knobs: LODS (densities / radii) and the colour constants in BLADE_VS.
+ */
+
+interface Lod {
+  cell: number; // metres per cell
+  n: number; // cells per side
+  per: number; // blades per cell at grassDensity 1
+  ring: [number, number, number, number]; // fade-in start/end, fade-out start/end (metres)
+  width: number; // width multiplier
+  segs: number; // blade segments
+}
+const LODS: Lod[] = [
+  { cell: 1.0, n: 44, per: 56, ring: [-10, -5, 15, 21], width: 1, segs: 4 },
+  { cell: 1.5, n: 76, per: 30, ring: [13, 21, 44, 54], width: 1.7, segs: 2 },
+  { cell: 2.0, n: 94, per: 18, ring: [46, 56, 70, 88], width: 3.0, segs: 1 },
+];
+const FLOWER = { cell: 1.6, n: 46, per: 3 };
+
+const COMMON_VS = /* glsl */ `
+uniform vec3 uCam;
+uniform vec2 uFwdH;
+uniform float uCullCos;
+uniform sampler2D uSplatA;
+uniform sampler2D uSplatB;
+uniform vec2 uBase;
+uniform float uCell;
+uniform int uGridN;
+uniform int uPer;
+uniform vec4 uRing;
+uniform float uWidthMul;
+varying vec3 vGCol;
+varying float vT;
+varying vec3 vFl;
+${GROUND_GLSL}
+${WIND_GLSL}
+uint pcg(uint v) {
+  uint s = v * 747796405u + 2891336453u;
+  uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+float R(uint s, uint k) { return float(pcg(s ^ (k * 2654435769u))) * 2.3283064e-10; }
+uint cellSeed(out vec2 wxz, out float dist, out vec2 delta) {
+  int id = gl_InstanceID;
+  int cell = id / uPer;
+  int bi = id - cell * uPer;
+  int cz = cell / uGridN;
+  int cx = cell - cz * uGridN;
+  ivec2 c = ivec2(int(uBase.x) + cx, int(uBase.y) + cz);
+  uint seed = pcg(uint(c.x + 100000) * 73856093u ^ uint(c.y + 100000) * 19349663u ^ uint(bi) * 83492791u);
+  wxz = (vec2(c) + vec2(R(seed, 1u), R(seed, 2u))) * uCell;
+  delta = wxz - uCam.xz;
+  dist = length(delta);
+  return seed;
+}
+float groundMask(vec2 wxz, out vec4 sA, out vec4 sB) {
+  vec2 suv = (wxz + ${MAP_HALF}.0) / ${MAP_HALF * 2}.0;
+  sA = texture2D(uSplatA, suv);
+  sB = texture2D(uSplatB, suv);
+  return (1.0 - smoothstep(0.12, 0.55, sA.r)) * (1.0 - smoothstep(0.2, 0.65, sA.g))
+       * (1.0 - 0.97 * smoothstep(0.08, 0.5, sA.a)) * (1.0 - 0.75 * sA.b) * (1.0 - 0.15 * sB.r);
+}
+`;
+
+const BLADE_VS = /* glsl */ `
+void grassBlade(out vec3 P, out vec3 N) {
+  P = vec3(0.0, -9999.0, 0.0);
+  N = vec3(0.0, 1.0, 0.0);
+  vGCol = vec3(0.0);
+  vT = 0.0;
+  vFl = vec3(0.0);
+  vec2 wxz; float dist; vec2 delta;
+  uint seed = cellSeed(wxz, dist, delta);
+  if (dist > 4.0 && dot(delta / dist, uFwdH) < uCullCos) return;
+  float wRing = smoothstep(uRing.x, uRing.y, dist) * (1.0 - smoothstep(uRing.z, uRing.w, dist));
+  float scale = clamp((wRing - R(seed, 3u) * 0.6) / 0.4, 0.0, 1.0);
+  if (scale < 0.002) return;
+  vec4 sA; vec4 sB;
+  float dens = groundMask(wxz, sA, sB);
+  scale *= smoothstep(R(seed, 4u), R(seed, 4u) + 0.12, dens * 1.12);
+  if (scale < 0.002) return;
+
+  float gh = groundH(wxz);
+  float nLo = texture2D(uNoise, wxz * 0.0035).r;
+  float nMd = texture2D(uNoise, wxz * 0.011 + 0.37).g;
+  float meadow = smoothstep(0.35, 0.75, nMd);
+  float r5 = R(seed, 5u);
+  float h = mix(0.26, 0.62, 0.5 * r5 * r5 + 0.5 * R(seed, 6u));
+  h *= (0.85 + 0.55 * meadow) * mix(1.0, 0.55, sB.r) * scale;
+  float dry = clamp(R(seed, 7u) * R(seed, 7u) * 0.7 + (1.0 - nLo) * 0.35 + sB.r * 0.25, 0.0, 1.0);
+
+  float side = position.x;
+  float t = position.y;
+  float yaw = R(seed, 8u) * 6.2831853;
+  vec2 Tv = vec2(cos(yaw), sin(yaw));
+  vec2 vh = delta / max(dist, 0.001);
+  vec2 perp = vec2(-vh.y, vh.x);
+  Tv = normalize(mix(Tv, perp * (dot(Tv, perp) >= 0.0 ? 1.0 : -1.0), 0.35));
+  float width = mix(0.024, 0.04, R(seed, 9u)) * uWidthMul * scale;
+  float wt = width * (1.0 - 0.7 * t);
+
+  float la = R(seed, 10u) * 6.2831853;
+  vec2 off = vec2(cos(la), sin(la)) * (0.12 + 0.35 * R(seed, 11u)) * h * t * t;
+  off += windOffset(wxz, R(seed, 12u) * 6.2831853) * (h / 0.45) * t * t;
+  float y = h * t - 0.5 * dot(off, off) / max(h, 0.05);
+
+  P = vec3(wxz.x + Tv.x * side * wt * 0.5 + off.x, gh - 0.02 + y, wxz.y + Tv.y * side * wt * 0.5 + off.y);
+
+  vec3 bn = vec3(-Tv.y, 0.0, Tv.x);
+  if (dot(bn, vec3(vh.x, 0.0, vh.y)) > 0.0) bn = -bn;
+  N = normalize(vec3(0.0, 1.0, 0.0) + bn * 0.35 + vec3(Tv.x, 0.0, Tv.y) * side * 0.25);
+
+  float r12 = R(seed, 13u);
+  vec3 baseF = mix(vec3(0.030, 0.085, 0.012), vec3(0.060, 0.140, 0.020), r12);
+  vec3 tipF = mix(vec3(0.110, 0.260, 0.040), vec3(0.190, 0.340, 0.060), r12);
+  vec3 baseD = vec3(0.10, 0.085, 0.03);
+  vec3 tipD = vec3(0.34, 0.28, 0.09);
+  vec3 bC = mix(baseF, baseD, dry);
+  vec3 tC = mix(tipF, tipD, dry);
+  vGCol = mix(bC * 0.6, tC, pow(t, 0.75)) * (0.9 + 0.2 * R(seed, 14u));
+  vT = t;
+}
+`;
+
+const FLOWER_VS = /* glsl */ `
+void grassBlade(out vec3 P, out vec3 N) {
+  P = vec3(0.0, -9999.0, 0.0);
+  N = vec3(0.0, 1.0, 0.0);
+  vGCol = vec3(0.0);
+  vT = 0.0;
+  vFl = vec3(0.0);
+  vec2 wxz; float dist; vec2 delta;
+  uint seed = cellSeed(wxz, dist, delta);
+  if (dist > 3.0 && dot(delta / dist, uFwdH) < uCullCos) return;
+  float scale = 1.0 - smoothstep(26.0, 38.0, dist);
+  if (scale < 0.01) return;
+  float flPatch = texture2D(uNoise, wxz * 0.021 + 7.3).g * 0.6 + texture2D(uNoise, wxz * 0.07).b * 0.4;
+  float keep = smoothstep(0.56, 0.72, flPatch);
+  vec4 sA; vec4 sB;
+  float dens = groundMask(wxz, sA, sB);
+  keep *= dens * (1.0 - 0.8 * sB.r);
+  if (R(seed, 3u) > keep) return;
+
+  float gh = groundH(wxz);
+  float h = (0.2 + 0.28 * R(seed, 5u)) * scale;
+  float t = position.y;
+  float part = position.z;
+  vec2 vh = delta / max(dist, 0.001);
+  vec2 perp = vec2(-vh.y, vh.x);
+  vec2 off = windOffset(wxz, R(seed, 12u) * 6.2831853) * (h / 0.45) * 0.9;
+  vec3 base = vec3(wxz.x + off.x * (part > 0.5 ? 1.0 : t * t), gh - 0.01, wxz.y + off.y * (part > 0.5 ? 1.0 : t * t));
+  if (part < 0.5) {
+    P = base + vec3(perp.x * position.x * 0.004, h * t, perp.y * position.x * 0.004);
+    vGCol = mix(vec3(0.03, 0.09, 0.015), vec3(0.08, 0.19, 0.03), t);
+  } else {
+    float size = mix(0.032, 0.058, R(seed, 6u)) * scale;
+    P = base + vec3(0.0, h, 0.0) + vec3(perp.x, 0.0, perp.y) * position.x * size + vec3(0.0, position.y * size, 0.0);
+    float pick = R(seed, 7u);
+    vec3 c = pick < 0.40 ? vec3(0.70, 0.68, 0.58)
+           : pick < 0.68 ? vec3(0.75, 0.46, 0.02)
+           : pick < 0.86 ? vec3(0.42, 0.07, 0.20)
+           : vec3(0.10, 0.10, 0.46);
+    vGCol = c * (0.85 + 0.3 * R(seed, 8u));
+  }
+  vFl = position;
+}
+`;
+
+const FRAG_COMMON = /* glsl */ `
+varying vec3 vGCol;
+varying float vT;
+varying vec3 vFl;
+uniform vec3 uSunView;
+uniform vec3 uSunCol;
+`;
+
+function bladeGeometry(segs: number) {
+  const pos: number[] = [];
+  for (let i = 0; i < segs; i++) {
+    const t = i / segs;
+    pos.push(-1, t, 0, 1, t, 0);
+  }
+  pos.push(0, 1, 0);
+  const idx: number[] = [];
+  for (let i = 0; i < segs - 1; i++) {
+    const a = i * 2;
+    idx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3);
+  }
+  const l = (segs - 1) * 2;
+  idx.push(l, l + 1, segs * 2);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+function flowerGeometry() {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(
+      [
+        -1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0, -1, -1, 1, 1, -1, 1, -1, 1, 1, 1,
+        1, 1,
+      ],
+      3,
+    ),
+  );
+  g.setIndex([0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
+  return g;
+}
+
+export async function createGrass(ctx: GameContext): Promise<System> {
+  const ground = getGround();
+  const density = Math.max(0.1, ctx.quality.grassDensity);
+
+  const shared = {
+    uTime: { value: 0 },
+    uCam: { value: new THREE.Vector3() },
+    uFwdH: { value: new THREE.Vector2(0, -1) },
+    uCullCos: { value: -2 },
+    uHeight: { value: ground.heightTex },
+    uSplatA: { value: ground.splatA },
+    uSplatB: { value: ground.splatB },
+    uNoise: { value: ground.noiseTex },
+    uSunView: { value: new THREE.Vector3(0, 1, 0) },
+    uSunCol: { value: new THREE.Vector3(0, 0, 0) },
+  };
+
+  const makeMaterial = (
+    vs: string,
+    own: Record<string, THREE.IUniform>,
+    flower: boolean,
+  ) => {
+    const m = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.85,
+      metalness: 0,
+      side: THREE.DoubleSide,
+    });
+    m.customProgramCacheKey = () =>
+      flower ? "village-flowers" : "village-grass";
+    m.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, shared, own);
+      if (
+        !chunksPresent(
+          shader,
+          [
+            "#include <common>",
+            "#include <beginnormal_vertex>",
+            "#include <begin_vertex>",
+          ],
+          [
+            "#include <common>",
+            "#include <color_fragment>",
+            "#include <normal_fragment_begin>",
+            "#include <opaque_fragment>",
+          ],
+        )
+      )
+        return;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\n" + COMMON_VS + vs)
+        .replace(
+          "#include <beginnormal_vertex>",
+          "vec3 gPos; vec3 gNrm; grassBlade(gPos, gNrm);\nvec3 objectNormal = gNrm;",
+        )
+        .replace("#include <begin_vertex>", "vec3 transformed = gPos;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\n" + FRAG_COMMON)
+        .replace(
+          "#include <color_fragment>",
+          flower
+            ? `float rr = length(vFl.xy);
+               if (vFl.z > 0.5 && rr > 1.0) discard;
+               vec3 fc = vGCol;
+               if (vFl.z > 0.5 && rr < 0.28) fc = vec3(0.4, 0.28, 0.02);
+               diffuseColor.rgb *= fc;`
+            : "diffuseColor.rgb *= vGCol;",
+        )
+        .replace(
+          "#include <normal_fragment_begin>",
+          "float faceDirection = 1.0;\nvec3 normal = normalize(vNormal);\nvec3 nonPerturbedNormal = normal;",
+        )
+        .replace(
+          "#include <opaque_fragment>",
+          `{
+            vec3 Vv = normalize(vViewPosition);
+            float back = pow(clamp(dot(normalize(uSunView), -Vv), 0.0, 1.0), 4.0);
+            outgoingLight += vGCol * uSunCol * back * (0.2 + 0.8 * vT) * 0.9;
+          }
+          #include <opaque_fragment>`,
+        );
+    };
+    return m;
+  };
+
+  const group = new THREE.Group();
+  group.name = "grass";
+  const meshes: THREE.Mesh[] = [];
+  const bases: THREE.BufferGeometry[] = [];
+  const lodUniforms: { lod: Lod; base: THREE.IUniform<THREE.Vector2> }[] = [];
+
+  const addLayer = (
+    geo: THREE.BufferGeometry,
+    cell: number,
+    n: number,
+    per: number,
+    ring: [number, number, number, number],
+    width: number,
+    vs: string,
+    flower: boolean,
+    lod: Lod,
+  ) => {
+    const base = { value: new THREE.Vector2() };
+    const ig = new THREE.InstancedBufferGeometry();
+    ig.index = geo.index;
+    ig.setAttribute("position", geo.getAttribute("position"));
+    // a (dummy) normal attribute keeps three from defining FLAT_SHADED, which drops vNormal
+    ig.setAttribute(
+      "normal",
+      new THREE.Float32BufferAttribute(
+        new Float32Array(geo.getAttribute("position").count * 3),
+        3,
+      ),
+    );
+    ig.instanceCount = n * n * per;
+    const mat = makeMaterial(
+      vs,
+      {
+        uBase: base,
+        uCell: { value: cell },
+        uGridN: { value: n },
+        uPer: { value: per },
+        uRing: { value: new THREE.Vector4(...ring) },
+        uWidthMul: { value: width },
+      },
+      flower,
+    );
+    const mesh = new THREE.Mesh(ig, mat);
+    mesh.frustumCulled = false;
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    mesh.matrixAutoUpdate = false;
+    group.add(mesh);
+    meshes.push(mesh);
+    lodUniforms.push({ lod, base });
+  };
+
+  for (const lod of LODS) {
+    const geo = bladeGeometry(lod.segs);
+    bases.push(geo);
+    const per = Math.max(1, Math.round(lod.per * density));
+    addLayer(
+      geo,
+      lod.cell,
+      lod.n,
+      per,
+      lod.ring,
+      lod.width,
+      BLADE_VS,
+      false,
+      lod,
+    );
+  }
+  const fGeo = flowerGeometry();
+  bases.push(fGeo);
+  addLayer(
+    fGeo,
+    FLOWER.cell,
+    FLOWER.n,
+    Math.max(1, Math.round(FLOWER.per * Math.min(1.5, density))),
+    [-10, -5, 1e4, 1e5],
+    1,
+    FLOWER_VS,
+    true,
+    { ...LODS[0], cell: FLOWER.cell, n: FLOWER.n },
+  );
+  ctx.scene.add(group);
+
+  const fwd = new THREE.Vector3();
+  const sunV = new THREE.Vector3();
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+
+  return {
+    update(_dt, time) {
+      const cam = ctx.camera;
+      shared.uTime.value = time;
+      shared.uCam.value.copy(cam.position);
+      cam.getWorldDirection(fwd);
+      const hl = Math.hypot(fwd.x, fwd.z);
+      if (hl > 1e-3) shared.uFwdH.value.set(fwd.x / hl, fwd.z / hl);
+      const pitch = Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1));
+      if (Math.abs(pitch) > 0.85) shared.uCullCos.value = -2;
+      else {
+        const halfH = Math.atan(
+          Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * cam.aspect,
+        );
+        shared.uCullCos.value = Math.cos(
+          Math.min(halfH + 0.5 + Math.abs(pitch) * 0.5, 3.1),
+        );
+      }
+      for (const { lod, base } of lodUniforms) {
+        base.value.set(
+          Math.floor(cam.position.x / lod.cell) - Math.floor(lod.n / 2),
+          Math.floor(cam.position.z / lod.cell) - Math.floor(lod.n / 2),
+        );
+      }
+      const t = ctx.time;
+      if (t) {
+        const amt = smooth(-0.03, 0.3, t.sunDir.y) * (1 - t.nightFactor);
+        shared.uSunCol.value.set(1.0, 0.82, 0.55).multiplyScalar(amt);
+        sunV.copy(t.sunDir).transformDirection(cam.matrixWorldInverse);
+        shared.uSunView.value.copy(sunV);
+      }
+    },
+    dispose() {
+      group.removeFromParent();
+      for (const m of meshes) {
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+      }
+      for (const g of bases) g.dispose();
+    },
+  };
 }

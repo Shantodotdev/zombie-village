@@ -254,16 +254,34 @@ export const sfx = {
   },
   impact(kind: "flesh" | "wood" | "ground", vol: number) {
     if (kind === "flesh") {
-      tone({ type: "sine", freq: 130, freqEnd: 60, dur: 0.16, gain: 0.35 * vol });
+      tone({
+        type: "sine",
+        freq: 130,
+        freqEnd: 60,
+        dur: 0.16,
+        gain: 0.35 * vol,
+      });
       noise({ type: "lowpass", freq: 700, dur: 0.15, gain: 0.35 * vol });
       noise({ freq: 1200, q: 1, dur: 0.06, gain: 0.15 * vol });
     } else if (kind === "wood") {
-      tone({ type: "sine", freq: 240, freqEnd: 140, dur: 0.12, gain: 0.3 * vol });
+      tone({
+        type: "sine",
+        freq: 240,
+        freqEnd: 140,
+        dur: 0.12,
+        gain: 0.3 * vol,
+      });
       noise({ freq: 1500, q: 1.5, dur: 0.05, gain: 0.25 * vol });
       tone({ type: "triangle", freq: 180, dur: 0.3, gain: 0.05 * vol });
     } else {
       noise({ type: "lowpass", freq: 450, dur: 0.14, gain: 0.3 * vol });
-      tone({ type: "sine", freq: 100, freqEnd: 60, dur: 0.12, gain: 0.2 * vol });
+      tone({
+        type: "sine",
+        freq: 100,
+        freqEnd: 60,
+        dur: 0.12,
+        gain: 0.2 * vol,
+      });
     }
   },
   knifeSwish(heavy: boolean) {
@@ -277,7 +295,13 @@ export const sfx = {
     });
   },
   knifeHit(heavy: boolean) {
-    tone({ type: "sine", freq: 110, freqEnd: 55, dur: 0.18, gain: heavy ? 0.4 : 0.3 });
+    tone({
+      type: "sine",
+      freq: 110,
+      freqEnd: 55,
+      dur: 0.18,
+      gain: heavy ? 0.4 : 0.3,
+    });
     noise({ type: "lowpass", freq: 900, dur: 0.16, gain: 0.35 });
     noise({ freq: 2200, q: 1, dur: 0.05, gain: 0.15 });
   },

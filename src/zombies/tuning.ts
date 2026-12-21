@@ -1,0 +1,61 @@
+/** All zombie tuning knobs in one place (gameplay numbers live in core/config.ts ZOMBIE_KINDS). */
+export const TUNE = {
+  /** Player visibility. */
+  sightRange: 26, // m, standing, at night
+  sightCrouchMul: 0.55,
+  sightConeCos: 0.25, // cos of half view angle (~75 deg)
+  closeSenseRange: 3.5, // anything closer than this is always noticed
+  noiseBase: 3, // m of hearing when standing still
+  noiseScale: 24, // + noise(0..1) * this
+  arrowShotNoise: 30, // m, after the player looses an arrow
+  loseRange: 80, // aggro dropped beyond this
+  loseTime: 12, // s without seeing the player (and far) before giving up
+  alertRadius: 20, // a spotting zombie's scream alerts neighbours within this
+  alertChance: 0.6,
+  screamChance: { walker: 0.6, runner: 0.35, crawler: 0.2 } as Record<
+    string,
+    number
+  >,
+
+  /** Waves (night n, wave w, both 0-based for w and 1-based for n). */
+  waveFirstDelay: 6,
+  waveIntervalBase: 82,
+  waveIntervalPerNight: 3, // shorter each night
+  waveIntervalMin: 55,
+  waveCountBase: 3,
+  waveCountPerNight: 2,
+  waveCountPerWave: 2.2,
+  waveCountMax: 30,
+  runnerFromWave: 1, // 0-based wave index (= "wave 2")
+  groupSize: 6,
+  spawnMinPlayerDist: 55,
+
+  /** Corpses. */
+  corpseLife: 30,
+  corpseSink: 5,
+  /** Dawn: zombies burn at a random moment within this window (s after dawn starts). */
+  dawnBurnMin: 1.5,
+  dawnBurnMax: 15.5,
+  burnDuration: 2.6,
+
+  /** Level of detail (distances from camera in m, then the update interval in frames). */
+  lod: [
+    [32, 1],
+    [55, 2],
+    [95, 3],
+    [1e9, 4],
+  ] as [number, number][],
+  shadowDist: 30,
+
+  /** Reference speed each locomotion clip was authored for (timeScale = speed / ref). */
+  clipRef: { walk: 1.25, run: 4.2, crawl: 0.8 },
+  /** Per-kind attack timing: clip timescale, hit fraction of the clip. */
+  attack: {
+    walker: { ts: 0.8, hit: 0.55 },
+    runner: { ts: 1.1, hit: 0.5 },
+    crawler: { ts: 0.9, hit: 0.55 },
+  } as Record<string, { ts: number; hit: number }>,
+  turnRate: { walker: 3.2, runner: 7, crawler: 4 } as Record<string, number>,
+  accel: { walker: 5, runner: 10, crawler: 5 } as Record<string, number>,
+  bodyRadius: 0.33,
+};

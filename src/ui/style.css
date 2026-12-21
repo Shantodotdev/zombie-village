@@ -4,6 +4,8 @@ body {
   height: 100%;
   overflow: hidden;
   background: #000;
+  user-select: none;
+  -webkit-user-select: none;
 }
 #game {
   display: block;
@@ -14,5 +16,535 @@ body {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  font-family: system-ui, sans-serif;
+  font-family:
+    "Segoe UI",
+    system-ui,
+    -apple-system,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  color: #e9e4d8;
+  --ink: #e9e4d8;
+  --dim: #a59f90;
+  --blood: #a3231b;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 12px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------------------------------------------------------------- screens */
+.vod-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.6s ease,
+    visibility 0s linear 0.6s;
+  text-shadow: var(--shadow);
+}
+.vod-screen.show {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 0.45s ease,
+    visibility 0s;
+}
+#vod-loading {
+  background: radial-gradient(ellipse at 50% 40%, #1b1a17 0%, #060606 75%);
+  z-index: 50;
+}
+#vod-start,
+#vod-pause {
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(6, 6, 6, 0.45) 0%,
+    rgba(4, 4, 4, 0.78) 100%
+  );
+  z-index: 40;
+}
+#vod-death {
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(40, 0, 0, 0.55) 0%,
+    rgba(8, 0, 0, 0.92) 100%
+  );
+  z-index: 45;
+}
+.vod-logo {
+  font-size: clamp(30px, 5.2vw, 72px);
+  font-weight: 300;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  margin: 0 0 10px 0.32em;
+  color: #efe9da;
+}
+.vod-logo b {
+  font-weight: 700;
+  color: #b3281f;
+}
+.vod-sub {
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  font-size: 13px;
+  color: var(--dim);
+  margin-bottom: 36px;
+}
+.vod-bar {
+  width: min(360px, 60vw);
+  height: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  border-radius: 2px;
+}
+.vod-bar > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, #7a1f18, #c9372c);
+  transition: width 0.25s ease;
+}
+.vod-loadtext {
+  margin-top: 14px;
+  font-size: 12px;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.vod-click {
+  margin-top: 8px;
+  font-size: 18px;
+  letter-spacing: 0.42em;
+  text-transform: uppercase;
+  animation: vod-pulse 2.2s ease-in-out infinite;
+}
+@keyframes vod-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.vod-controls {
+  margin-top: 40px;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 8px 22px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-align: left;
+  color: var(--dim);
+}
+.vod-controls span:nth-child(odd) {
+  text-align: right;
+  color: var(--ink);
+}
+kbd {
+  font: inherit;
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 7px;
+  margin-left: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  text-align: center;
+}
+.vod-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  margin-top: 26px;
+  padding: 12px 34px;
+  font: inherit;
+  font-size: 15px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: rgba(120, 25, 18, 0.55);
+  border: 1px solid rgba(220, 80, 66, 0.55);
+  border-radius: 2px;
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+.vod-btn:hover {
+  background: rgba(165, 36, 27, 0.8);
+  transform: translateY(-1px);
+}
+.vod-sens {
+  pointer-events: auto;
+  margin-top: 34px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.vod-sens input {
+  width: 180px;
+  accent-color: #b3281f;
+}
+.vod-death-title {
+  font-size: clamp(40px, 7vw, 96px);
+  letter-spacing: 0.3em;
+  margin: 0 0 0 0.3em;
+  font-weight: 300;
+  text-transform: uppercase;
+  color: #c0372c;
+}
+.vod-stats {
+  margin-top: 30px;
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 0 44px;
+}
+.vod-stats div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vod-stats b {
+  font-size: 30px;
+  font-weight: 300;
+}
+.vod-stats span {
+  font-size: 11px;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+/* ------------------------------------------------------------------ HUD */
+#vod-hud {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+#vod-hud.show {
+  opacity: 1;
+}
+#vod-phase {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 13px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: var(--ink);
+  opacity: 0.8;
+  text-shadow: var(--shadow);
+  white-space: nowrap;
+}
+#vod-phase.night {
+  color: #c9bfd8;
+}
+#vod-cross {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+}
+#vod-cross .dot {
+  position: absolute;
+  left: -1.5px;
+  top: -1.5px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+  transition: opacity 0.2s;
+}
+#vod-cross .ring {
+  position: absolute;
+  border: 1.5px solid rgba(255, 255, 255, 0.6);
+  border-radius: 50%;
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+#vod-cross.knife .dot {
+  width: 2px;
+  height: 2px;
+  left: -1px;
+  top: -1px;
+  opacity: 0.6;
+}
+#vod-hint {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 46px);
+  transform: translateX(-50%);
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-shadow: var(--shadow);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+#vod-hint.show {
+  opacity: 0.9;
+}
+#vod-status {
+  position: absolute;
+  left: 26px;
+  bottom: 24px;
+  width: 210px;
+  text-shadow: var(--shadow);
+}
+.vod-meter {
+  height: 5px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-top: 7px;
+  transition: opacity 0.6s ease;
+}
+.vod-meter > i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+}
+#vod-hp > i {
+  background: linear-gradient(90deg, #7d1812, #c0372c);
+}
+#vod-st {
+  height: 3px;
+  border: none;
+  background: rgba(0, 0, 0, 0.35);
+}
+#vod-st > i {
+  background: linear-gradient(90deg, #8c8466, #d4cba6);
+}
+#vod-ammo {
+  position: absolute;
+  right: 28px;
+  bottom: 24px;
+  text-align: right;
+  text-shadow: var(--shadow);
+}
+#vod-ammo .wname {
+  font-size: 11px;
+  letter-spacing: 0.35em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+#vod-ammo .count {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  font-size: 30px;
+  font-weight: 300;
+  margin-top: 2px;
+}
+#vod-ammo .count svg {
+  width: 38px;
+  height: 14px;
+  opacity: 0.85;
+}
+#vod-ammo .count.low {
+  color: #d96a5c;
+}
+#vod-ammo .count.knife {
+  display: none;
+}
+#vod-slots {
+  margin-top: 6px;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--dim);
+}
+#vod-slots b {
+  font-weight: 400;
+  margin-left: 10px;
+  opacity: 0.45;
+}
+#vod-slots b.on {
+  opacity: 1;
+  color: var(--ink);
+}
+#vod-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 24%;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  text-shadow: var(--shadow);
+}
+#vod-title .t {
+  font-size: clamp(34px, 6.5vw, 86px);
+  font-weight: 300;
+  letter-spacing: 0.4em;
+  margin-left: 0.4em;
+  text-transform: uppercase;
+}
+#vod-title .s {
+  margin-top: 12px;
+  font-size: 15px;
+  letter-spacing: 0.4em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+#vod-title.play {
+  animation: vod-title 4.2s ease forwards;
+}
+@keyframes vod-title {
+  0% {
+    opacity: 0;
+    letter-spacing: 0.7em;
+  }
+  18% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    letter-spacing: 0.42em;
+  }
+}
+#vod-wave {
+  position: absolute;
+  left: 50%;
+  top: 56px;
+  transform: translateX(-50%);
+  font-size: 15px;
+  letter-spacing: 0.4em;
+  text-transform: uppercase;
+  color: #d9a39b;
+  text-shadow: var(--shadow);
+  opacity: 0;
+}
+#vod-wave.play {
+  animation: vod-wave 3.4s ease forwards;
+}
+@keyframes vod-wave {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-6px);
+  }
+  15% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+#vod-feed {
+  position: absolute;
+  right: 26px;
+  top: 64px;
+  text-align: right;
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-shadow: var(--shadow);
+}
+#vod-feed div {
+  margin-bottom: 5px;
+  animation: vod-feed 4.5s ease forwards;
+  color: var(--dim);
+}
+#vod-feed div.head {
+  color: #e0675a;
+}
+@keyframes vod-feed {
+  0% {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  8% {
+    opacity: 1;
+    transform: none;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+#vod-hit {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+#vod-hit i {
+  position: absolute;
+  width: 8px;
+  height: 2px;
+  background: #fff;
+  box-shadow: 0 0 2px #000;
+}
+#vod-hit i:nth-child(1) {
+  transform: translate(-16px, -16px) rotate(45deg);
+}
+#vod-hit i:nth-child(2) {
+  transform: translate(8px, -16px) rotate(-45deg);
+}
+#vod-hit i:nth-child(3) {
+  transform: translate(-16px, 14px) rotate(-45deg);
+}
+#vod-hit i:nth-child(4) {
+  transform: translate(8px, 14px) rotate(45deg);
+}
+#vod-hit.play {
+  animation: vod-hit 0.35s ease-out;
+}
+#vod-hit.head i {
+  background: #ff5a48;
+  width: 11px;
+}
+@keyframes vod-hit {
+  0% {
+    opacity: 1;
+    transform: scale(0.8);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+#vod-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(120, 0, 0, 0) 38%,
+    rgba(140, 6, 4, 0.55) 78%,
+    rgba(90, 0, 0, 0.9) 100%
+  );
+}
+#vod-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 29;
+  opacity: 0;
+  background: rgba(150, 0, 0, 0.35);
 }

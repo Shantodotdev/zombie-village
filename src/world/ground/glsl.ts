@@ -31,3 +31,27 @@ vec2 windOffset(vec2 wp, float phase) {
   return dir * amp * (0.45 + 0.55 * sw) + perp * 0.025 * sin(uTime * 3.1 + phase * 3.1 + wp.x * 0.5);
 }
 `;
+
+const warned = new Set<string>();
+/** True if every chunk the patch needs exists; otherwise warns once so the material stays unpatched. */
+export function chunksPresent(
+  shader: { vertexShader: string; fragmentShader: string },
+  vertex: string[],
+  fragment: string[],
+): boolean {
+  const missing = [
+    ...vertex
+      .filter((c) => !shader.vertexShader.includes(c))
+      .map((c) => "vs " + c),
+    ...fragment
+      .filter((c) => !shader.fragmentShader.includes(c))
+      .map((c) => "fs " + c),
+  ];
+  if (!missing.length) return true;
+  const key = missing.join(",");
+  if (!warned.has(key)) {
+    warned.add(key);
+    console.warn("[shader patch] chunks not found, patch skipped:", key);
+  }
+  return false;
+}

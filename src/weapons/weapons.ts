@@ -1,6 +1,1109 @@
-// STUB — replaced by a subagent.
-import type { GameContext, System } from "../core/types";
+import * as THREE from "three";
+import type { Damageable, GameContext, System } from "../core/types";
+import { BOW, KNIFE } from "../core/config";
+import { playerStatus as ps, weaponStatus as ws } from "../player/status";
+import { sfx } from "../player/audio";
+import { SolidIndex } from "./solids";
+import {
+  ARROW_LEN,
+  BOW_HALF,
+  buildArrowProcedural,
+  buildBowProcedural,
+  buildKnifeProcedural,
+  lift,
+  loadBowModel,
+  loadLongModel,
+  makeWoodMaterial,
+} from "./models";
 
-export async function createWeapons(_ctx: GameContext): Promise<System> {
-  return { update() {} };
+const BASE_FOV = 70;
+const ZOOM_FOV = 55;
+const MAX_ARROWS_IN_WORLD = 80;
+const GRAVITY = 9.81;
+const PICKUP_WALK = 1.0;
+const PICKUP_LOOK = 2.5;
+const SWITCH_DOWN = 0.16;
+const SWITCH_UP = 0.22;
+const REST_Z = 0.06; // string rest (local z of limb tips)
+const MAX_PULL = 0.34;
+
+type WeaponName = "bow" | "knife";
+
+interface ArrowInst {
+  mesh: THREE.Object3D;
+  vel: THREE.Vector3;
+  flying: boolean;
+  pickable: boolean;
+  stuckTo: Damageable | null;
+  age: number;
+  life: number;
+}
+
+const smooth = (t: number) => t * t * (3 - 2 * t);
+const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
+
+/** Orient a unit-height Y cylinder between two points. */
+const Y = new THREE.Vector3(0, 1, 0);
+const _d = new THREE.Vector3();
+function span(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3) {
+  _d.subVectors(b, a);
+  const len = _d.length();
+  mesh.position.copy(a).addScaledVector(_d, 0.5);
+  mesh.scale.set(1, Math.max(len, 1e-4), 1);
+  if (len > 1e-5)
+    mesh.quaternion.setFromUnitVectors(Y, _d.multiplyScalar(1 / len));
+}
+
+/** Closest approach between segments p1-q1 and p2-q2. Returns distance; `s` = param on the first. */
+const _u = new THREE.Vector3();
+const _v = new THREE.Vector3();
+const _w = new THREE.Vector3();
+function segSeg(
+  p1: THREE.Vector3,
+  q1: THREE.Vector3,
+  p2: THREE.Vector3,
+  q2: THREE.Vector3,
+  out: { s: number },
+): number {
+  _u.subVectors(q1, p1);
+  _v.subVectors(q2, p2);
+  _w.subVectors(p1, p2);
+  const a = _u.dot(_u);
+  const e = _v.dot(_v);
+  const f = _v.dot(_w);
+  let s: number;
+  let t: number;
+  const c = _u.dot(_w);
+  if (a <= 1e-9 && e <= 1e-9) {
+    s = t = 0;
+  } else if (a <= 1e-9) {
+    s = 0;
+    t = clamp01(f / e);
+  } else if (e <= 1e-9) {
+    t = 0;
+    s = clamp01(-c / a);
+  } else {
+    const b = _u.dot(_v);
+    const denom = a * e - b * b;
+    s = denom > 1e-9 ? clamp01((b * f - c * e) / denom) : 0;
+    t = (b * s + f) / e;
+    if (t < 0) {
+      t = 0;
+      s = clamp01(-c / a);
+    } else if (t > 1) {
+      t = 1;
+      s = clamp01((b - c) / a);
+    }
+  }
+  out.s = s;
+  const cx = p1.x + _u.x * s - (p2.x + _v.x * t);
+  const cy = p1.y + _u.y * s - (p2.y + _v.y * t);
+  const cz = p1.z + _u.z * s - (p2.z + _v.z * t);
+  return Math.hypot(cx, cy, cz);
+}
+
+export async function createWeapons(ctx: GameContext): Promise<System> {
+  const cam = ctx.camera;
+  const scene = ctx.scene;
+  const solids = new SolidIndex(ctx);
+  const heightAt = (x: number, z: number) =>
+    ctx.terrain ? ctx.terrain.heightAt(x, z) : -1e9;
+
+  // ------------------------------------------------------------ models
+  const [woodMat, arrowGlb, knifeGlb, bowGlb] = await Promise.all([
+    makeWoodMaterial(ctx),
+    loadLongModel(ctx, "arrow.glb", ARROW_LEN, "arrow"),
+    loadLongModel(ctx, "fish_knife.glb", 0.3, "knife"),
+    loadBowModel(ctx, BOW_HALF * 2),
+  ]);
+
+  const arrowProto: THREE.Object3D = arrowGlb ?? buildArrowProcedural();
+  const makeArrow = (): THREE.Object3D => {
+    const o = arrowProto.clone(true);
+    o.traverse((c) => {
+      c.frustumCulled = true;
+    });
+    return o;
+  };
+
+  const vm = new THREE.Group();
+  vm.name = "viewmodel";
+  cam.add(vm);
+
+  // sleeves / skin
+  const sleeveMat = new THREE.MeshStandardMaterial({
+    color: 0x2e2b25,
+    roughness: 0.95,
+    emissive: new THREE.Color(0.012, 0.012, 0.01),
+  });
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2a1d,
+    roughness: 0.62,
+    emissive: new THREE.Color(0.015, 0.01, 0.007),
+  });
+  const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 10);
+  const makeSleeve = (r: number) => {
+    const m = new THREE.Mesh(cylGeo, sleeveMat);
+    m.userData.r = r;
+    m.frustumCulled = false;
+    return m;
+  };
+  const sleeveSpan = (m: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3) => {
+    span(m, a, b);
+    const r = m.userData.r as number;
+    m.scale.x = m.scale.z = r;
+  };
+  const handGeo = new THREE.SphereGeometry(1, 12, 10);
+  const makeHand = (sx: number, sy: number, sz: number) => {
+    const m = new THREE.Mesh(handGeo, skinMat);
+    m.scale.set(sx, sy, sz);
+    m.frustumCulled = false;
+    return m;
+  };
+
+  // ============================================================ BOW view-model
+  const bowRoot = new THREE.Group();
+  vm.add(bowRoot);
+  let tipTop: THREE.Vector3;
+  let tipBot: THREE.Vector3;
+  if (bowGlb) {
+    bowRoot.add(bowGlb.obj);
+    tipTop = bowGlb.tipTop;
+    tipBot = bowGlb.tipBot;
+  } else {
+    const b = buildBowProcedural(woodMat);
+    lift(b.group);
+    bowRoot.add(b.group);
+    tipTop = b.tipTop;
+    tipBot = b.tipBot;
+  }
+  const stringMat = new THREE.MeshStandardMaterial({
+    color: 0xd8cdb4,
+    roughness: 0.9,
+    emissive: new THREE.Color(0.08, 0.075, 0.06),
+  });
+  const strGeo = new THREE.CylinderGeometry(0.0016, 0.0016, 1, 5);
+  const strUp = new THREE.Mesh(strGeo, stringMat);
+  const strDn = new THREE.Mesh(strGeo, stringMat);
+  strUp.frustumCulled = strDn.frustumCulled = false;
+  bowRoot.add(strUp, strDn);
+
+  const arrowVM = makeArrow();
+  lift(arrowVM);
+  bowRoot.add(arrowVM);
+  const handL = makeHand(0.034, 0.04, 0.045);
+  const handR = makeHand(0.03, 0.026, 0.045);
+  const sleeveL = makeSleeve(0.036);
+  const sleeveR = makeSleeve(0.036);
+  bowRoot.add(handL, handR, sleeveL, sleeveR);
+
+  // ============================================================ KNIFE view-model
+  const knifeRoot = new THREE.Group();
+  vm.add(knifeRoot);
+  const knifeInner = new THREE.Group();
+  knifeRoot.add(knifeInner);
+  const knifeMesh = knifeGlb ?? buildKnifeProcedural();
+  lift(knifeMesh);
+  knifeInner.add(knifeMesh);
+  const kHand = makeHand(0.034, 0.036, 0.05);
+  kHand.position.set(0, -0.004, 0.06);
+  const kSleeve = makeSleeve(0.038);
+  knifeInner.add(kHand, kSleeve);
+  {
+    const a = new THREE.Vector3(0, -0.01, 0.09);
+    const b = new THREE.Vector3(0.05, -0.2, 0.5);
+    sleeveSpan(kSleeve, a, b);
+  }
+
+  // ============================================================ state
+  let weapon: WeaponName = "bow";
+  let quiver = BOW.startArrows;
+  let nocked = quiver > 0;
+  let bowState: "ready" | "draw" | "recover" = "ready";
+  let drawTime = 0;
+  let pullVis = 0;
+  let aimBlend = 0;
+  let recoverT = 0;
+  let twangT = 99;
+  let twangAmp = 0;
+  let kick = 0;
+  let renockT = 1;
+
+  let knifeT = -1; // <0 idle
+  let knifeDur = 0.3;
+  let knifeHeavy = false;
+  let knifeSide = 1;
+  let knifeHitDone = true;
+  let knifeCd = 0;
+
+  let switching: { to: WeaponName; t: number; swapped: boolean } | null = null;
+  let switchCd = 0;
+
+  let lmb = false;
+  let rmb = false;
+  let lmbEdge = false;
+  let rmbEdge = false;
+  let pickEdge = false;
+
+  let fov = BASE_FOV;
+  let wallTuck = 0;
+  let wallTuckT = 0;
+  let wallFrame = 0;
+  let pickTimer = 0;
+
+  const arrows: ArrowInst[] = [];
+
+  const emitArrows = () =>
+    ctx.events.emit("arrows-changed", { inQuiver: quiver });
+  const emitWeapon = () => ctx.events.emit("weapon-changed", { weapon });
+
+  bowRoot.visible = true;
+  knifeRoot.visible = false;
+  ws.weapon = "bow";
+  emitArrows();
+  emitWeapon();
+
+  // ============================================================ input
+  const onMouseDown = (e: MouseEvent) => {
+    if (!ctx.playing) return;
+    if (e.button === 0) {
+      lmb = true;
+      lmbEdge = true;
+    } else if (e.button === 2) {
+      rmb = true;
+      rmbEdge = true;
+    }
+  };
+  const onMouseUp = (e: MouseEvent) => {
+    if (e.button === 0) lmb = false;
+    else if (e.button === 2) rmb = false;
+  };
+  const onWheel = (e: WheelEvent) => {
+    if (!ctx.playing || Math.abs(e.deltaY) < 1) return;
+    requestSwitch(weapon === "bow" ? "knife" : "bow");
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (!ctx.playing || e.repeat) return;
+    if (e.code === "Digit1") requestSwitch("bow");
+    else if (e.code === "Digit2") requestSwitch("knife");
+    else if (e.code === "KeyE") pickEdge = true;
+  };
+  const onContext = (e: Event) => e.preventDefault();
+  const onBlur = () => {
+    lmb = rmb = false;
+  };
+  addEventListener("mousedown", onMouseDown);
+  addEventListener("mouseup", onMouseUp);
+  addEventListener("wheel", onWheel, { passive: true });
+  addEventListener("keydown", onKey);
+  addEventListener("contextmenu", onContext);
+  addEventListener("blur", onBlur);
+
+  function requestSwitch(to: WeaponName) {
+    const target = switching ? switching.to : weapon;
+    if (to === target || switchCd > 0) return;
+    if (bowState === "draw") cancelDraw();
+    switching = { to, t: 0, swapped: false };
+    switchCd = 0.25;
+    sfx.holster();
+  }
+
+  function cancelDraw() {
+    bowState = "ready";
+    drawTime = 0;
+  }
+
+  // ============================================================ arrows
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+  const v3 = new THREE.Vector3();
+  const v4 = new THREE.Vector3();
+  const dirV = new THREE.Vector3();
+  const headV = new THREE.Vector3();
+  const rootV = new THREE.Vector3();
+  const segOut = { s: 0 };
+  const A0 = new THREE.Vector3();
+  const A1 = new THREE.Vector3();
+  const AS = new THREE.Vector3();
+  const raycaster = new THREE.Raycaster();
+  raycaster.layers.enableAll();
+  const NEG_Z = new THREE.Vector3(0, 0, -1);
+  let nowT = 0;
+
+  function spawnArrow(origin: THREE.Vector3, vel: THREE.Vector3) {
+    const mesh = makeArrow();
+    mesh.position.copy(origin);
+    mesh.quaternion.setFromUnitVectors(NEG_Z, v1.copy(vel).normalize());
+    scene.add(mesh);
+    arrows.push({
+      mesh,
+      vel: vel.clone(),
+      flying: true,
+      pickable: false,
+      stuckTo: null,
+      age: 0,
+      life: 0,
+    });
+    trimArrows();
+  }
+
+  function removeArrow(a: ArrowInst) {
+    a.mesh.removeFromParent();
+    const i = arrows.indexOf(a);
+    if (i >= 0) arrows.splice(i, 1);
+  }
+
+  function trimArrows() {
+    while (arrows.length > MAX_ARROWS_IN_WORLD) {
+      // oldest that is not currently flying
+      const idx = arrows.findIndex((a) => !a.flying);
+      removeArrow(idx >= 0 ? arrows[idx] : arrows[0]);
+    }
+  }
+
+  function stickArrow(
+    a: ArrowInst,
+    point: THREE.Vector3,
+    dir: THREE.Vector3,
+    kind: "wood" | "ground",
+  ) {
+    a.flying = false;
+    a.pickable = true;
+    a.mesh.position.copy(point).addScaledVector(dir, 0.07);
+    a.mesh.quaternion.setFromUnitVectors(NEG_Z, dir);
+    // tiny wobble so stuck arrows are not perfectly aligned
+    a.mesh.rotateX((Math.random() - 0.5) * 0.04);
+    sfx.impact(kind, volumeAt(point));
+  }
+
+  function volumeAt(p: THREE.Vector3) {
+    return 1 / (1 + p.distanceTo(cam.position) * 0.06);
+  }
+
+  function dropArrow(a: ArrowInst) {
+    const d = a.stuckTo!;
+    a.mesh.updateWorldMatrix(true, false);
+    a.mesh.getWorldPosition(v1);
+    a.stuckTo = null;
+    scene.add(a.mesh);
+    // lie on the ground beside the body
+    const ang = Math.random() * Math.PI * 2;
+    const r = 0.35 + Math.random() * 0.45;
+    d.root.getWorldPosition(rootV);
+    const x = rootV.x + Math.cos(ang) * r;
+    const z = rootV.z + Math.sin(ang) * r;
+    const gy = heightAt(x, z);
+    a.mesh.position.set(x, gy + 0.025, z);
+    dirV.set(Math.cos(ang + 1), -0.06, Math.sin(ang + 1)).normalize();
+    a.mesh.quaternion.setFromUnitVectors(NEG_Z, dirV);
+    a.pickable = true;
+  }
+
+  const tmpHit = new THREE.Vector3();
+
+  interface Cand {
+    t: number;
+    kind: "zombie" | "solid" | "ground";
+    d?: Damageable;
+    point: THREE.Vector3;
+    head?: boolean;
+  }
+  const cZ: Cand = { t: 0, kind: "zombie", point: new THREE.Vector3() };
+  const cS: Cand = { t: 0, kind: "solid", point: new THREE.Vector3() };
+
+  /** Test a segment against one damageable. Returns true and fills `cZ` if hit. */
+  function hitDamageable(
+    d: Damageable,
+    p0: THREE.Vector3,
+    dir: THREE.Vector3,
+    len: number,
+    p1: THREE.Vector3,
+  ): boolean {
+    d.root.getWorldPosition(rootV);
+    // coarse reject: segment vs sphere around the body centre
+    v2.copy(rootV);
+    v2.y += 0.9;
+    v3.subVectors(v2, p0);
+    const proj = clamp01(v3.dot(dir) / Math.max(len, 1e-5));
+    const dx = v3.x - dir.x * len * proj;
+    const dy = v3.y - dir.y * len * proj;
+    const dz = v3.z - dir.z * len * proj;
+    if (dx * dx + dy * dy + dz * dz > 2.6 * 2.6) return false;
+
+    d.headPosition(headV);
+    let best = Infinity;
+    let hp: THREE.Vector3 | null = null;
+
+    raycaster.set(p0, dir);
+    raycaster.near = 0;
+    raycaster.far = len;
+    const hits = raycaster.intersectObjects(d.hitMeshes, true);
+    if (hits.length) {
+      best = hits[0].distance;
+      hp = tmpHit.copy(hits[0].point);
+    }
+    // fallback capsule from the feet to the head
+    v2.copy(rootV);
+    v2.y += 0.1;
+    v4.copy(headV);
+    const dist = segSeg(p0, p1, v2, v4, segOut);
+    if (dist < 0.27) {
+      const tc = segOut.s * len;
+      if (tc < best) {
+        best = tc;
+        hp = tmpHit.copy(p0).addScaledVector(dir, tc);
+      }
+    }
+    if (!hp) return false;
+    cZ.t = best;
+    cZ.d = d;
+    cZ.point.copy(hp);
+    cZ.head = hp.distanceTo(headV) <= d.headRadius * 1.25;
+    return true;
+  }
+
+  function updateArrows(dt: number) {
+    for (let i = arrows.length - 1; i >= 0; i--) {
+      const a = arrows[i];
+      a.age += dt;
+      if (!a.flying) {
+        if (a.stuckTo) {
+          if (!a.stuckTo.alive || !ctx.damageables.has(a.stuckTo)) dropArrow(a);
+        }
+        continue;
+      }
+      a.life += dt;
+      const pos = a.mesh.position;
+      const speed = a.vel.length();
+      const steps = Math.min(8, Math.max(1, Math.ceil((speed * dt) / 0.45)));
+      const h = dt / steps;
+      let done = false;
+      for (let s = 0; s < steps && !done; s++) {
+        A0.copy(pos);
+        a.vel.y -= GRAVITY * h;
+        a.vel.multiplyScalar(Math.exp(-0.05 * h));
+        AS.copy(a.vel).multiplyScalar(h);
+        const len = AS.length();
+        if (len < 1e-6) break;
+        dirV.copy(AS).multiplyScalar(1 / len);
+        const p0 = A0;
+        const p1 = A1.copy(p0).add(AS);
+        let best: Cand | null = null;
+        // zombies
+        let zBest: Cand | null = null;
+        let zT = Infinity;
+        for (const d of ctx.damageables) {
+          if (!d.alive) continue;
+          if (hitDamageable(d, p0, dirV, len, p1) && cZ.t < zT) {
+            zT = cZ.t;
+            zBest = {
+              t: cZ.t,
+              kind: "zombie",
+              d: cZ.d,
+              point: cZ.point.clone(),
+              head: cZ.head,
+            };
+          }
+        }
+        if (zBest) best = zBest;
+        // static world
+        const sh = solids.raycast(p0, dirV, len, nowT);
+        if (sh && (!best || sh.dist < best.t)) {
+          cS.t = sh.dist;
+          cS.point.copy(sh.point);
+          best = { t: sh.dist, kind: "solid", point: sh.point.clone() };
+        }
+        // ground
+        const g0 = p0.y - heightAt(p0.x, p0.z);
+        const g1 = p1.y - heightAt(p1.x, p1.z);
+        if (g1 <= 0) {
+          const f = g0 > 0 ? g0 / (g0 - g1) : 0;
+          const gt = f * len;
+          if (!best || gt < best.t) {
+            best = {
+              t: gt,
+              kind: "ground",
+              point: p0.clone().addScaledVector(dirV, gt),
+            };
+          }
+        }
+        if (best) {
+          done = true;
+          resolveHit(a, best, dirV);
+        } else {
+          pos.copy(p1);
+        }
+      }
+      if (a.flying && !done) {
+        // orientation follows velocity
+        a.mesh.quaternion.setFromUnitVectors(
+          NEG_Z,
+          dirV.copy(a.vel).normalize(),
+        );
+        if (
+          a.life > 10 ||
+          Math.abs(pos.x) > 260 ||
+          Math.abs(pos.z) > 260 ||
+          pos.y < -50
+        ) {
+          removeArrow(a);
+        }
+      }
+    }
+  }
+
+  function resolveHit(a: ArrowInst, hit: Cand, dir: THREE.Vector3) {
+    const speed = a.vel.length();
+    if (hit.kind === "zombie" && hit.d) {
+      const d = hit.d;
+      const f = clamp01((speed - BOW.minSpeed * 0.6) / (BOW.maxSpeed * 0.9));
+      let dmg = BOW.damage * (0.35 + 0.65 * f);
+      if (hit.head) dmg *= BOW.headshotMultiplier;
+      const dirCopy = dir.clone();
+      const killed = d.takeHit(dmg, hit.point.clone(), dirCopy, !!hit.head);
+      sfx.impact("flesh", volumeAt(hit.point));
+      a.flying = false;
+      a.vel.set(0, 0, 0);
+      a.mesh.position.copy(hit.point).addScaledVector(dir, 0.09);
+      a.mesh.quaternion.setFromUnitVectors(NEG_Z, dir);
+      a.mesh.updateMatrixWorld(true);
+      a.stuckTo = d;
+      a.pickable = false;
+      d.root.attach(a.mesh);
+      void killed;
+    } else {
+      a.vel.set(0, 0, 0);
+      stickArrow(a, hit.point, dir, hit.kind === "ground" ? "ground" : "wood");
+    }
+  }
+
+  // ---------------------------------------------------------- pickups
+  function collect(a: ArrowInst) {
+    if (quiver >= BOW.maxArrows) return false;
+    quiver++;
+    removeArrow(a);
+    sfx.pickup();
+    emitArrows();
+    if (!nocked && bowState === "ready") {
+      nocked = true;
+      renockT = 0;
+    }
+    return true;
+  }
+
+  const lookDir = new THREE.Vector3();
+  function updatePickups(dt: number, force: boolean) {
+    pickTimer -= dt;
+    if (pickTimer > 0 && !force) return;
+    pickTimer = 0.08;
+    ws.hint = "";
+    if (!ctx.playing) return;
+    const px = ctx.player.position.x;
+    const pz = ctx.player.position.z;
+    const py = ctx.player.position.y;
+    cam.getWorldDirection(lookDir);
+    let bestLook: ArrowInst | null = null;
+    let bestLookScore = 0.93; // cos ~ 21 deg
+    for (let i = arrows.length - 1; i >= 0; i--) {
+      const a = arrows[i];
+      if (!a.pickable || a.flying) continue;
+      const ap = a.mesh.position;
+      const dx = ap.x - px;
+      const dz = ap.z - pz;
+      const dy = ap.y - py;
+      const hd = Math.hypot(dx, dz);
+      if (hd < PICKUP_WALK && dy > -2.2 && dy < 0.6) {
+        if (collect(a)) continue;
+      }
+      // looking at it
+      v1.set(dx, dy, dz);
+      const dist = v1.length();
+      if (dist < PICKUP_LOOK && dist > 0.01) {
+        const score = v1.multiplyScalar(1 / dist).dot(lookDir);
+        if (score > bestLookScore) {
+          bestLookScore = score;
+          bestLook = a;
+        }
+      }
+    }
+    if (bestLook) {
+      if (quiver < BOW.maxArrows) ws.hint = "Pick up arrow  [E]";
+      else ws.hint = "Quiver full";
+      if (pickEdge) collect(bestLook);
+    }
+    pickEdge = false;
+  }
+
+  // ============================================================ bow logic
+  function fireArrow(power: number, sway: number) {
+    const drawT = clamp01(drawTime / BOW.maxDrawTime);
+    const speed =
+      (BOW.minSpeed +
+        (BOW.maxSpeed - BOW.minSpeed) * drawT * drawT * (3 - 2 * drawT)) *
+      power;
+    cam.getWorldDirection(dirV);
+    // aim error from holding too long
+    if (sway > 0) {
+      v1.set(Math.sin(nowT * 3.1) * sway, Math.cos(nowT * 2.3 + 1) * sway, 0);
+      v2.set(1, 0, 0).applyQuaternion(cam.quaternion);
+      v3.set(0, 1, 0).applyQuaternion(cam.quaternion);
+      dirV.addScaledVector(v2, v1.x * 2.2).addScaledVector(v3, v1.y * 2.2);
+      dirV.normalize();
+    }
+    v2.set(0, 1, 0).applyQuaternion(cam.quaternion);
+    const origin = cam.position
+      .clone()
+      .addScaledVector(dirV, 0.35)
+      .addScaledVector(v2, -0.05);
+    const vel = dirV.clone().multiplyScalar(speed);
+    spawnArrow(origin, vel);
+    quiver--;
+    emitArrows();
+    nocked = false;
+    twangT = 0;
+    twangAmp = pullVis * 0.8 + 0.1;
+    kick = 0.6 + drawT * 0.6;
+    pullVis = 0;
+    bowState = "recover";
+    recoverT = 0.5;
+    renockT = 0;
+    sfx.twang(drawT * power);
+    sfx.whoosh(0.4 + 0.6 * drawT);
+  }
+
+  function updateBow(dt: number, canAct: boolean) {
+    if (!canAct) {
+      if (bowState === "draw") cancelDraw();
+    }
+    if (bowState === "ready") {
+      if (canAct && lmbEdge) {
+        if (nocked && quiver > 0) {
+          bowState = "draw";
+          drawTime = 0;
+          sfx.bowCreak();
+        } else if (quiver <= 0) sfx.dry();
+      }
+    } else if (bowState === "draw") {
+      if (!lmb || !canAct) {
+        if (drawTime > 0.18 && canAct) {
+          const hold = Math.max(0, drawTime - BOW.maxDrawTime - 3);
+          const power = 1 - 0.4 * clamp01(hold / 3);
+          const sway = 0.01 * clamp01(hold / 2 + (hold > 0 ? 0.3 : 0));
+          fireArrow(power, sway);
+        } else {
+          cancelDraw();
+        }
+      } else {
+        drawTime += dt;
+      }
+    } else {
+      recoverT -= dt;
+      if (recoverT <= 0) {
+        bowState = "ready";
+        if (quiver > 0 && !nocked) {
+          nocked = true;
+          renockT = 0;
+        }
+      } else if (recoverT < 0.25 && !nocked && quiver > 0) {
+        nocked = true;
+        renockT = 0;
+        sfx.nock();
+      }
+    }
+    const drawT = bowState === "draw" ? clamp01(drawTime / BOW.maxDrawTime) : 0;
+    const pullTarget = bowState === "draw" ? drawT : 0;
+    pullVis +=
+      (pullTarget - pullVis) *
+      Math.min(1, dt * (pullTarget > pullVis ? 14 : 30));
+    aimBlend +=
+      ((bowState === "draw" ? 1 : 0) - aimBlend) * Math.min(1, dt * 9);
+    ws.drawT = drawT;
+    ws.drawing = bowState === "draw";
+    ws.zoomed = bowState === "draw" && rmb && canAct;
+    renockT = Math.min(1, renockT + dt * 4);
+    kick = Math.max(0, kick - dt * 6);
+    twangT += dt;
+  }
+
+  const sway = { x: 0, y: 0 };
+  function poseBow(dt: number, time: number) {
+    // ---- string + nock
+    const hold =
+      bowState === "draw" ? Math.max(0, drawTime - BOW.maxDrawTime - 3) : 0;
+    const holdSway = clamp01(hold / 2);
+    const osc =
+      twangT < 0.6
+        ? Math.cos(twangT * 70) * Math.exp(-twangT * 14) * twangAmp * MAX_PULL
+        : 0;
+    const nockZ =
+      tipTop.z + (nocked ? pullVis * MAX_PULL : 0) + (nocked ? 0 : osc * 0.35);
+    v1.set(tipTop.x, tipTop.y, tipTop.z);
+    v2.set(0, 0, nockZ);
+    v3.set(tipBot.x, tipBot.y, tipBot.z);
+    span(strUp, v2, v1);
+    span(strDn, v2, v3);
+    strUp.scale.x = strUp.scale.z = strDn.scale.x = strDn.scale.z = 1;
+
+    arrowVM.visible = nocked;
+    arrowVM.position.set(
+      0,
+      0.02 - (1 - smooth(renockT)) * 0.03,
+      nockZ - ARROW_LEN,
+    );
+    arrowVM.scale.setScalar(1);
+
+    // hands
+    const gripZ = 0.035;
+    handL.position.set(0.004, -0.012, gripZ);
+    v1.set(-0.1, -0.42, 0.62);
+    v2.set(0.004, -0.02, gripZ + 0.02);
+    sleeveSpan(sleeveL, v2, v1);
+    const hz = nockZ + 0.034;
+    const handTarget = nocked ? 1 : 0;
+    handR.position.set(
+      0.012 + (1 - handTarget) * 0.06,
+      -0.006 - (1 - handTarget) * 0.12,
+      hz + (1 - handTarget) * 0.12,
+    );
+    v1.set(0.34, -0.45, 0.7);
+    v2.copy(handR.position);
+    v2.z += 0.02;
+    sleeveSpan(sleeveR, v2, v1);
+
+    // ---- pose of the whole bow in camera space
+    const hip = { x: -0.15, y: -0.22, z: -0.55, ry: 0.55, rz: -0.42, rx: 0.08 };
+    const aim = { x: -0.045, y: -0.075, z: -0.47, ry: 0.0, rz: 0.0, rx: 0.0 };
+    const e = smooth(aimBlend);
+    let px = hip.x + (aim.x - hip.x) * e;
+    let py = hip.y + (aim.y - hip.y) * e;
+    let pz = hip.z + (aim.z - hip.z) * e;
+    let rx = hip.rx + (aim.rx - hip.rx) * e;
+    let ry = hip.ry + (aim.ry - hip.ry) * e;
+    let rz = hip.rz + (aim.rz - hip.rz) * e;
+
+    // sway from looking + walking
+    const swayK = 1 - 0.7 * e;
+    sway.x +=
+      (clamp(-ps.lookDX * 0.00055, -0.05, 0.05) - sway.x) *
+      Math.min(1, dt * 10);
+    sway.y +=
+      (clamp(ps.lookDY * 0.0005, -0.04, 0.04) - sway.y) * Math.min(1, dt * 10);
+    const amp = ps.bobAmp * (1 - 0.6 * e);
+    px += sway.x * swayK + Math.sin(ps.bobPhase) * 0.012 * amp;
+    py +=
+      sway.y * swayK -
+      Math.cos(2 * ps.bobPhase) * 0.009 * amp +
+      Math.sin(time * 1.4) * 0.0015;
+    ry += sway.x * 1.2 * swayK;
+    rx += -sway.y * 1.2 * swayK;
+
+    // sprint: lower and angle the bow across
+    const spr = ps.sprinting ? 1 : 0;
+    sprintBlendBow += (spr - sprintBlendBow) * Math.min(1, dt * 7);
+    py -= 0.07 * sprintBlendBow;
+    ry += 0.35 * sprintBlendBow;
+    rx += 0.2 * sprintBlendBow;
+
+    // holding a full draw too long: trembling
+    if (holdSway > 0) {
+      const a = 0.006 * holdSway;
+      px += Math.sin(time * 9.1) * a;
+      py += Math.cos(time * 7.3) * a;
+    }
+    // recoil on release
+    pz += kick * 0.035;
+    rx += kick * 0.06;
+
+    // wall proximity: tuck weapon away
+    py -= 0.16 * wallTuck;
+    rx -= 0.5 * wallTuck;
+    pz += 0.08 * wallTuck;
+
+    // holster / draw animation
+    const sw = switchOffset("bow");
+    py += sw * -0.4;
+    rx += sw * -0.9;
+
+    bowRoot.position.set(px, py, pz);
+    bowRoot.rotation.set(rx, ry, rz);
+  }
+  let sprintBlendBow = 0;
+  let sprintBlendKnife = 0;
+
+  const clamp = (v: number, a: number, b: number) =>
+    Math.max(a, Math.min(b, v));
+
+  /** 0 = fully drawn, 1 = fully lowered; applies only to the relevant weapon. */
+  let swOffsetBow = 0;
+  let swOffsetKnife = 0;
+  function switchOffset(w: WeaponName) {
+    return w === "bow" ? swOffsetBow : swOffsetKnife;
+  }
+  function updateSwitch(dt: number) {
+    switchCd = Math.max(0, switchCd - dt);
+    let tb = 0;
+    let tk = 0;
+    if (switching) {
+      switching.t += dt;
+      const down = clamp01(switching.t / SWITCH_DOWN);
+      if (!switching.swapped) {
+        const o = smooth(down);
+        if (weapon === "bow") tb = o;
+        else tk = o;
+        if (down >= 1) {
+          switching.swapped = true;
+          weapon = switching.to;
+          ws.weapon = weapon;
+          bowRoot.visible = weapon === "bow";
+          knifeRoot.visible = weapon === "knife";
+          if (weapon === "knife") swOffsetKnife = 1;
+          else swOffsetBow = 1;
+          emitWeapon();
+          switching.t = 0;
+        }
+      } else {
+        const up = clamp01(switching.t / SWITCH_UP);
+        const o = 1 - smooth(up);
+        if (weapon === "bow") tb = o;
+        else tk = o;
+        if (up >= 1) switching = null;
+      }
+    }
+    swOffsetBow = tb;
+    swOffsetKnife = tk;
+  }
+
+  // ============================================================ knife logic
+  interface Key {
+    t: number;
+    p: [number, number, number];
+    r: [number, number, number];
+  }
+  const slashKeys = (s: number): Key[] => [
+    { t: 0, p: [0, 0, 0], r: [0, 0, 0] },
+    { t: 0.28, p: [0.1 * s, 0.07, 0.06], r: [0.35, -0.55 * s, -0.7 * s] },
+    { t: 0.62, p: [-0.3 * s, -0.06, -0.14], r: [-0.4, 1.0 * s, 0.75 * s] },
+    { t: 1, p: [0, 0, 0], r: [0, 0, 0] },
+  ];
+  const stabKeys: Key[] = [
+    { t: 0, p: [0, 0, 0], r: [0, 0, 0] },
+    { t: 0.38, p: [0.03, 0.03, 0.12], r: [0.25, -0.1, 0.2] },
+    { t: 0.6, p: [-0.12, 0.05, -0.34], r: [-0.55, 0.25, -0.1] },
+    { t: 1, p: [0, 0, 0], r: [0, 0, 0] },
+  ];
+  const kPose = { p: [0, 0, 0], r: [0, 0, 0] };
+  function sampleKeys(keys: Key[], u: number) {
+    for (let i = 0; i < keys.length - 1; i++) {
+      const a = keys[i];
+      const b = keys[i + 1];
+      if (u <= b.t) {
+        const f = smooth(clamp01((u - a.t) / (b.t - a.t)));
+        for (let k = 0; k < 3; k++) {
+          kPose.p[k] = a.p[k] + (b.p[k] - a.p[k]) * f;
+          kPose.r[k] = a.r[k] + (b.r[k] - a.r[k]) * f;
+        }
+        return;
+      }
+    }
+    kPose.p.fill(0);
+    kPose.r.fill(0);
+  }
+
+  function startKnife(heavy: boolean) {
+    knifeT = 0;
+    knifeHeavy = heavy;
+    knifeDur = heavy ? 0.52 : 0.3;
+    knifeCd = heavy ? KNIFE.cooldown * 1.7 : KNIFE.cooldown;
+    knifeHitDone = false;
+    if (!heavy) knifeSide *= -1;
+    sfx.knifeSwish(heavy);
+  }
+
+  function knifeStrike() {
+    cam.getWorldDirection(lookDir);
+    const cp = cam.position;
+    const maxDist = KNIFE.range + 0.35;
+    const cosMin = Math.cos((50 * Math.PI) / 180);
+    let bestD: Damageable | null = null;
+    let bestDist = Infinity;
+    const bestPoint = new THREE.Vector3();
+    for (const d of ctx.damageables) {
+      if (!d.alive) continue;
+      d.root.getWorldPosition(rootV);
+      d.headPosition(headV);
+      // three sample points: legs, chest, head
+      const samples = [
+        v1.set(rootV.x, rootV.y + 0.5, rootV.z),
+        v2.set(rootV.x, (rootV.y + headV.y) / 2, rootV.z),
+        v3.copy(headV),
+      ];
+      let hitDist = Infinity;
+      let hitPt: THREE.Vector3 | null = null;
+      for (const sp of samples) {
+        v4.subVectors(sp, cp);
+        const dist = v4.length();
+        if (dist > maxDist + 0.4 || dist < 1e-4) continue;
+        const cos = v4.multiplyScalar(1 / dist).dot(lookDir);
+        if (cos < cosMin) continue;
+        if (dist < hitDist) {
+          hitDist = dist;
+          hitPt = sp;
+        }
+      }
+      if (hitPt && hitDist < bestDist && hitDist <= maxDist + 0.4) {
+        bestDist = hitDist;
+        bestD = d;
+        bestPoint.copy(hitPt);
+      }
+    }
+    if (!bestD) return;
+    const d = bestD as Damageable;
+    d.root.getWorldPosition(rootV);
+    d.headPosition(headV);
+    // head: camera ray passes through the head sphere
+    v1.subVectors(headV, cp);
+    const along = v1.dot(lookDir);
+    let head = false;
+    if (along > 0 && along < KNIFE.range + 0.8) {
+      const perp = v1.addScaledVector(lookDir, -along).length();
+      head = perp <= d.headRadius * 1.15;
+    }
+    // backstab: facing = root local +Z in world
+    v2.set(0, 0, 1).applyQuaternion(
+      d.root.getWorldQuaternion(new THREE.Quaternion()),
+    );
+    v2.y = 0;
+    v2.normalize();
+    v3.set(cp.x - rootV.x, 0, cp.z - rootV.z).normalize();
+    const back = v2.dot(v3) < -0.5;
+    let dmg = KNIFE.damage * (knifeHeavy ? 1.75 : 1);
+    if (back) dmg *= KNIFE.backstabMultiplier;
+    if (head) dmg *= KNIFE.headMultiplier;
+    const hitPoint = head ? headV.clone() : bestPoint.clone();
+    d.takeHit(dmg, hitPoint, lookDir.clone(), head);
+    sfx.knifeHit(knifeHeavy);
+    kick = 0.5;
+  }
+
+  function updateKnife(dt: number, canAct: boolean) {
+    knifeCd = Math.max(0, knifeCd - dt);
+    if (knifeT >= 0) {
+      knifeT += dt;
+      const u = knifeT / knifeDur;
+      if (!knifeHitDone && u >= (knifeHeavy ? 0.5 : 0.42)) {
+        knifeHitDone = true;
+        knifeStrike();
+      }
+      if (u >= 1) knifeT = -1;
+    }
+    if (canAct && knifeT < 0 && knifeCd <= 0) {
+      if (lmb) startKnife(false);
+      else if (rmb) startKnife(true);
+    }
+    lmbEdge = rmbEdge = false;
+  }
+
+  const kSway = { x: 0, y: 0 };
+  function poseKnife(dt: number, time: number) {
+    let px = 0.21;
+    let py = -0.2;
+    let pz = -0.4;
+    let rx = 0.55;
+    let ry = 0.35;
+    let rz = 0.25;
+    kSway.x +=
+      (clamp(-ps.lookDX * 0.0006, -0.05, 0.05) - kSway.x) *
+      Math.min(1, dt * 10);
+    kSway.y +=
+      (clamp(ps.lookDY * 0.0005, -0.04, 0.04) - kSway.y) * Math.min(1, dt * 10);
+    const amp = ps.bobAmp;
+    px += kSway.x + Math.sin(ps.bobPhase) * 0.012 * amp;
+    py +=
+      kSway.y -
+      Math.cos(2 * ps.bobPhase) * 0.009 * amp +
+      Math.sin(time * 1.5) * 0.002;
+    ry += kSway.x * 1.5;
+    rx -= kSway.y * 1.5;
+    const spr = ps.sprinting ? 1 : 0;
+    sprintBlendKnife += (spr - sprintBlendKnife) * Math.min(1, dt * 7);
+    py -= 0.05 * sprintBlendKnife;
+    rx += 0.35 * sprintBlendKnife;
+    rz += 0.3 * sprintBlendKnife;
+    if (knifeT >= 0) {
+      const u = clamp01(knifeT / knifeDur);
+      sampleKeys(knifeHeavy ? stabKeys : slashKeys(knifeSide), u);
+      px += kPose.p[0];
+      py += kPose.p[1];
+      pz += kPose.p[2];
+      rx += kPose.r[0];
+      ry += kPose.r[1];
+      rz += kPose.r[2];
+    }
+    kick = Math.max(0, kick - dt * 6);
+    py -= 0.14 * wallTuck;
+    rx += 0.5 * wallTuck;
+    pz += 0.1 * wallTuck;
+    const sw = switchOffset("knife");
+    py -= 0.4 * sw;
+    rx -= 0.9 * sw;
+    knifeRoot.position.set(px, py, pz);
+    knifeRoot.rotation.set(rx, ry, rz);
+  }
+
+  // ============================================================ frame update
+  function update(dt: number, time: number) {
+    nowT = time;
+    const alive = ctx.player?.alive !== false;
+    const canAct = ctx.playing && alive && !switching;
+
+    updateSwitch(dt);
+
+    // wall proximity (throttled raycast)
+    wallFrame++;
+    if (wallFrame % 3 === 0) {
+      cam.getWorldDirection(lookDir);
+      const h = solids.raycast(cam.position, lookDir, 0.9, time);
+      wallTuckT = h ? clamp01((0.9 - h.dist) / 0.5) : 0;
+    }
+    wallTuck += (wallTuckT - wallTuck) * Math.min(1, dt * 10);
+
+    if (weapon === "bow") {
+      updateBow(dt, canAct && !switching);
+      lmbEdge = rmbEdge = false;
+      poseBow(dt, time);
+    } else {
+      updateKnife(dt, canAct);
+      ws.drawT = 0;
+      ws.drawing = false;
+      ws.zoomed = false;
+      poseKnife(dt, time);
+    }
+    if (!ctx.playing) ws.hint = "";
+
+    // FOV: zoom while drawn + RMB, tiny kick when sprinting
+    const target = ws.zoomed ? ZOOM_FOV : BASE_FOV + (ps.sprinting ? 3 : 0);
+    fov += (target - fov) * Math.min(1, dt * 9);
+    if (Math.abs(cam.fov - fov) > 0.02) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
+
+    updateArrows(dt);
+    updatePickups(dt, pickEdge);
+    if (!ctx.playing) pickEdge = false;
+  }
+
+  return {
+    update,
+    dispose() {
+      removeEventListener("mousedown", onMouseDown);
+      removeEventListener("mouseup", onMouseUp);
+      removeEventListener("wheel", onWheel);
+      removeEventListener("keydown", onKey);
+      removeEventListener("contextmenu", onContext);
+      removeEventListener("blur", onBlur);
+      cam.remove(vm);
+      for (const a of [...arrows]) removeArrow(a);
+    },
+  };
 }

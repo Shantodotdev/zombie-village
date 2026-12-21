@@ -1,0 +1,923 @@
+import * as THREE from "three";
+import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
+import type { Damageable, GameContext } from "../core/types";
+import { ZOMBIE_KINDS, type ZombieKind } from "../core/config";
+import type { ClipKey, Template } from "./models";
+import type { ZombieFx } from "./fx";
+import type { ZombieAudio } from "./audio";
+import { TUNE } from "./tuning";
+
+export const S = {
+  Wander: 0,
+  Idle: 1,
+  Chase: 2,
+  Attack: 3,
+  Hit: 4,
+  Scream: 5,
+  Dead: 6,
+  Feed: 7,
+} as const;
+
+/** Services and per-frame facts shared by all zombies (owned by zombies.ts). */
+export interface Shared {
+  ctx: GameContext;
+  fx: ZombieFx;
+  audio: ZombieAudio;
+  zombies: Zombie[];
+  now: number;
+  /** Player horizontal noise radius this frame (m). */
+  noiseRadius: number;
+  sightRange: number;
+  playerCrouching: boolean;
+  lastScream: number;
+  los(ax: number, az: number, bx: number, bz: number): boolean;
+  alertNear(x: number, z: number, r: number, from: Zombie): void;
+  pickGoal(out: { x: number; z: number }): void;
+  frame: number;
+}
+
+const proxyMat = new THREE.MeshBasicMaterial({
+  visible: false,
+  side: THREE.DoubleSide,
+});
+const _v = new THREE.Vector3();
+const _sph = new THREE.Sphere();
+
+const LOCOMOTION_FADE = 0.25;
+let NEXT_ID = 1;
+
+function angDiff(a: number, b: number): number {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+export class Zombie implements Damageable {
+  readonly id = NEXT_ID++;
+  kind: ZombieKind = "walker";
+  cfg: (typeof ZOMBIE_KINDS)[ZombieKind] = ZOMBIE_KINDS.walker;
+  readonly root = new THREE.Group();
+  hitMeshes: THREE.Object3D[] = [];
+  alive = false;
+  headRadius = 0.15;
+  /** Present in the scene (not pooled). */
+  active = false;
+  debug = false;
+
+  private model: THREE.Object3D;
+  private mixer: THREE.AnimationMixer;
+  private actions: Partial<Record<ClipKey, THREE.AnimationAction>> = {};
+  private cur: ClipKey | null = null;
+  private curAction: THREE.AnimationAction | null = null;
+  private headBone: THREE.Object3D;
+  private skinned: THREE.SkinnedMesh[] = [];
+  private meshes: THREE.Mesh[] = [];
+
+  health = 100;
+  state: number = S.Wander;
+  private stateT = 0;
+  private yaw = 0;
+  private vx = 0;
+  private vz = 0;
+  private kbx = 0;
+  private kbz = 0;
+  private dx = 0;
+  private dz = 1;
+  private goal = { x: 0, z: 0 };
+  private thinkT = 0;
+  private idleT = 0;
+  private attackCd = 0;
+  private attackT = 0;
+  private attackDone = false;
+  private attackTotal = 1;
+  private attackHitAt = 0.5;
+  private hitCd = 0;
+  private groanT = 0;
+  private aggro = false;
+  private hasScreamed = false;
+  private lastSeen = 0;
+  private lastX = 0;
+  private lastZ = 0;
+  private lastCheck = 0;
+  private stuck = 0;
+  private avoidSign = 0;
+  private avoidUntil = 0;
+  private sidestepUntil = 0;
+  private sidestepSign = 1;
+  private corpseT = 0;
+  private variantIdx = 0;
+  private speedJitter = 1;
+  private inWater = false;
+  private lunged = false;
+  // dawn
+  dawn = false;
+  private burnAt = 0;
+  burning = false;
+  private burnT = 0;
+  private smokeT = 0;
+  // lod
+  lodInterval = 1;
+  accDt = 0;
+  distToCam = 0;
+
+  constructor(
+    readonly tpl: Template,
+    private sh: Shared,
+  ) {
+    this.model = cloneSkinned(tpl.source);
+    this.root.add(this.model);
+    this.mixer = new THREE.AnimationMixer(this.model);
+    const hb = this.model.getObjectByName(tpl.headBone);
+    if (!hb) throw new Error("zombie clone lost its head bone");
+    this.headBone = hb;
+    this.model.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        this.meshes.push(m);
+        if ((m as THREE.SkinnedMesh).isSkinnedMesh) {
+          const sm = m as THREE.SkinnedMesh;
+          this.skinned.push(sm);
+          const c = tpl.boundCenter.get(sm.name);
+          if (c)
+            sm.boundingSphere = new THREE.Sphere(c.clone(), tpl.boundRadius);
+          sm.frustumCulled = true;
+        }
+      }
+    });
+    // hit proxies parented to bones
+    for (const seg of tpl.segments) {
+      const bone = this.model.getObjectByName(seg.bone);
+      if (!bone) continue;
+      const p = new THREE.Mesh(seg.geometry, proxyMat);
+      p.matrixAutoUpdate = false;
+      p.matrix.copy(seg.matrix);
+      p.userData.zombie = this;
+      p.userData.isHead = seg.head;
+      p.castShadow = false;
+      p.receiveShadow = false;
+      bone.add(p);
+      this.hitMeshes.push(p);
+    }
+    this.root.visible = false;
+  }
+
+  /* ------------------------------------------------------------ lifecycle */
+
+  init(kind: ZombieKind, x: number, z: number, debug: boolean): void {
+    this.kind = kind;
+    this.cfg = ZOMBIE_KINDS[kind];
+    this.debug = debug;
+    this.health = this.cfg.health * (0.9 + Math.random() * 0.2);
+    this.alive = true;
+    this.active = true;
+    this.state = S.Wander;
+    this.stateT = 0;
+    this.aggro = false;
+    this.hasScreamed = false;
+    this.dawn = false;
+    this.burning = false;
+    this.burnT = 0;
+    this.stuck = 0;
+    this.avoidSign = 0;
+    this.avoidUntil = 0;
+    this.sidestepUntil = 0;
+    this.corpseT = 0;
+    this.vx = this.vz = this.kbx = this.kbz = 0;
+    this.attackCd = 0.5 + Math.random();
+    this.hitCd = 0;
+    this.idleT = 0;
+    this.lunged = false;
+    this.speedJitter = 0.9 + Math.random() * 0.2;
+    this.variantIdx = Math.floor(Math.random() * 4);
+    for (const m of this.meshes) {
+      const v = this.tpl.variants.get(m.name);
+      if (v) m.material = v[this.variantIdx % v.length]!;
+    }
+    const sc =
+      (kind === "crawler" ? 0.95 : kind === "runner" ? 0.97 : 1) *
+      (0.93 + Math.random() * 0.14);
+    this.root.scale.setScalar(sc);
+    const ter = this.sh.ctx.terrain;
+    this.root.position.set(x, ter.heightAt(x, z), z);
+    this.yaw = Math.random() * Math.PI * 2;
+    this.root.rotation.set(0, this.yaw, 0);
+    this.sh.pickGoal(this.goal);
+    {
+      const gx = this.goal.x - x;
+      const gz = this.goal.z - z;
+      const gl = Math.hypot(gx, gz) || 1;
+      this.dx = gx / gl;
+      this.dz = gz / gl;
+      this.yaw = Math.atan2(gx, gz);
+    }
+    this.lastX = x;
+    this.lastZ = z;
+    this.lastCheck = this.sh.now;
+    this.thinkT = Math.random() * 0.3;
+    this.groanT = 2 + Math.random() * 8;
+    this.lodInterval = 1;
+    this.accDt = 0;
+    this.cur = null;
+    this.mixer.stopAllAction();
+    this.actions = {};
+    this.curAction = null;
+    this.setAnim(
+      kind === "crawler" ? "crawl" : "idle",
+      0,
+      kind === "crawler" ? 0.2 : 1,
+      true,
+    );
+    if (this.curAction) this.curAction.time = Math.random() * 1.2;
+    this.root.visible = true;
+    if (!this.root.parent) this.sh.ctx.scene.add(this.root);
+    this.sh.ctx.damageables.add(this);
+    this.model.updateMatrixWorld(true);
+    this.root.updateMatrixWorld(true);
+    for (const m of this.meshes) m.castShadow = false;
+  }
+
+  /** Remove from the world (back to the pool). */
+  release(): void {
+    this.alive = false;
+    this.active = false;
+    this.sh.ctx.damageables.delete(this);
+    this.root.visible = false;
+    this.mixer.stopAllAction();
+    this.cur = null;
+    this.curAction = null;
+    this.actions = {};
+    if (this.root.parent) this.root.parent.remove(this.root);
+  }
+
+  dispose(): void {
+    this.release();
+    this.mixer.uncacheRoot(this.model);
+  }
+
+  /* --------------------------------------------------------------- damage */
+
+  headPosition(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.tpl.headLocal).applyMatrix4(this.headBone.matrixWorld);
+  }
+
+  takeHit(
+    amount: number,
+    hitPoint: THREE.Vector3,
+    dir: THREE.Vector3,
+    isHead: boolean,
+  ): boolean {
+    if (!this.alive) return false;
+    const sh = this.sh;
+    this.health -= amount;
+    // an arrow to the head drops walkers and runners outright
+    const headKill =
+      isHead && this.kind !== "crawler" && amount >= this.cfg.health * 0.45;
+    sh.fx.burst(hitPoint, dir, isHead ? 22 : 12, isHead ? 1.2 : 0.9);
+    // a little spray backwards too
+    _v.copy(dir).multiplyScalar(-0.5);
+    sh.fx.burst(hitPoint, _v, 4, 0.5);
+    if (this.health <= 0 || headKill) {
+      this.die(isHead, dir, false);
+      return true;
+    }
+    // aggro towards the shooter
+    if (!this.burning) this.makeAggro(false);
+    // knockback + flinch
+    const kb = Math.min(2.2, 0.6 + amount * 0.025);
+    const len = Math.hypot(dir.x, dir.z) || 1;
+    this.kbx += (dir.x / len) * kb;
+    this.kbz += (dir.z / len) * kb;
+    sh.audio.hurt(
+      this.root.position.x,
+      this.root.position.y + 1.4,
+      this.root.position.z,
+    );
+    if (this.hitCd <= 0 && this.state !== S.Dead) {
+      this.hitCd = 0.5;
+      this.state = S.Hit;
+      this.stateT = 0;
+      if (this.kind === "crawler") this.setAnim("crawl", 2.4, 0.08);
+      else this.setAnim("hit", 1.25, 0.08, true);
+    }
+    return false;
+  }
+
+  private die(
+    headshot: boolean,
+    dir: THREE.Vector3 | null,
+    silent: boolean,
+  ): void {
+    if (!this.alive) return;
+    const sh = this.sh;
+    this.alive = false;
+    sh.ctx.damageables.delete(this);
+    this.state = S.Dead;
+    this.stateT = 0;
+    this.corpseT = 0;
+    this.burning = false;
+    if (dir) {
+      const len = Math.hypot(dir.x, dir.z) || 1;
+      this.kbx += (dir.x / len) * 1.4;
+      this.kbz += (dir.z / len) * 1.4;
+    }
+    let key: ClipKey =
+      this.kind === "crawler"
+        ? "crawlDeath"
+        : Math.random() < 0.5
+          ? "death1"
+          : "death2";
+    if (!this.tpl.clips[key]) key = "death1";
+    if (this.kind === "crawler" && !this.tpl.clips.crawlDeath) {
+      // no dedicated clip: freeze mid-crawl
+      this.setAnim("crawl", 0.0, 0.2);
+    } else this.setAnim(key, 0.95 + Math.random() * 0.2, 0.1, true);
+    const p = this.root.position;
+    sh.audio.death(p.x, p.y + 1, p.z);
+    sh.fx.stain(p.x, p.y, p.z, 0.45 + Math.random() * 0.3);
+    if (!silent) {
+      sh.ctx.events.emit("zombie-killed", {
+        position: p.clone(),
+        headshot,
+        kind: this.kind,
+      });
+    }
+  }
+
+  /** Dawn: stumble about, then burn at `delay` seconds from now. */
+  startDawn(delay: number): void {
+    if (!this.alive || this.dawn) return;
+    this.dawn = true;
+    this.aggro = false;
+    this.burnAt = this.sh.now + delay;
+    if (
+      this.state === S.Chase ||
+      this.state === S.Attack ||
+      this.state === S.Feed
+    ) {
+      this.state = S.Wander;
+      this.stateT = 0;
+    }
+    this.sh.pickGoal(this.goal);
+  }
+
+  /* ------------------------------------------------------------ animation */
+
+  private setAnim(
+    key: ClipKey,
+    ts: number,
+    fade = LOCOMOTION_FADE,
+    once = false,
+  ): void {
+    let clip = this.tpl.clips[key];
+    if (!clip) {
+      const fb: ClipKey = key === "crawl" ? "walk" : "idle";
+      clip = this.tpl.clips[fb];
+      key = fb;
+    }
+    if (!clip) return;
+    if (this.cur === key && !once) {
+      if (this.curAction) this.curAction.timeScale = ts;
+      return;
+    }
+    let a = this.actions[key];
+    if (!a) a = this.actions[key] = this.mixer.clipAction(clip);
+    const prev = this.curAction;
+    a.enabled = true;
+    a.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
+    a.clampWhenFinished = once;
+    a.reset();
+    a.timeScale = ts;
+    a.setEffectiveWeight(1);
+    if (prev && prev !== a) a.crossFadeFrom(prev, fade, false);
+    else a.fadeIn(fade);
+    a.play();
+    this.cur = key;
+    this.curAction = a;
+  }
+
+  /* ------------------------------------------------------------------- AI */
+
+  private makeAggro(spotted: boolean): void {
+    const sh = this.sh;
+    if (this.dawn) return;
+    this.lastSeen = sh.now;
+    if (this.aggro) {
+      return;
+    }
+    this.aggro = true;
+    const p = this.root.position;
+    if (
+      spotted &&
+      !this.hasScreamed &&
+      Math.random() < TUNE.screamChance[this.kind]! &&
+      sh.now - sh.lastScream > 1.6 &&
+      (this.state === S.Wander || this.state === S.Idle)
+    ) {
+      this.hasScreamed = true;
+      sh.lastScream = sh.now;
+      this.state = S.Scream;
+      this.stateT = 0;
+      this.setAnim("scream", 1, 0.2, true);
+      sh.audio.scream(p.x, p.y + 1.5, p.z, this.kind);
+      sh.alertNear(p.x, p.z, TUNE.alertRadius, this);
+    } else if (
+      this.state === S.Wander ||
+      this.state === S.Idle ||
+      this.state === S.Feed
+    ) {
+      this.state = S.Chase;
+      this.stateT = 0;
+      if (spotted) sh.alertNear(p.x, p.z, TUNE.alertRadius * 0.6, this);
+    }
+  }
+
+  /** Called by neighbours' screams. */
+  hearAlert(): void {
+    if (!this.alive || this.dawn || this.aggro || this.state === S.Dead) return;
+    if (Math.random() > TUNE.alertChance) return;
+    this.aggro = true;
+    this.lastSeen = this.sh.now;
+    if (this.state === S.Wander || this.state === S.Idle) {
+      this.state = S.Chase;
+      this.stateT = 0;
+    }
+  }
+
+  private freeAt(x: number, z: number): boolean {
+    return this.sh.ctx.collision.isFree(x, z, TUNE.bodyRadius);
+  }
+
+  /** Whisker steering around static obstacles; stores the result in dx/dz. */
+  private steer(tx: number, tz: number): void {
+    const p = this.root.position;
+    let ddx = tx - p.x;
+    let ddz = tz - p.z;
+    const len = Math.hypot(ddx, ddz);
+    if (len < 1e-4) return;
+    ddx /= len;
+    ddz /= len;
+    const now = this.sh.now;
+    const probe = this.kind === "runner" ? 2.0 : 1.3;
+    if (now < this.sidestepUntil) {
+      const a = (Math.PI / 2) * this.sidestepSign;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      const nx = ddx * c - ddz * s;
+      const nz = ddx * s + ddz * c;
+      ddx = nx;
+      ddz = nz;
+    } else if (!this.freeAt(p.x + ddx * probe, p.z + ddz * probe)) {
+      const pref = this.avoidSign || (Math.random() < 0.5 ? 1 : -1);
+      let found = false;
+      for (const k of [0.55, 1.0, 1.5, 2.2]) {
+        for (const sg of [pref, -pref]) {
+          const a = k * sg;
+          const c = Math.cos(a);
+          const s = Math.sin(a);
+          const nx = ddx * c - ddz * s;
+          const nz = ddx * s + ddz * c;
+          if (this.freeAt(p.x + nx * probe, p.z + nz * probe)) {
+            ddx = nx;
+            ddz = nz;
+            this.avoidSign = sg;
+            this.avoidUntil = now + 1.2;
+            found = true;
+            break;
+          }
+        }
+        if (found) break;
+      }
+    } else if (now > this.avoidUntil) this.avoidSign = 0;
+    this.dx = ddx;
+    this.dz = ddz;
+  }
+
+  private think(): void {
+    const sh = this.sh;
+    const ctx = sh.ctx;
+    const p = this.root.position;
+    const P = ctx.player.position;
+    const now = sh.now;
+    const toX = P.x - p.x;
+    const toZ = P.z - p.z;
+    const d = Math.hypot(toX, toZ);
+    const water = ctx.terrain.waterAt(p.x, p.z);
+    this.inWater = water !== null;
+
+    // ---- perception
+    if (this.state === S.Dead) return;
+    if (!ctx.player.alive) {
+      this.aggro = false;
+      if (
+        this.state !== S.Attack &&
+        this.state !== S.Hit &&
+        this.state !== S.Scream
+      ) {
+        this.state = S.Feed;
+      }
+    } else if (this.state === S.Feed) {
+      this.state = S.Wander;
+    }
+    if (ctx.player.alive && !this.dawn && !this.burning) {
+      let notice = false;
+      let spotted = false;
+      if (d < Math.max(TUNE.closeSenseRange, sh.noiseRadius)) notice = true;
+      const sight = sh.sightRange * (this.kind === "crawler" ? 0.75 : 1);
+      if (!notice && d < sight) {
+        const fx = Math.sin(this.yaw);
+        const fz = Math.cos(this.yaw);
+        const dot = (toX * fx + toZ * fz) / (d || 1);
+        if (dot > TUNE.sightConeCos && sh.los(p.x, p.z, P.x, P.z)) {
+          notice = true;
+          spotted = true;
+        }
+      }
+      if (notice) {
+        if (!spotted && d < sight && sh.los(p.x, p.z, P.x, P.z)) spotted = true;
+        if (!this.aggro) this.makeAggro(spotted || d < 6);
+        else this.lastSeen = now;
+      } else if (this.aggro) {
+        if (
+          d > TUNE.loseRange ||
+          (now - this.lastSeen > TUNE.loseTime && d > 30)
+        ) {
+          this.aggro = false;
+          if (this.state === S.Chase) {
+            this.state = S.Wander;
+            this.stateT = 0;
+            this.goal.x = P.x + (Math.random() - 0.5) * 20;
+            this.goal.z = P.z + (Math.random() - 0.5) * 20;
+          }
+        }
+      }
+    }
+
+    // ---- goals / steering
+    switch (this.state) {
+      case S.Chase:
+        this.steer(P.x, P.z);
+        break;
+      case S.Wander: {
+        const gx = this.goal.x - p.x;
+        const gz = this.goal.z - p.z;
+        if (gx * gx + gz * gz < 9) {
+          this.state = S.Idle;
+          this.stateT = 0;
+          this.idleT = 1.5 + Math.random() * 4.5;
+        } else this.steer(this.goal.x, this.goal.z);
+        break;
+      }
+      case S.Idle:
+        if (this.stateT > this.idleT) {
+          sh.pickGoal(this.goal);
+          this.state = S.Wander;
+          this.stateT = 0;
+        }
+        break;
+      case S.Feed:
+        if (d > 1.1) this.steer(P.x, P.z);
+        break;
+    }
+
+    // ---- stuck recovery
+    if (now - this.lastCheck > 0.7) {
+      const mx = p.x - this.lastX;
+      const mz = p.z - this.lastZ;
+      const moved = Math.hypot(mx, mz);
+      const wanted = this.currentSpeed() * 0.7;
+      if (wanted > 0.3 && moved < wanted * 0.3 && this.state !== S.Attack) {
+        this.stuck++;
+        this.sidestepSign = Math.random() < 0.5 ? 1 : -1;
+        this.sidestepUntil = now + 0.8 + Math.random() * 0.6;
+        if (this.stuck > 3 && this.state === S.Wander) {
+          sh.pickGoal(this.goal);
+          this.stuck = 0;
+        }
+      } else if (moved > wanted * 0.6) this.stuck = 0;
+      this.lastX = p.x;
+      this.lastZ = p.z;
+      this.lastCheck = now;
+    }
+  }
+
+  private currentSpeed(): number {
+    const c = this.cfg;
+    switch (this.state) {
+      case S.Chase:
+        return c.chaseSpeed;
+      case S.Wander:
+        return this.dawn ? c.speed * 0.6 : c.speed;
+      case S.Feed:
+        return c.speed;
+      default:
+        return 0;
+    }
+  }
+
+  /* --------------------------------------------------------------- update */
+
+  update(dt: number): void {
+    const sh = this.sh;
+    const ctx = sh.ctx;
+    const p = this.root.position;
+    this.stateT += dt;
+    if (this.hitCd > 0) this.hitCd -= dt;
+    if (this.attackCd > 0) this.attackCd -= dt;
+
+    if (this.state === S.Dead) {
+      this.updateCorpse(dt);
+      return;
+    }
+
+    // dawn burning
+    if (this.dawn && !this.burning && sh.now >= this.burnAt) {
+      this.burning = true;
+      this.burnT = 0;
+    }
+    if (this.burning) {
+      this.burnT += dt;
+      this.smokeT -= dt;
+      if (this.smokeT <= 0) {
+        this.smokeT = 0.06;
+        sh.fx.smoke(p.x, p.y + 0.9 + Math.random() * 0.8, p.z);
+      }
+      if (this.burnT > TUNE.burnDuration) {
+        this.die(false, null, true);
+        return;
+      }
+    }
+
+    // thinking (staggered)
+    this.thinkT -= dt;
+    if (this.thinkT <= 0) {
+      this.thinkT = (this.distToCam < 40 ? 0.18 : 0.32) + Math.random() * 0.1;
+      this.think();
+      if (this.state === S.Dead) return;
+    }
+
+    // groans
+    this.groanT -= dt;
+    if (this.groanT <= 0) {
+      const chasing = this.state === S.Chase || this.state === S.Attack;
+      this.groanT = (chasing ? 2.2 : 6) + Math.random() * (chasing ? 3.5 : 9);
+      if (this.distToCam < 70)
+        sh.audio.groan(p.x, p.y + 1.5, p.z, this.kind, chasing);
+    }
+
+    const P = ctx.player.position;
+    const toX = P.x - p.x;
+    const toZ = P.z - p.z;
+    const d = Math.hypot(toX, toZ) || 1e-3;
+
+    // ---- state behaviour
+    let want = 0;
+    let faceX = 0;
+    let faceZ = 0;
+    let facePlayer = false;
+    switch (this.state) {
+      case S.Chase: {
+        want = this.cfg.chaseSpeed;
+        facePlayer = d < 4;
+        if (d < 8 && sh.now > this.avoidUntil && sh.now > this.sidestepUntil) {
+          this.dx = toX / d;
+          this.dz = toZ / d;
+        }
+        if (d <= this.cfg.attackRange * 0.85) want = 0;
+        if (
+          ctx.player.alive &&
+          this.attackCd <= 0 &&
+          d <= this.cfg.attackRange &&
+          (toX * Math.sin(this.yaw) + toZ * Math.cos(this.yaw)) / d > 0.75
+        ) {
+          this.beginAttack();
+        }
+        break;
+      }
+      case S.Attack: {
+        this.attackT += dt;
+        facePlayer = this.attackT < this.attackHitAt;
+        if (!this.attackDone && this.attackT >= this.attackHitAt) {
+          this.attackDone = true;
+          this.strike(d, toX, toZ);
+        }
+        if (this.attackT >= this.attackTotal) {
+          this.state = this.aggro ? S.Chase : S.Wander;
+          this.stateT = 0;
+        }
+        break;
+      }
+      case S.Hit:
+        if (this.stateT > 0.45) {
+          this.state = this.aggro ? S.Chase : S.Wander;
+          this.stateT = 0;
+        }
+        break;
+      case S.Scream:
+        facePlayer = true;
+        if (this.stateT > 1.35) {
+          this.state = S.Chase;
+          this.stateT = 0;
+        }
+        break;
+      case S.Wander:
+        want = this.currentSpeed();
+        break;
+      case S.Feed:
+        want = d > 1.2 ? this.cfg.speed : 0;
+        facePlayer = d < 3;
+        break;
+      case S.Idle:
+        break;
+    }
+    if (this.inWater) want *= 0.55;
+    if (this.burning) want *= 0.5;
+    want *= this.speedJitter;
+
+    // ---- velocity
+    let tvx = 0;
+    let tvz = 0;
+    if (want > 0.01) {
+      tvx = this.dx * want;
+      tvz = this.dz * want;
+      // separation
+      const zs = sh.zombies;
+      for (let i = 0; i < zs.length; i++) {
+        const o = zs[i]!;
+        if (o === this || !o.alive) continue;
+        const ox = p.x - o.root.position.x;
+        const oz = p.z - o.root.position.z;
+        const dd = ox * ox + oz * oz;
+        if (dd < 0.81 && dd > 1e-6) {
+          const inv = (0.9 - Math.sqrt(dd)) / 0.9;
+          const k = (inv * 2.2) / Math.sqrt(dd);
+          tvx += ox * k;
+          tvz += oz * k;
+        }
+      }
+    }
+    const acc = Math.min(1, TUNE.accel[this.kind]! * dt);
+    this.vx += (tvx - this.vx) * acc;
+    this.vz += (tvz - this.vz) * acc;
+    // knockback decays
+    const kd = Math.exp(-6 * dt);
+    this.kbx *= kd;
+    this.kbz *= kd;
+    p.x += (this.vx + this.kbx) * dt;
+    p.z += (this.vz + this.kbz) * dt;
+    ctx.collision.resolve(p, TUNE.bodyRadius);
+    p.y = ctx.terrain.heightAt(p.x, p.z);
+
+    // ---- facing
+    let desiredYaw = this.yaw;
+    if (facePlayer) desiredYaw = Math.atan2(toX, toZ);
+    else if (Math.hypot(this.vx, this.vz) > 0.15)
+      desiredYaw = Math.atan2(this.vx, this.vz);
+    else if (faceX !== 0 || faceZ !== 0) desiredYaw = Math.atan2(faceX, faceZ);
+    const maxTurn = TUNE.turnRate[this.kind]! * dt;
+    this.yaw += Math.max(
+      -maxTurn,
+      Math.min(maxTurn, angDiff(this.yaw, desiredYaw)),
+    );
+    this.root.rotation.y = this.yaw;
+
+    // ---- animation selection
+    this.pickAnim(want);
+    this.mixer.update(dt);
+  }
+
+  private beginAttack(): void {
+    const t = TUNE.attack[this.kind]!;
+    this.state = S.Attack;
+    this.stateT = 0;
+    this.attackT = 0;
+    this.attackDone = false;
+    this.lunged = false;
+    let key: ClipKey = this.kind === "crawler" ? "crawl" : "attack1";
+    if (
+      this.kind === "walker" &&
+      Math.random() < 0.35 &&
+      this.tpl.clips.attack2
+    )
+      key = "attack2";
+    let ts = t.ts;
+    let clipDur = this.tpl.clips[key]?.duration ?? 0.8;
+    if (this.kind === "crawler") {
+      ts = 2.6;
+      clipDur = 0.9 / ts;
+      this.setAnim("crawl", ts, 0.1);
+      this.attackTotal = 1.0;
+      this.attackHitAt = 0.55;
+    } else {
+      if (key === "attack2") ts = 0.9;
+      this.setAnim(key, ts, 0.12, true);
+      this.attackTotal = clipDur / ts;
+      this.attackHitAt = this.attackTotal * t.hit;
+    }
+    this.attackCd = this.cfg.attackCooldown;
+    const p = this.root.position;
+    this.sh.audio.attack(p.x, p.y + 1.5, p.z);
+  }
+
+  private strike(d: number, toX: number, toZ: number): void {
+    const ctx = this.sh.ctx;
+    if (!ctx.player.alive) return;
+    if (this.kind === "crawler" && !this.lunged) {
+      this.lunged = true;
+      this.kbx += (toX / d) * 2.4;
+      this.kbz += (toZ / d) * 2.4;
+    }
+    const range = this.cfg.attackRange * 1.15 + 0.25;
+    const dot = (toX * Math.sin(this.yaw) + toZ * Math.cos(this.yaw)) / d;
+    if (d <= range && dot > 0.2) {
+      ctx.player.damage(this.cfg.damage, this.root.position);
+    }
+  }
+
+  private pickAnim(want: number): void {
+    const sp = Math.hypot(this.vx, this.vz);
+    const ref = TUNE.clipRef;
+    switch (this.state) {
+      case S.Attack:
+      case S.Hit:
+        return; // set when entering
+      case S.Scream:
+        if (this.cur !== "scream" && this.kind === "crawler")
+          this.setAnim("crawl", 0.3);
+        return;
+      default:
+    }
+    if (this.kind === "crawler") {
+      if (sp < 0.12) this.setAnim("crawl", 0.12, 0.3);
+      else {
+        const key: ClipKey =
+          this.state === S.Chase && this.tpl.clips.crawlRun
+            ? "crawlRun"
+            : "crawl";
+        this.setAnim(key, Math.max(0.3, sp / ref.crawl), 0.25);
+      }
+      return;
+    }
+    if (this.state === S.Feed && want <= 0.01) {
+      this.setAnim(this.tpl.clips.attack2 ? "attack2" : "idle", 0.7, 0.3);
+      return;
+    }
+    if (sp < 0.12 && want <= 0.01) {
+      this.setAnim("idle", 0.85 + Math.random() * 0.0, 0.3);
+      return;
+    }
+    if (this.kind === "runner" && sp > 3.0) {
+      this.setAnim("run", sp / ref.run, 0.2);
+    } else {
+      this.setAnim("walk", Math.max(0.35, sp / ref.walk), 0.25);
+    }
+  }
+
+  private updateCorpse(dt: number): void {
+    const p = this.root.position;
+    this.corpseT += dt;
+    // slide to a stop
+    const kd = Math.exp(-5 * dt);
+    this.kbx *= kd;
+    this.kbz *= kd;
+    p.x += this.kbx * dt;
+    p.z += this.kbz * dt;
+    this.sh.ctx.collision.resolve(p, 0.3);
+    const gy = this.sh.ctx.terrain.heightAt(p.x, p.z);
+    const sinkT = this.corpseT - TUNE.corpseLife;
+    p.y = gy - (sinkT > 0 ? Math.min(1, sinkT / TUNE.corpseSink) * 0.7 : 0);
+    if (this.distToCam < 45 || this.corpseT < 2.5) this.mixer.update(dt);
+    if (sinkT > TUNE.corpseSink) this.release();
+  }
+
+  /** Set shadow casting by camera distance (called by the system). */
+  setShadows(on: boolean): void {
+    for (const m of this.meshes) if (m.castShadow !== on) m.castShadow = on;
+  }
+
+  /** Update bone world matrices so hit proxies / head position are exact. */
+  syncBones(): void {
+    this.root.updateMatrixWorld(true);
+  }
+
+  /** Visible in the camera frustum? */
+  inFrustum(fr: THREE.Frustum): boolean {
+    const p = this.root.position;
+    _sph.center.set(p.x, p.y + 0.9, p.z);
+    _sph.radius = 1.6;
+    return fr.intersectsSphere(_sph);
+  }
+
+  get corpseAge(): number {
+    return this.corpseT;
+  }
+
+  get isCorpse(): boolean {
+    return this.state === S.Dead;
+  }
+
+  /** Position of the chest (smoke, etc.) into _v. */
+  debugInfo(): string {
+    return `${this.kind}#${this.id} s${this.state} hp${this.health.toFixed(0)}`;
+  }
+}

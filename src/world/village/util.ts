@@ -98,13 +98,11 @@ export class MeshBuilder {
 
   /** Quad a,b,c,d counter-clockwise from the outside; `ref` is an interior point (local) used to fix winding. */
   quad(a: V3, b: V3, c: V3, d: V3, ref?: V3): void {
-    let A = this.w(a);
+    const A = this.w(a);
     let B = this.w(b);
     const C = this.w(c);
     let D = this.w(d);
-    const n = new V()
-      .subVectors(B, A)
-      .cross(new V().subVectors(D, A));
+    const n = new V().subVectors(B, A).cross(new V().subVectors(D, A));
     if (n.lengthSq() < 1e-14) return;
     n.normalize();
     if (ref) {
@@ -116,7 +114,6 @@ export class MeshBuilder {
       }
     }
     this.poly([A, B, C, D], n);
-    A = D = B;
   }
 
   tri(a: V3, b: V3, c: V3, ref?: V3): void {
@@ -128,7 +125,10 @@ export class MeshBuilder {
     n.normalize();
     if (ref) {
       const R = this.w(ref);
-      const cen = A.clone().add(B).add(C).multiplyScalar(1 / 3);
+      const cen = A.clone()
+        .add(B)
+        .add(C)
+        .multiplyScalar(1 / 3);
       if (n.dot(cen.sub(R)) < 0) {
         [B, C] = [C, B];
         n.negate();
@@ -218,14 +218,7 @@ export class MeshBuilder {
     return n;
   }
 
-  cylinder(
-    a: V3,
-    b: V3,
-    r0: number,
-    r1 = r0,
-    seg = 8,
-    caps = true,
-  ): void {
+  cylinder(a: V3, b: V3, r0: number, r1 = r0, seg = 8, caps = true): void {
     const A = this.w(a);
     const B = this.w(b);
     const axis = new V().subVectors(B, A);
@@ -498,8 +491,8 @@ const MODEL_CFG: Record<string, { h?: number; ground?: boolean }> = {
   wooden_bucket_01: { h: 0.35, ground: true },
   wooden_barrels_01: { h: 1.0, ground: true },
   wooden_crate_01: { h: 0.6, ground: true },
-  wooden_lantern_01: { h: 0.4 },
-  Lantern_01: { h: 0.45 },
+  wooden_lantern_01: { h: 0.4, ground: true },
+  Lantern_01: { h: 0.45, ground: true },
   stone_fire_pit: { h: 0.35, ground: true },
   wooden_picnic_table: { h: 0.8, ground: true },
   wicker_basket_01: { h: 0.4, ground: true },
@@ -641,3 +634,20 @@ export function toMesh(
 }
 
 export const tmpV = new THREE.Vector3();
+
+import { fallbackModel } from "./fallback";
+
+const propModelCache = new Map<string, Promise<Model | null>>();
+/** Real model if available, else procedural stand-in (or null for unknown ids). */
+export function getModel(
+  ctx: GameContext,
+  id: string,
+  mats: Mats,
+): Promise<Model | null> {
+  let p = propModelCache.get(id);
+  if (!p) {
+    p = loadModelFile(ctx, id).then((m) => m ?? fallbackModel(id, mats));
+    propModelCache.set(id, p);
+  }
+  return p;
+}
