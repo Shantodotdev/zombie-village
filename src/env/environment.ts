@@ -36,6 +36,7 @@ export const ENV_TUNING = {
   envIntensityNight: 0.12,
   hemiDay: 0.9,
   hemiNight: 2.9,
+  hemiTwilight: 2.2,
   /** Film grain and vignette. */
   grainNight: 0.1,
   grainDay: 0.02,
@@ -246,7 +247,9 @@ export async function createEnvironment(
       .copy(HEMI_GND_DAY)
       .lerp(HEMI_GND_GOLD, gold)
       .lerp(HEMI_GND_NIGHT, nightSky);
-    hemi.intensity = lerp(T.hemiDay, T.hemiNight, nightSky);
+    // the low sun barely reaches the ground: lift the sky fill through dusk and dawn
+    const fill = gold * (1 - nightSky) * T.hemiTwilight;
+    hemi.intensity = lerp(T.hemiDay, T.hemiNight, nightSky) + fill;
     scene.environmentIntensity = lerp(
       T.envIntensityDay,
       T.envIntensityNight,
@@ -336,6 +339,7 @@ export async function createEnvironment(
     },
 
     render(dt: number) {
+      ambience?.setPaused(dt === 0); // the main loop passes 0 while paused
       try {
         updateLighting();
         followCamera();

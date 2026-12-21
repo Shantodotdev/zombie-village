@@ -19,6 +19,7 @@ export class Ambience {
   private swell = 0;
   private lastPhase = "";
   private disposed = false;
+  private paused = false;
   private readonly start = () => this.init();
 
   constructor(private time: () => TimeOfDay | undefined) {
@@ -241,11 +242,20 @@ export class Ambience {
     }
   }
 
+  /** Silence wind, crickets and birds while the game is paused. */
+  setPaused(p: boolean): void {
+    if (p === this.paused) return;
+    this.paused = p;
+    const ac = this.ac;
+    if (!ac || ac.state === "closed") return;
+    void (p ? ac.suspend() : ac.resume()).catch(() => {});
+  }
+
   update(dt: number): void {
     const ac = this.ac;
     const t = this.time();
     if (!ac || !t || ac.state === "closed") return;
-    if (ac.state === "suspended") void ac.resume();
+    if (ac.state === "suspended" && !this.paused) void ac.resume();
 
     const night = t.nightFactor;
     const dayish = Math.max(0, 1 - night * 1.4);

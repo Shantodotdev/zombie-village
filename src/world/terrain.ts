@@ -171,6 +171,7 @@ if (wDirt > 0.003) {
   TxL m2 = fetchLayer(3.0, 3.4, wp + 17.0, wdx, wdy);
   float earth = 0.35 + 0.4 * smoothstep(0.3, 0.7, nMd + (nHi - 0.5) * 0.5);
   t.alb = mix(t.alb * vec3(1.1, 0.93, 0.74), m2.alb * vec3(0.95, 1.12, 0.92), earth);
+  t.alb = mix(vec3(dot(t.alb, vec3(0.2126, 0.7152, 0.0722))), t.alb, 0.75) * vec3(1.42, 1.14, 0.80);
   t.nor = mix(t.nor, m2.nor, earth * 0.6);
   t.alb = mix(t.alb, vec3(dot(t.alb, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.42, 0.98, 0.62), 0.55);
   t.arm.g = max(t.arm.g, 0.9);
