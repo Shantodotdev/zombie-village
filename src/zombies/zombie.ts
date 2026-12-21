@@ -837,6 +837,19 @@ export class Zombie implements Damageable {
     this.kbz *= kd;
     p.x += (this.vx + this.kbx) * dt;
     p.z += (this.vz + this.kbz) * dt;
+    // never stand inside the player: keep them at arm's length, in view
+    if (ctx.player.alive) {
+      const px = p.x - P.x;
+      const pz = p.z - P.z;
+      const pd = Math.hypot(px, pz);
+      const gap =
+        this.kind === "crawler" ? TUNE.playerGapCrawler : TUNE.playerGap;
+      if (pd < gap && pd > 1e-4) {
+        const k = ((gap - pd) / pd) * Math.min(1, dt * 12);
+        p.x += px * k;
+        p.z += pz * k;
+      }
+    }
     ctx.collision.resolve(p, TUNE.bodyRadius);
     p.y = ctx.terrain.heightAt(p.x, p.z);
 

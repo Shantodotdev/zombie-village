@@ -51,3 +51,8 @@ bark_brown_02, brown_mud_leaves_01, clay_roof_tiles_02, forest_ground_04, leafy_
 ## Not used (not on the approved source list)
 
 - A more realistic rigged dairy cow (CC0, 24k tris, https://corevault.dev/examples/dairy-cow-rig) exists on corevault.dev, which is not one of the approved sources, so it was NOT downloaded.
+
+## Realistic zombies (public/assets/zombies/human)
+
+- Bodies: generated with MPFB / MakeHuman (base mesh and exported characters CC0), dressed, painted and decimated by `tools/zombies/build_humans.py` and `paint_humans.py`.
+- Animations: Universal Animation Library 1 and 2 by Quaternius (CC0, https://opengameart.org/content/universal-animation-library and .../universal-animation-library-2), retargeted by `tools/zombies/animate_humans.py`; the crawl is generated in code.

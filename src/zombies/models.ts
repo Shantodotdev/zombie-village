@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { GameContext } from "../core/types";
 import { clone as SkeletonUtilsClone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { grimeMaterial, TINTS } from "./materials";
+import { TUNE } from "./tuning";
 
 export type ClipKey =
   | "idle"
@@ -46,7 +47,7 @@ export interface Template {
 }
 
 export interface ModelSet {
-  origin: "mixamo" | "cc0";
+  origin: "mixamo" | "human" | "cc0";
   templates: Template[];
 }
 
@@ -61,20 +62,20 @@ function norm(name: string): string {
 
 const BONE_ALIASES: Record<string, string[]> = {
   head: ["head"],
-  neck: ["neck"],
-  hips: ["hips", "body"],
-  chest: ["torso", "spine2", "chest", "spine1"],
+  neck: ["neck", "neck01"],
+  hips: ["hips", "body", "pelvis"],
+  chest: ["torso", "spine03", "spine2", "chest", "spine1"],
   uArmL: ["upperarml", "leftarm"],
   lArmL: ["lowerarml", "leftforearm"],
-  handL: ["leftmiddle1", "middle1l", "lefthand"],
+  handL: ["leftmiddle1", "middle1l", "lefthand", "handl"],
   uArmR: ["upperarmr", "rightarm"],
   lArmR: ["lowerarmr", "rightforearm"],
-  handR: ["rightmiddle1", "middle1r", "righthand"],
-  uLegL: ["upperlegl", "leftupleg"],
-  lLegL: ["lowerlegl", "leftleg"],
+  handR: ["rightmiddle1", "middle1r", "righthand", "handr"],
+  uLegL: ["upperlegl", "leftupleg", "thighl"],
+  lLegL: ["lowerlegl", "leftleg", "calfl"],
   footL: ["footl", "leftfoot"],
-  uLegR: ["upperlegr", "rightupleg"],
-  lLegR: ["lowerlegr", "rightleg"],
+  uLegR: ["upperlegr", "rightupleg", "thighr"],
+  lLegR: ["lowerlegr", "rightleg", "calfr"],
   footR: ["footr", "rightfoot"],
 };
 
@@ -103,6 +104,11 @@ function buildTemplate(
   gltfScene: THREE.Object3D,
   clips: Partial<Record<ClipKey, THREE.AnimationClip>>,
   origin: string,
+  opts: {
+    /** Keep the authored size (metres) instead of normalising to TARGET_HEIGHT. */
+    keepSize?: boolean;
+    variants?: (mesh: THREE.Mesh) => THREE.Material[];
+  } = {},
 ): Template {
   const source = gltfScene;
   const nodeNames = new Set<string>();
@@ -131,7 +137,7 @@ function buildTemplate(
   const box = new THREE.Box3().setFromObject(source, true);
   const h0 = Math.max(0.1, box.max.y - box.min.y);
   // crawl-posed or oddly sized files: use Box height but guard
-  const s = TARGET_HEIGHT / h0;
+  const s = opts.keepSize ? 1 : TARGET_HEIGHT / h0;
   source.scale.setScalar(s);
   source.updateMatrixWorld(true);
   box.setFromObject(source, true);
@@ -242,6 +248,10 @@ function buildTemplate(
   source.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
+    if (opts.variants) {
+      variants.set(mesh.name, opts.variants(mesh));
+      return;
+    }
     const mat = Array.isArray(mesh.material)
       ? mesh.material[0]!
       : mesh.material;
@@ -317,6 +327,101 @@ async function loadCC0(ctx: GameContext): Promise<ModelSet> {
   }
   if (!templates.length) throw new Error("no CC0 zombie skins loaded");
   return { origin: "cc0", templates };
+}
+
+/* ------------------------------------------------- realistic human set (tools/zombies) */
+
+const HUMANS = ["farmer", "woman", "heavy", "lean"];
+/** Natural ground speed (m/s) of the authored in-place clips; retimed to TUNE.clipRef. */
+const HUMAN_SPEED = { walk: 1.0, run: 3.26, crawl: 0.45 };
+
+function retime(
+  clip: THREE.AnimationClip,
+  natural: number,
+  ref: number,
+): THREE.AnimationClip {
+  const k = natural / ref;
+  if (Math.abs(k - 1) < 0.02) return clip;
+  const c = clip.clone();
+  for (const t of c.tracks) t.times = t.times.map((v) => v * k);
+  c.duration *= k;
+  return c;
+}
+
+async function loadHumans(ctx: GameContext): Promise<ModelSet> {
+  const templates = await Promise.all(
+    HUMANS.map(async (name): Promise<Template | null> => {
+      try {
+        const dir = "zombies/human/";
+        const [gl, sd, sn, sa, cd, cn] = await Promise.all([
+          ctx.assets.gltf(`${dir}human_${name}.glb`),
+          ctx.assets.texture(`${dir}${name}_skin_diff.jpg`, true),
+          ctx.assets.texture(`${dir}${name}_skin_nor.jpg`, false),
+          ctx.assets.texture(`${dir}${name}_skin_arm.jpg`, false),
+          ctx.assets.texture(`${dir}${name}_cloth_diff.webp`, true),
+          ctx.assets.texture(`${dir}${name}_cloth_nor.jpg`, false),
+        ]);
+        for (const t of [sd, sn, sa, cd, cn]) {
+          t.flipY = false; // glTF uv convention
+          t.anisotropy = 4;
+          t.needsUpdate = true;
+        }
+        const clips: Partial<Record<ClipKey, THREE.AnimationClip>> = {};
+        for (const c of gl.animations) clips[c.name as ClipKey] = c;
+        const ref = TUNE.clipRef;
+        for (const k of ["walk", "run", "crawl"] as const)
+          if (clips[k]) clips[k] = retime(clips[k], HUMAN_SPEED[k], ref[k]);
+        clips.crawlRun = clips.crawl;
+        clips.attackRun = clips.attack1;
+        // same textures, different complexion and dye per variant
+        const skinTint = [0xffffff, 0xe6ecd8, 0xd8dce6, 0xf2e2cc];
+        const clothTint = [0xffffff, 0xb9c4a4, 0x9fb0cf, 0xd9c08f];
+        const variants = (mesh: THREE.Mesh): THREE.Material[] => {
+          const cloth = mesh.name.includes("cloth");
+          return (cloth ? clothTint : skinTint).map(
+            (tint) =>
+              new THREE.MeshStandardMaterial(
+                cloth
+                  ? {
+                      color: tint,
+                      map: cd,
+                      normalMap: cn,
+                      roughness: 0.93,
+                      metalness: 0,
+                      alphaTest: 0.5,
+                      side: THREE.DoubleSide,
+                      envMapIntensity: 0.5,
+                    }
+                  : {
+                      color: tint,
+                      map: sd,
+                      normalMap: sn,
+                      aoMap: sa,
+                      aoMapIntensity: 0.25, // the albedo already carries most of it
+                      roughnessMap: sa,
+                      roughness: 1,
+                      metalness: 0,
+                      envMapIntensity: 0.6,
+                    },
+              ),
+          );
+        };
+        return buildTemplate(
+          name,
+          SkeletonUtilsClone(gl.scene),
+          clips,
+          "human",
+          { keepSize: true, variants },
+        );
+      } catch (e) {
+        console.warn("[zombies] human failed", name, e);
+        return null;
+      }
+    }),
+  );
+  const ok = templates.filter((t): t is Template => !!t);
+  if (!ok.length) throw new Error("no human zombies loaded");
+  return { origin: "human", templates: ok };
 }
 
 /* ------------------------------------------------------------- Mixamo set */
@@ -412,6 +517,11 @@ export async function loadModelSet(ctx: GameContext): Promise<ModelSet> {
     }
   } catch {
     /* no mixamo set (404 / html fallback / bad json): use the CC0 characters */
+  }
+  try {
+    return await loadHumans(ctx);
+  } catch (e) {
+    console.warn("[zombies] falling back to the simple characters", e);
   }
   return loadCC0(ctx);
 }

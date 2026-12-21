@@ -27,6 +27,9 @@ const LODS: Lod[] = [
   { cell: 1.5, n: 76, per: 70, ring: [13, 21, 44, 54], width: 1.6, segs: 2 },
   { cell: 2.2, n: 94, per: 40, ring: [46, 56, 76, 102], width: 3.2, segs: 1 },
 ];
+/** Camera turn (rad) / step (m) tolerated before the visible grass cells are repacked. */
+const REPACK_ANGLE = 0.06;
+const REPACK_MOVE = 0.4;
 const FLOWER = { cell: 1.6, n: 46, per: 5 };
 
 const COMMON_VS = /* glsl */ `
@@ -432,6 +435,44 @@ export async function createGrass(ctx: GameContext): Promise<System> {
     return t * t * (3 - 2 * t);
   };
 
+  const packed = { x: 1e9, z: 1e9, fx: 0, fz: 0, a: 0 };
+  /** Write the visible cells of one layer into its lookup texture. */
+  const packLayer = (
+    l: (typeof layers)[number],
+    camX: number,
+    camZ: number,
+    fx: number,
+    fz: number,
+    cullA: number,
+  ) => {
+    const { cell, n, data } = l;
+    const bx = Math.floor(camX / cell) - (n >> 1);
+    const bz = Math.floor(camZ / cell) - (n >> 1);
+    const rad = cell * 0.71 + 0.5 + REPACK_MOVE;
+    const near = Math.max(0, l.r0 - rad) ** 2;
+    const far = (l.r1 + rad) ** 2;
+    let k = 0;
+    for (let j = 0; j < n; j++) {
+      const dz = (bz + j + 0.5) * cell - camZ;
+      for (let i = 0; i < n; i++) {
+        const dx = (bx + i + 0.5) * cell - camX;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < near || d2 > far) continue;
+        if (d2 > (4 + rad) ** 2) {
+          const d = Math.sqrt(d2);
+          const lim = cullA + rad / d;
+          if (lim < Math.PI && (dx * fx + dz * fz) / d < Math.cos(lim))
+            continue;
+        }
+        data[k++] = bx + i;
+        data[k++] = bz + j;
+      }
+    }
+    l.geo.instanceCount = (k / 2) * l.per;
+    l.mesh.visible = k > 0;
+    l.tex.needsUpdate = true;
+  };
+
   return {
     update(_dt, time) {
       const cam = ctx.camera;
@@ -452,32 +493,21 @@ export async function createGrass(ctx: GameContext): Promise<System> {
       }
       // pack the cells that are inside the ring and in front of the camera
       const cullA =
-        shared.uCullCos.value <= -1 ? 9 : Math.acos(shared.uCullCos.value);
+        shared.uCullCos.value <= -1
+          ? 9
+          : Math.acos(shared.uCullCos.value) + REPACK_ANGLE;
       const fx = shared.uFwdH.value.x;
       const fz = shared.uFwdH.value.y;
-      for (const l of layers) {
-        const { cell, n, data } = l;
-        const bx = Math.floor(cam.position.x / cell) - (n >> 1);
-        const bz = Math.floor(cam.position.z / cell) - (n >> 1);
-        const rad = cell * 0.71 + 0.5;
-        let k = 0;
-        for (let j = 0; j < n; j++)
-          for (let i = 0; i < n; i++) {
-            const dx = (bx + i + 0.5) * cell - cam.position.x;
-            const dz = (bz + j + 0.5) * cell - cam.position.z;
-            const d = Math.hypot(dx, dz);
-            if (d + rad < l.r0 || d - rad > l.r1) continue;
-            if (d > 4 + rad) {
-              const lim = cullA + rad / d;
-              if (lim < Math.PI && (dx * fx + dz * fz) / d < Math.cos(lim))
-                continue;
-            }
-            data[k++] = bx + i;
-            data[k++] = bz + j;
-          }
-        l.geo.instanceCount = (k / 2) * l.per;
-        l.mesh.visible = k > 0;
-        l.tex.needsUpdate = true;
+      const cx = cam.position.x;
+      const cz = cam.position.z;
+      // the cone and rings carry a margin, so only repack after a real turn or step
+      if (
+        Math.hypot(cx - packed.x, cz - packed.z) > REPACK_MOVE ||
+        fx * packed.fx + fz * packed.fz < Math.cos(REPACK_ANGLE) ||
+        Math.abs(cullA - packed.a) > 0.02
+      ) {
+        Object.assign(packed, { x: cx, z: cz, fx, fz, a: cullA });
+        for (const l of layers) packLayer(l, cx, cz, fx, fz, cullA);
       }
       const t = ctx.time;
       if (t) {

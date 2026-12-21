@@ -108,9 +108,12 @@ export function createPondReflection(
       if (SKIP.test(o.name)) hide(o);
     });
     const autoShadow = renderer.shadowMap.autoUpdate;
+    const autoMatrix = scene.matrixWorldAutoUpdate;
     const prev = renderer.getRenderTarget();
     try {
       renderer.shadowMap.autoUpdate = false;
+      // last frame's matrices are plenty for a rippled mirror; the main pass updates them
+      scene.matrixWorldAutoUpdate = false;
       renderer.setRenderTarget(rt);
       renderer.clear();
       renderer.render(scene, cam);
@@ -121,6 +124,7 @@ export function createPondReflection(
     } finally {
       renderer.setRenderTarget(prev);
       renderer.shadowMap.autoUpdate = autoShadow;
+      scene.matrixWorldAutoUpdate = autoMatrix;
       for (const o of hidden) o.visible = true;
     }
   });
