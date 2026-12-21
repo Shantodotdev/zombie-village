@@ -48,7 +48,7 @@ const GradeShader = {
       c = 0.18 * pow( max( c, 0.0 ) / 0.18, vec3( mix( 1.12, 1.04, uNight ) ) );
       // warm day / golden hour grade, teal-blue night grade
       vec3 dayTint = mix( vec3( 1.03, 1.0, 0.95 ), vec3( 1.09, 0.98, 0.85 ), uGold );
-      vec3 nightTint = vec3( 0.80, 0.97, 1.18 );
+      vec3 nightTint = vec3( 0.88, 0.97, 1.1 );
       c *= mix( dayTint, nightTint, uNight );
       // vignette
       vec2 q = vUv - 0.5;

@@ -125,6 +125,7 @@ export class Zombie implements Damageable {
     readonly tpl: Template,
     private sh: Shared,
   ) {
+    this.headRadius = tpl.headRadius;
     this.model = cloneSkinned(tpl.source);
     this.root.add(this.model);
     this.mixer = new THREE.AnimationMixer(this.model);
@@ -224,11 +225,12 @@ export class Zombie implements Damageable {
     this.curAction = null;
     this.setAnim(
       kind === "crawler" ? "crawl" : "idle",
+      kind === "crawler" ? 0.12 : 1,
       0,
-      kind === "crawler" ? 0.2 : 1,
-      true,
     );
-    if (this.curAction) this.curAction.time = Math.random() * 1.2;
+    const ca = this.curAction as THREE.AnimationAction | null;
+    if (ca) ca.time = Math.random() * 1.2;
+    this.root.rotation.y = this.yaw;
     this.root.visible = true;
     if (!this.root.parent) this.sh.ctx.scene.add(this.root);
     this.sh.ctx.damageables.add(this);
@@ -607,7 +609,12 @@ export class Zombie implements Damageable {
       case S.Chase:
         return c.chaseSpeed;
       case S.Wander:
-        return this.dawn ? c.speed * 0.6 : c.speed;
+        if (this.dawn) return c.speed * 0.6;
+        // march in faster while still out in the forest
+        {
+          const p = this.root.position;
+          return p.x * p.x + p.z * p.z > 3600 ? c.speed * 1.5 : c.speed;
+        }
       case S.Feed:
         return c.speed;
       default:

@@ -36,6 +36,7 @@ export interface Template {
   hipsBone: string;
   /** Head centre in head-bone space. */
   headLocal: THREE.Vector3;
+  headRadius: number;
   segments: ProxySeg[];
   boundCenter: Map<string, THREE.Vector3>;
   boundRadius: number;
@@ -154,6 +155,7 @@ function buildTemplate(
     _a.z,
   );
   const headLocal = head.worldToLocal(centre.clone());
+  const headRadius = Math.max(0.13, Math.min(0.2, (top - _a.y) * 0.5));
 
   const segments: ProxySeg[] = [];
   const capsule = (
@@ -201,7 +203,7 @@ function buildTemplate(
   capsule("lLegR", "footR", 0.09);
   // head sphere (a very short capsule)
   {
-    const geo = new THREE.SphereGeometry(0.17, 8, 6);
+    const geo = new THREE.SphereGeometry(headRadius * 1.1, 8, 6);
     const local = new THREE.Matrix4().makeTranslation(
       headLocal.x,
       headLocal.y,
@@ -240,9 +242,12 @@ function buildTemplate(
     const mat = Array.isArray(mesh.material)
       ? mesh.material[0]!
       : mesh.material;
+    mesh.geometry.computeBoundingBox();
+    const bb = mesh.geometry.boundingBox!;
+    const unit = Math.max(bb.max.y - bb.min.y, bb.max.z - bb.min.z, 1e-3);
     variants.set(
       mesh.name,
-      TINTS.map((t) => grimeMaterial(mat, t)),
+      TINTS.map((t) => grimeMaterial(mat, t, unit)),
     );
   });
 
@@ -254,6 +259,7 @@ function buildTemplate(
     headBone: head.name,
     hipsBone: hips.name,
     headLocal,
+    headRadius,
     segments,
     boundCenter,
     boundRadius,

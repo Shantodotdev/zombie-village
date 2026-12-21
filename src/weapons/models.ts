@@ -403,13 +403,19 @@ export async function loadBowModel(
   try {
     const gltf = await ctx.assets.gltf("models/bow.glb");
     const obj = gltf.scene.clone(true);
+    // the animated string is drawn in code; drop any static string baked into the model
+    const baked: THREE.Object3D[] = [];
+    obj.traverse((o) => {
+      if (/string/i.test(o.name)) baked.push(o);
+    });
+    for (const o of baked) o.removeFromParent();
     const manifest = await loadManifest();
     const entry = findEntry(manifest, "bow.glb");
     const a = analyse(obj);
     const ord = order(a.size);
     const bY = axisOf(a.size, ord[0]);
     let bZ = axisOf(a.size, ord[1]);
-    const front = parseDir(entry?.tip); // optional: direction of the string side
+    const front = parseDir(entry?.tip ?? "+z"); // string side; our bow.glb has its string on +z
     if (front) bZ = front.clone();
     else if (
       a.centroid.getComponent(ord[1]) - a.center.getComponent(ord[1]) <

@@ -246,7 +246,7 @@ export async function createGrass(ctx: GameContext): Promise<System> {
   ) => {
     const m = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.85,
+      roughness: 0.95,
       metalness: 0,
       side: THREE.DoubleSide,
     });

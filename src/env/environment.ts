@@ -17,10 +17,10 @@ export const ENV_TUNING = {
   /** Tone-mapping exposure: day, golden hour, night. */
   exposureDay: 0.55,
   exposureGold: 0.55,
-  exposureNight: 2.6,
+  exposureNight: 2.4,
   /** Sun / moon light intensity (three physical units). */
   sunIntensity: 4.5,
-  moonIntensity: 1.8,
+  moonIntensity: 0.6,
   /** FogExp2 density: clear day, golden hour, night. */
   fogDay: 0.0016,
   fogGold: 0.0024,
@@ -33,9 +33,9 @@ export const ENV_TUNING = {
   bloomRadius: 0.6,
   /** Image-based light and hemisphere ambient. */
   envIntensityDay: 1.0,
-  envIntensityNight: 0.5,
+  envIntensityNight: 0.12,
   hemiDay: 0.9,
-  hemiNight: 3.2,
+  hemiNight: 2.4,
   /** Film grain and vignette. */
   grainNight: 0.1,
   grainDay: 0.02,
@@ -59,7 +59,7 @@ const SUN_GOLD = C(1.0, 0.58, 0.3);
 const MOON_COL = C(0.55, 0.68, 1.0);
 const HEMI_SKY_DAY = C(0.42, 0.6, 0.95);
 const HEMI_SKY_GOLD = C(0.6, 0.45, 0.55);
-const HEMI_SKY_NIGHT = C(0.1, 0.17, 0.4);
+const HEMI_SKY_NIGHT = C(0.11, 0.15, 0.3);
 const HEMI_GND_DAY = C(0.2, 0.17, 0.1);
 const HEMI_GND_GOLD = C(0.22, 0.12, 0.07);
 const HEMI_GND_NIGHT = C(0.03, 0.04, 0.07);
