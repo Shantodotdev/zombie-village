@@ -1,3 +1,6 @@
 node_modules
 dist
 raw-assets
+__pycache__/
+*.pyc
+tools/assets/previews/
