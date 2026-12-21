@@ -4,6 +4,7 @@ import type { Damageable, GameContext, System } from "../core/types";
 import { BOW, KNIFE } from "../core/config";
 import { playerStatus as ps, weaponStatus as ws } from "../player/status";
 import { sfx } from "../player/audio";
+import { impact } from "../world/impact";
 import { SolidIndex } from "./solids";
 import { loadArms, placeArm } from "./arms";
 import {
@@ -334,6 +335,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
   const raycaster = new THREE.Raycaster();
   raycaster.layers.enableAll();
   const NEG_Z = new THREE.Vector3(0, 0, -1);
+  const UPV = new THREE.Vector3(0, 1, 0);
   let nowT = 0;
 
   function spawnArrow(origin: THREE.Vector3, vel: THREE.Vector3) {
@@ -391,6 +393,12 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     a.mesh.rotateX((Math.random() - 0.5) * 0.04);
     a.mesh.rotateZ(Math.random() * 6.28);
     hum(a, f * (kind === "ground" ? 0.5 : 1));
+    impact.burst(
+      kind === "ground" ? "dust" : "chips",
+      point,
+      kind === "ground" ? UPV : v1.copy(dir).negate(),
+      Math.round(4 + 9 * f),
+    );
     sfx.impact(kind, volumeAt(point));
   }
 
@@ -438,6 +446,8 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     a.pickable = true;
     a.vel.set(0, 0, 0);
     sfx.impact(hard ? "stone" : "wood", volumeAt(point));
+    impact.burst(hard ? "sparks" : "chips", point, normal, hard ? 9 : 5);
+    if (hard) impact.burst("dust", point, normal, 3);
     return true;
   }
 
@@ -645,6 +655,12 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
           done = true;
           resolveHit(a, best, dirV);
         } else {
+          // into the pond: a splash, and the water swallows most of the speed
+          const w = a.vel.y < 0 ? ctx.terrain.waterAt(p1.x, p1.z) : null;
+          if (w !== null && p0.y > w && p1.y <= w) {
+            impact.splash(v4.set(p1.x, w, p1.z), 0.7, volumeAt(p1));
+            a.vel.multiplyScalar(0.3);
+          }
           pos.copy(p1);
         }
       }
@@ -991,7 +1007,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
   // Full draw: the nock is anchored under the right eye and the arrow points
   // at the crosshair.
   const aimPose = (() => {
-    const anchor = new THREE.Vector3(0.12, -0.125, -0.26);
+    const anchor = new THREE.Vector3(0.125, -0.15, -0.36);
     const nock = new THREE.Vector3(0, rest.y, tipTop.z + MAX_PULL);
     const local = rest.clone().sub(nock).normalize();
     const dir = new THREE.Vector3(0, 0, -20).sub(anchor).normalize();

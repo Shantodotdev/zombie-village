@@ -6,6 +6,7 @@ import { getGround, pondPoint, pondQ } from "./ground/ground";
 import { GROUND_GLSL, chunksPresent } from "./ground/glsl";
 import { valueNoise } from "./ground/noise";
 import { createPondReflection } from "./reflection";
+import { RING_COUNT, rings } from "./impact";
 
 /**
  * Pond: a single transparent plane whose shader derives depth from the terrain height texture
@@ -32,6 +33,7 @@ uniform float uWaterY;
 uniform sampler2D uRefl;
 uniform mat4 uReflM;
 uniform float uReflK;
+uniform vec4 uRings[${RING_COUNT}];
 varying vec3 vWPos;
 vec3 wWaveN;
 vec2 waveGrad(vec2 p, vec2 d, float k, float w, float amp) {
@@ -63,6 +65,16 @@ const WATER_NORMAL = /* glsl */ `
   vec2 u2 = p * 0.55 + vec2(-uTime * 0.017, uTime * 0.013);
   float b0 = texture2D(uNoise, u2).a;
   g += vec2(texture2D(uNoise, u2 + vec2(e, 0.0)).a - b0, texture2D(uNoise, u2 + vec2(0.0, e)).a - b0) / e * 0.55 * 0.004;
+  // rings from feet, arrows and floating things
+  for (int i = 0; i < ${RING_COUNT}; i++) {
+    float age = uTime - uRings[i].z;
+    if (age < 0.0 || age > 4.5) continue;
+    vec2 q = p - uRings[i].xy;
+    float d = length(q) + 1e-4;
+    float r = d - age * 1.15;
+    float env = exp(-r * r * 9.0) * exp(-age * 1.0) * uRings[i].w * smoothstep(0.0, 0.12, age);
+    g += (q / d) * cos(r * 15.0) * env * 0.3;
+  }
   vec3 nW = normalize(vec3(-g.x, 1.0, -g.y));
   wWaveN = nW;
   normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
@@ -220,6 +232,63 @@ function cattailGeometry() {
   return merged;
 }
 
+/** A water-lily leaf seen from above: forked veins, darker rim, nibbles and brown spots. */
+function lilyTexture(): THREE.CanvasTexture {
+  const n = 256;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = n;
+  const g = cv.getContext("2d")!;
+  const r = mulberry32(5);
+  const c = n / 2;
+  const base = g.createRadialGradient(c, c, 4, c, c, c);
+  base.addColorStop(0, "#8fa05a");
+  base.addColorStop(0.18, "#5c7a3a");
+  base.addColorStop(0.8, "#48672f");
+  base.addColorStop(0.94, "#5a5a2c");
+  base.addColorStop(1, "#5e4426");
+  g.fillStyle = base;
+  g.fillRect(0, 0, n, n);
+  // mottling
+  for (let i = 0; i < 260; i++) {
+    const a = r() * Math.PI * 2;
+    const d = Math.sqrt(r()) * c;
+    g.fillStyle = r() < 0.5 ? "rgba(30,50,18,0.10)" : "rgba(150,165,90,0.08)";
+    g.beginPath();
+    g.arc(c + Math.cos(a) * d, c + Math.sin(a) * d, 4 + r() * 16, 0, 7);
+    g.fill();
+  }
+  // veins fork towards the rim
+  g.lineCap = "round";
+  const vein = (a: number, d: number, len: number, w: number, k: number) => {
+    const x0 = c + Math.cos(a) * d;
+    const y0 = c + Math.sin(a) * d;
+    const a2 = a + (r() - 0.5) * 0.08;
+    const d2 = d + len;
+    g.strokeStyle = `rgba(172,184,112,${0.25 + w * 0.12})`;
+    g.lineWidth = w;
+    g.beginPath();
+    g.moveTo(x0, y0);
+    g.lineTo(c + Math.cos(a2) * d2, c + Math.sin(a2) * d2);
+    g.stroke();
+    if (k <= 0) return;
+    vein(a2 + 0.09, d2, len * 0.75, w * 0.6, k - 1);
+    vein(a2 - 0.09, d2, len * 0.75, w * 0.6, k - 1);
+  };
+  for (let i = 0; i < 15; i++) vein((i / 15) * Math.PI * 2, 2, 52, 2.6, 2);
+  for (let i = 0; i < 9; i++) {
+    const a = r() * Math.PI * 2;
+    const d = (0.4 + 0.6 * r()) * c;
+    g.fillStyle = `rgba(74,48,22,${0.25 + r() * 0.4})`;
+    g.beginPath();
+    g.arc(c + Math.cos(a) * d, c + Math.sin(a) * d, 1.5 + r() * 6, 0, 7);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
 export async function createWater(ctx: GameContext): Promise<System> {
   const ground = getGround();
   const disposables: { dispose(): void }[] = [];
@@ -240,6 +309,7 @@ export async function createWater(ctx: GameContext): Promise<System> {
     uRefl: { value: mirror.texture },
     uReflM: { value: mirror.matrix },
     uReflK: mirror.strength,
+    uRings: { value: rings },
   };
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -408,12 +478,16 @@ export async function createWater(ctx: GameContext): Promise<System> {
     0.35,
     Math.PI * 2 - 0.7,
   ).rotateX(-Math.PI / 2);
+  const padTex = lilyTexture();
   const padMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.55,
+    map: padTex,
+    bumpMap: padTex,
+    bumpScale: 1.5,
+    roughness: 0.42,
     side: THREE.DoubleSide,
   });
-  disposables.push(padGeo, padMat);
+  disposables.push(padGeo, padMat, padTex);
   const padMats: THREE.Matrix4[] = [];
   const padCols: THREE.Color[] = [];
   for (let cl = 0; cl < 6; cl++) {
@@ -434,11 +508,7 @@ export async function createWater(ctx: GameContext): Promise<System> {
       tmp.updateMatrix();
       padMats.push(tmp.matrix.clone());
       padCols.push(
-        new THREE.Color(
-          0.06 + rnd() * 0.05,
-          0.16 + rnd() * 0.08,
-          0.04,
-        ).multiplyScalar(1.0),
+        new THREE.Color(0xffffff).multiplyScalar(0.65 + rnd() * 0.5),
       );
     }
   }

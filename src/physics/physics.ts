@@ -4,6 +4,7 @@ import type { GameContext, System } from "../core/types";
 import type { Collider as Flat } from "../core/collision";
 import { PLAY_HALF } from "../world/layout";
 import { sfx } from "../player/audio";
+import { impact } from "../world/impact";
 import { GROUP } from "./groups";
 import { MOVABLE, movables, type Movable, type MovableSpec } from "./movables";
 import { Ragdoll, type RagdollRig } from "./ragdoll";
@@ -60,6 +61,9 @@ interface Prop {
   size: THREE.Vector3;
   reach: number;
   speed: number;
+  /** Was in the pond last frame; metres drifted since the last ring. */
+  wet: boolean;
+  drift: number;
   quiet: number;
   awake: boolean;
 }
@@ -154,6 +158,8 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
       size,
       reach: size.length() / 2,
       speed: 0,
+      wet: false,
+      drift: 0,
       quiet: 0,
       awake: true,
     };
@@ -372,7 +378,23 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
         p.body.setTranslation({ x: _p.x, y: _p.y + 1, z: _p.z }, true);
         p.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
       }
+      const w = ctx.terrain.waterAt(t.x, t.z);
+      const wet = w !== null && t.y - p.size.y / 2 < w;
+      if (wet && !p.wet)
+        impact.splash(
+          _v.set(t.x, w, t.z),
+          1.2,
+          0.8 / (1 + eye.distanceTo(_v) * 0.1),
+        );
+      p.wet = wet;
       const v = p.body.linvel();
+      if (wet) {
+        p.drift += Math.hypot(v.x, v.y, v.z) * dt;
+        if (p.drift > 0.35) {
+          p.drift = 0;
+          impact.ring(t.x, t.z, 0.35);
+        }
+      }
       const sp = Math.hypot(v.x, v.y, v.z);
       // a sudden loss of speed is a knock
       const knock = p.speed - sp;

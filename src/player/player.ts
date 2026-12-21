@@ -4,6 +4,7 @@ import { PLAYER } from "../core/config";
 import { PLAYER_SPAWN } from "../world/layout";
 import { playerStatus as st } from "./status";
 import { resumeAudio, sfx } from "./audio";
+import { impact } from "../world/impact";
 
 const EYE_STAND = 1.65;
 const EYE_CROUCH = 1.05;
@@ -319,13 +320,16 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       velY -= PLAYER.gravity * dt;
       feetY += velY * dt;
       if (feetY <= g2) {
-        const impact = -velY;
+        const hit = -velY;
         feetY = g2;
         velY = 0;
         grounded = true;
-        if (impact > 2.5) {
-          landVel -= Math.min(impact, 10) * 0.9;
-          sfx.land(Math.min(1, impact / 8));
+        if (hit > 2.5) {
+          landVel -= Math.min(hit, 10) * 0.9;
+          sfx.land(Math.min(1, hit / 8));
+          const w = waterAt(position.x, position.z);
+          if (w !== null)
+            impact.splash(new THREE.Vector3(position.x, w, position.z), 1.1, 1);
           vel.x *= 0.7;
           vel.z *= 0.7;
         }
@@ -357,8 +361,10 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       stepCount = sc;
       if (moving) {
         const vol = sprinting ? 1 : wantCrouch ? 0.25 : 0.55;
-        if (wading) sfx.splash(vol * 0.9);
-        else sfx.footstep(vol, sprinting);
+        if (wading) {
+          const at = new THREE.Vector3(position.x, water!, position.z);
+          impact.splash(at, 0.25 + vol * 0.5, vol * 0.9);
+        } else sfx.footstep(vol, sprinting);
       }
     }
     // noise level for zombies

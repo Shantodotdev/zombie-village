@@ -8,6 +8,7 @@ import type { ZombieAudio } from "./audio";
 import type { NavField } from "./navfield";
 import { TUNE } from "./tuning";
 import { sfx } from "../player/audio";
+import { impact } from "../world/impact";
 import type { Ragdoll } from "../physics/ragdoll";
 
 export const S = {
@@ -151,6 +152,8 @@ export class Zombie implements Damageable {
   private variantIdx = 0;
   private speedJitter = 1;
   private inWater = false;
+  /** Metres to wade until the next ring on the water. */
+  private wadeT = 0;
   private lunged = false;
   // dawn
   dawn = false;
@@ -851,6 +854,14 @@ export class Zombie implements Damageable {
       this.thinkT = (this.distToCam < 40 ? 0.18 : 0.32) + Math.random() * 0.1;
       this.think();
       if (this.state === S.Dead) return;
+    }
+
+    if (this.inWater && this.distToCam < 45) {
+      this.wadeT -= dt * Math.hypot(this.vx, this.vz);
+      if (this.wadeT <= 0) {
+        this.wadeT = 0.5;
+        impact.ring(p.x, p.z, 0.5);
+      }
     }
 
     // groans

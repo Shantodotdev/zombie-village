@@ -515,7 +515,7 @@ const MODEL_CFG: Record<string, { h?: number; ground?: boolean }> = {
   Lantern_01: { h: 0.45, ground: true },
   stone_fire_pit: { h: 0.35, ground: true },
   wooden_picnic_table: { h: 0.8, ground: true },
-  wicker_basket_01: { h: 0.4, ground: true },
+  wicker_basket_01: { h: 0.2, ground: true },
   hatchet: { h: 0.4 },
   tree_stump_01: { h: 0.55, ground: true },
   dead_tree_trunk: { h: 0.3, ground: true },
