@@ -35,7 +35,7 @@ uniform vec2 uFwdH;
 uniform float uCullCos;
 uniform sampler2D uSplatA;
 uniform sampler2D uSplatB;
-uniform vec2 uBase;
+uniform sampler2D uCells; // rg = visible cell coordinates, packed by the CPU each frame
 uniform float uCell;
 uniform int uGridN;
 uniform int uPer;
@@ -56,9 +56,7 @@ uint cellSeed(out vec2 wxz, out float dist, out vec2 delta) {
   int id = gl_InstanceID;
   int cell = id / uPer;
   int bi = id - cell * uPer;
-  int cz = cell / uGridN;
-  int cx = cell - cz * uGridN;
-  ivec2 c = ivec2(int(uBase.x) + cx, int(uBase.y) + cz);
+  ivec2 c = ivec2(texelFetch(uCells, ivec2(cell % uGridN, cell / uGridN), 0).rg);
   uint seed = pcg(uint(c.x + 100000) * 73856093u ^ uint(c.y + 100000) * 19349663u ^ uint(bi) * 83492791u);
   wxz = (vec2(c) + vec2(R(seed, 1u), R(seed, 2u))) * uCell;
   delta = wxz - uCam.xz;
@@ -321,7 +319,17 @@ export async function createGrass(ctx: GameContext): Promise<System> {
   group.name = "grass";
   const meshes: THREE.Mesh[] = [];
   const bases: THREE.BufferGeometry[] = [];
-  const lodUniforms: { lod: Lod; base: THREE.IUniform<THREE.Vector2> }[] = [];
+  const layers: {
+    cell: number;
+    n: number;
+    per: number;
+    r0: number;
+    r1: number;
+    geo: THREE.InstancedBufferGeometry;
+    mesh: THREE.Mesh;
+    data: Float32Array;
+    tex: THREE.DataTexture;
+  }[] = [];
 
   const addLayer = (
     geo: THREE.BufferGeometry,
@@ -332,9 +340,16 @@ export async function createGrass(ctx: GameContext): Promise<System> {
     width: number,
     vs: string,
     flower: boolean,
-    lod: Lod,
+    range: number,
   ) => {
-    const base = { value: new THREE.Vector2() };
+    const data = new Float32Array(n * n * 2);
+    const tex = new THREE.DataTexture(
+      data,
+      n,
+      n,
+      THREE.RGFormat,
+      THREE.FloatType,
+    );
     const ig = new THREE.InstancedBufferGeometry();
     ig.index = geo.index;
     ig.setAttribute("position", geo.getAttribute("position"));
@@ -350,7 +365,7 @@ export async function createGrass(ctx: GameContext): Promise<System> {
     const mat = makeMaterial(
       vs,
       {
-        uBase: base,
+        uCells: { value: tex },
         uCell: { value: cell },
         uGridN: { value: n },
         uPer: { value: per },
@@ -366,7 +381,17 @@ export async function createGrass(ctx: GameContext): Promise<System> {
     mesh.matrixAutoUpdate = false;
     group.add(mesh);
     meshes.push(mesh);
-    lodUniforms.push({ lod, base });
+    layers.push({
+      cell,
+      n,
+      per,
+      r0: ring[0],
+      r1: range,
+      geo: ig,
+      mesh,
+      data,
+      tex,
+    });
   };
 
   for (const lod of LODS) {
@@ -382,7 +407,7 @@ export async function createGrass(ctx: GameContext): Promise<System> {
       lod.width,
       BLADE_VS,
       false,
-      lod,
+      lod.ring[3],
     );
   }
   const fGeo = flowerGeometry();
@@ -396,7 +421,7 @@ export async function createGrass(ctx: GameContext): Promise<System> {
     1,
     FLOWER_VS,
     true,
-    { ...LODS[0], cell: FLOWER.cell, n: FLOWER.n },
+    38,
   );
   ctx.scene.add(group);
 
@@ -425,11 +450,34 @@ export async function createGrass(ctx: GameContext): Promise<System> {
           Math.min(halfH + 0.5 + Math.abs(pitch) * 0.5, 3.1),
         );
       }
-      for (const { lod, base } of lodUniforms) {
-        base.value.set(
-          Math.floor(cam.position.x / lod.cell) - Math.floor(lod.n / 2),
-          Math.floor(cam.position.z / lod.cell) - Math.floor(lod.n / 2),
-        );
+      // pack the cells that are inside the ring and in front of the camera
+      const cullA =
+        shared.uCullCos.value <= -1 ? 9 : Math.acos(shared.uCullCos.value);
+      const fx = shared.uFwdH.value.x;
+      const fz = shared.uFwdH.value.y;
+      for (const l of layers) {
+        const { cell, n, data } = l;
+        const bx = Math.floor(cam.position.x / cell) - (n >> 1);
+        const bz = Math.floor(cam.position.z / cell) - (n >> 1);
+        const rad = cell * 0.71 + 0.5;
+        let k = 0;
+        for (let j = 0; j < n; j++)
+          for (let i = 0; i < n; i++) {
+            const dx = (bx + i + 0.5) * cell - cam.position.x;
+            const dz = (bz + j + 0.5) * cell - cam.position.z;
+            const d = Math.hypot(dx, dz);
+            if (d + rad < l.r0 || d - rad > l.r1) continue;
+            if (d > 4 + rad) {
+              const lim = cullA + rad / d;
+              if (lim < Math.PI && (dx * fx + dz * fz) / d < Math.cos(lim))
+                continue;
+            }
+            data[k++] = bx + i;
+            data[k++] = bz + j;
+          }
+        l.geo.instanceCount = (k / 2) * l.per;
+        l.mesh.visible = k > 0;
+        l.tex.needsUpdate = true;
       }
       const t = ctx.time;
       if (t) {

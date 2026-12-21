@@ -558,6 +558,7 @@ export function loadModelFile(
         g.applyMatrix4(mesh.matrixWorld);
         g.computeBoundingBox();
         if (g.boundingBox) box.union(g.boundingBox);
+        for (const mm of [mesh.material].flat()) cheapGlass(mm);
         parts.push({ geometry: g, material: mesh.material });
       });
       if (!parts.length || box.isEmpty()) return null;
@@ -592,6 +593,19 @@ export function loadModelFile(
   })();
   modelCache.set(key, p);
   return p;
+}
+
+/**
+ * Transmissive glass makes three render the whole scene a second time (transmission pass).
+ * Plain blended glass looks the same on a small lantern and costs nothing.
+ */
+function cheapGlass(m: THREE.Material): void {
+  const p = m as THREE.MeshPhysicalMaterial;
+  if (!p.isMeshPhysicalMaterial || p.transmission <= 0) return;
+  p.transmission = 0;
+  p.transparent = true;
+  p.opacity = 0.28;
+  p.depthWrite = false;
 }
 
 /** Make a material safe to share across instanced meshes. */
