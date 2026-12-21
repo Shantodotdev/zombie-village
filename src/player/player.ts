@@ -1,0 +1,438 @@
+import * as THREE from "three";
+import type { GameContext, System } from "../core/types";
+import { PLAYER } from "../core/config";
+import { PLAYER_SPAWN } from "../world/layout";
+import { playerStatus as st } from "./status";
+import { resumeAudio, sfx } from "./audio";
+
+const EYE_STAND = 1.65;
+const EYE_CROUCH = 1.05;
+const MOUSE_BASE = 0.0022;
+const STAMINA_DRAIN = 22;
+const STAMINA_REGEN = 15;
+const STEP_LEN = { walk: 0.78, sprint: 1.05, crouch: 0.6 };
+
+export async function createPlayer(ctx: GameContext): Promise<System> {
+  const cam = ctx.camera;
+  cam.rotation.order = "YXZ";
+  const dom = ctx.renderer.domElement;
+
+  const heightAt = (x: number, z: number) =>
+    ctx.terrain ? ctx.terrain.heightAt(x, z) : 0;
+  const waterAt = (x: number, z: number) =>
+    ctx.terrain ? ctx.terrain.waterAt(x, z) : null;
+
+  let feetY = heightAt(PLAYER_SPAWN.x, PLAYER_SPAWN.z);
+  let eye = EYE_STAND;
+  const position = new THREE.Vector3(
+    PLAYER_SPAWN.x,
+    feetY + eye,
+    PLAYER_SPAWN.z,
+  );
+  const vel = new THREE.Vector3();
+  let velY = 0;
+  let grounded = true;
+
+  let yaw = 0;
+  let pitch = 0;
+  let rawDX = 0;
+  let rawDY = 0;
+
+  st.maxStamina = 100;
+  let stamina = st.maxStamina;
+  let exhausted = false;
+  let sprintCooldown = 0;
+
+  let lastDamage = -100;
+  let trauma = 0;
+  let rollKick = 0;
+  let rollKickVel = 0;
+  let pitchKick = 0;
+  let landOff = 0;
+  let landVel = 0;
+  let stepCount = 0;
+  let strafeRoll = 0;
+  let deathT = 0;
+  let breathTimer = 0;
+  let started = false;
+  let now = 0;
+
+  const forward = new THREE.Vector3(0, 0, -1);
+  const tmpP = { x: 0, z: 0 };
+
+  const player = {
+    position,
+    forward,
+    health: PLAYER.maxHealth,
+    maxHealth: PLAYER.maxHealth,
+    alive: true,
+    damage(amount: number, from: THREE.Vector3) {
+      if (!player.alive || amount <= 0) return;
+      player.health = Math.max(0, player.health - amount);
+      lastDamage = now;
+      trauma = Math.min(1, trauma + 0.35 + amount / 60);
+      pitchKick += 0.03 + amount * 0.0015;
+      // tilt away from the side the attacker is on
+      const dx = from.x - position.x;
+      const dz = from.z - position.z;
+      const side = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+      rollKickVel += Math.sign(side || 1) * -(1.2 + amount * 0.04);
+      sfx.hurt();
+      ctx.events.emit("player-damaged", {
+        amount,
+        health: player.health,
+      });
+      if (player.health <= 0) die();
+    },
+  };
+  ctx.player = player;
+  ctx.playing = false;
+  cam.position.copy(position);
+
+  function die() {
+    player.alive = false;
+    ctx.playing = false;
+    deathT = 0;
+    st.sprinting = false;
+    keys.clear();
+    ctx.events.emit("player-died", {});
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+
+  // ---------------------------------------------------------------- input
+  const keys = new Set<string>();
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.code === "Space" || e.code === "Tab") {
+      if (ctx.playing) e.preventDefault();
+    }
+    if (e.ctrlKey && ctx.playing && e.code !== "KeyR") e.preventDefault();
+    keys.add(e.code);
+  };
+  const onKeyUp = (e: KeyboardEvent) => keys.delete(e.code);
+  const onMouseMove = (e: MouseEvent) => {
+    if (!ctx.playing) return;
+    const mx = Math.max(-150, Math.min(150, e.movementX));
+    const my = Math.max(-150, Math.min(150, e.movementY));
+    const k = MOUSE_BASE * st.sensitivity;
+    // slow the look while zoomed
+    const zoomK = cam.fov < 65 ? cam.fov / 70 : 1;
+    yaw -= mx * k * zoomK;
+    pitch -= my * k * zoomK;
+    pitch = Math.max(-1.52, Math.min(1.52, pitch));
+    rawDX += mx;
+    rawDY += my;
+  };
+  const requestLock = () => {
+    if (!started || !player.alive || document.pointerLockElement) return;
+    resumeAudio();
+    try {
+      const p = dom.requestPointerLock() as unknown as Promise<void> | void;
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } catch {
+      /* browser may refuse right after Esc; user clicks again */
+    }
+  };
+  const onClick = () => requestLock();
+  const onLockChange = () => {
+    const locked = document.pointerLockElement === dom;
+    ctx.playing = locked && player.alive;
+    if (!locked) keys.clear();
+  };
+  const onBlur = () => keys.clear();
+  const offStart = ctx.events.on("game-start", () => {
+    started = true;
+  });
+
+  addEventListener("keydown", onKeyDown);
+  addEventListener("keyup", onKeyUp);
+  addEventListener("mousemove", onMouseMove);
+  addEventListener("blur", onBlur);
+  document.addEventListener("click", onClick);
+  document.addEventListener("pointerlockchange", onLockChange);
+
+  // ---------------------------------------------------------------- update
+  const k = (c: string) => keys.has(c);
+
+  function update(dt: number, time: number) {
+    now = time;
+    if (!player.alive) {
+      deathUpdate(dt);
+      return;
+    }
+    const playing = ctx.playing;
+
+    // ---- intent
+    let fwd = 0;
+    let strafe = 0;
+    if (playing) {
+      if (k("KeyW") || k("ArrowUp")) fwd += 1;
+      if (k("KeyS") || k("ArrowDown")) fwd -= 1;
+      if (k("KeyD") || k("ArrowRight")) strafe += 1;
+      if (k("KeyA") || k("ArrowLeft")) strafe -= 1;
+    }
+    const il = Math.hypot(fwd, strafe);
+    if (il > 1) {
+      fwd /= il;
+      strafe /= il;
+    }
+    const wantCrouch =
+      playing && (k("KeyC") || k("ControlLeft") || k("ControlRight"));
+    const gx = position.x;
+    const gz = position.z;
+    const ground = heightAt(gx, gz);
+    const water = waterAt(gx, gz);
+    const depth = water !== null ? Math.max(0, water - ground) : 0;
+    const wading = depth > 0.15 && feetY < water! + 0.05;
+    const wadeF = wading ? Math.min(1, depth / 0.9) : 0;
+
+    // ---- stamina / sprint
+    const wantSprint =
+      playing &&
+      (k("ShiftLeft") || k("ShiftRight")) &&
+      fwd > 0.1 &&
+      !wantCrouch &&
+      !exhausted &&
+      stamina > 0 &&
+      depth < 0.5;
+    if (wantSprint) {
+      stamina -= STAMINA_DRAIN * dt;
+      sprintCooldown = 0.9;
+      if (stamina <= 0) {
+        stamina = 0;
+        exhausted = true;
+      }
+    } else {
+      sprintCooldown -= dt;
+      if (sprintCooldown <= 0)
+        stamina = Math.min(
+          st.maxStamina,
+          stamina + STAMINA_REGEN * dt * (wantCrouch ? 1.3 : 1),
+        );
+      if (exhausted && stamina > 25) exhausted = false;
+    }
+    const sprinting = wantSprint;
+
+    // ---- crouch / eye height
+    const eyeTarget = wantCrouch ? EYE_CROUCH : EYE_STAND;
+    eye += (eyeTarget - eye) * Math.min(1, dt * 10);
+
+    // ---- horizontal velocity
+    let maxSpeed = sprinting
+      ? PLAYER.sprintSpeed
+      : wantCrouch
+        ? PLAYER.crouchSpeed
+        : PLAYER.walkSpeed;
+    maxSpeed *= 1 - 0.5 * wadeF;
+    const sy = Math.sin(yaw);
+    const cy = Math.cos(yaw);
+    // forward = (-sin, -cos), right = (cos, -sin)
+    const tx = (-sy * fwd + cy * strafe) * maxSpeed * (fwd < 0 ? 0.8 : 1);
+    const tz = (-cy * fwd - sy * strafe) * maxSpeed * (fwd < 0 ? 0.8 : 1);
+    const hasInput = il > 0.01;
+    const accel = grounded ? (hasInput ? 22 : 14) : 3;
+    let dx = tx - vel.x;
+    let dz = tz - vel.z;
+    const dl = Math.hypot(dx, dz);
+    const stepA = accel * dt;
+    if (dl <= stepA || dl < 1e-6) {
+      vel.x = tx;
+      vel.z = tz;
+    } else {
+      vel.x += (dx / dl) * stepA;
+      vel.z += (dz / dl) * stepA;
+    }
+
+    // ---- move + collide
+    tmpP.x = position.x + vel.x * dt;
+    tmpP.z = position.z + vel.z * dt;
+    const ox = tmpP.x;
+    const oz = tmpP.z;
+    ctx.collision.resolve(tmpP, PLAYER.radius);
+    if (Math.abs(tmpP.x - ox) > 1e-5 || Math.abs(tmpP.z - oz) > 1e-5) {
+      // slide: keep the velocity component along the surface
+      dx = (tmpP.x - position.x) / Math.max(dt, 1e-4);
+      dz = (tmpP.z - position.z) / Math.max(dt, 1e-4);
+      vel.x = dx;
+      vel.z = dz;
+    }
+    position.x = tmpP.x;
+    position.z = tmpP.z;
+    const speed = Math.hypot(vel.x, vel.z);
+
+    // ---- vertical
+    const g2 = heightAt(position.x, position.z);
+    if (
+      grounded &&
+      playing &&
+      k("Space") &&
+      depth < 0.6 &&
+      stamina > 6 &&
+      !exhausted
+    ) {
+      velY = PLAYER.jumpVelocity * (wantCrouch ? 0.85 : 1);
+      grounded = false;
+      stamina = Math.max(0, stamina - 8);
+      sprintCooldown = Math.max(sprintCooldown, 0.6);
+      sfx.jump();
+    }
+    if (!grounded) {
+      velY -= PLAYER.gravity * dt;
+      feetY += velY * dt;
+      if (feetY <= g2) {
+        const impact = -velY;
+        feetY = g2;
+        velY = 0;
+        grounded = true;
+        if (impact > 2.5) {
+          landVel -= Math.min(impact, 10) * 0.9;
+          sfx.land(Math.min(1, impact / 8));
+          vel.x *= 0.7;
+          vel.z *= 0.7;
+        }
+      }
+    } else {
+      const diff = feetY - g2;
+      if (diff > 0.4) {
+        grounded = false; // walked off a ledge
+      } else {
+        feetY += (g2 - feetY) * Math.min(1, dt * 28);
+      }
+    }
+    position.y = feetY + eye;
+
+    // ---- bob / footsteps
+    const stepLen = sprinting
+      ? STEP_LEN.sprint
+      : wantCrouch
+        ? STEP_LEN.crouch
+        : STEP_LEN.walk;
+    const moving = grounded && speed > 0.35;
+    if (moving) st.bobPhase += (Math.PI * speed * dt) / stepLen;
+    const ampTarget = moving
+      ? Math.min(1, speed / PLAYER.walkSpeed) * (sprinting ? 1.5 : 1)
+      : 0;
+    st.bobAmp += (ampTarget - st.bobAmp) * Math.min(1, dt * 8);
+    const sc = Math.floor(st.bobPhase / Math.PI);
+    if (sc !== stepCount) {
+      stepCount = sc;
+      if (moving) {
+        const vol = sprinting ? 1 : wantCrouch ? 0.25 : 0.55;
+        if (wading) sfx.splash(vol * 0.9);
+        else sfx.footstep(vol, sprinting);
+      }
+    }
+    // noise level for zombies
+    const noiseT = !moving ? 0 : sprinting ? 1 : wantCrouch ? 0.15 : 0.5;
+    st.noise += (noiseT - st.noise) * Math.min(1, dt * 6);
+
+    st.stamina = stamina;
+    st.sprinting = sprinting;
+    st.crouching = wantCrouch;
+    st.grounded = grounded;
+    st.wading = wading;
+    st.speed = speed;
+    st.feetY = feetY;
+
+    // ---- health regen
+    if (player.health < player.maxHealth && time - lastDamage > 6)
+      player.health = Math.min(
+        player.maxHealth,
+        player.health + PLAYER.regen * dt,
+      );
+
+    // ---- breathing (low stamina / low health)
+    const lowS = stamina < 28 || exhausted;
+    const lowH = player.health < 30;
+    if ((lowS || lowH) && playing) {
+      breathTimer -= dt;
+      if (breathTimer <= 0) {
+        const urgency = Math.max(
+          lowS ? 1 - stamina / 28 : 0,
+          lowH ? 1 - player.health / 30 : 0,
+        );
+        sfx.breath(0.5 + urgency * 0.6);
+        breathTimer = 1.9 - urgency * 0.8;
+      }
+    } else breathTimer = Math.min(breathTimer, 0.3);
+
+    // ---- look smoothing for weapon sway
+    const f = Math.min(1, dt * 14);
+    st.lookDX += (rawDX - st.lookDX) * f;
+    st.lookDY += (rawDY - st.lookDY) * f;
+    rawDX = rawDY = 0;
+
+    applyCamera(dt, time, strafe, speed, sprinting);
+  }
+
+  function applyCamera(
+    dt: number,
+    time: number,
+    strafe: number,
+    speed: number,
+    sprinting: boolean,
+  ) {
+    // landing spring
+    landVel += (-130 * landOff - 14 * landVel) * dt;
+    landOff += landVel * dt;
+    landOff = Math.max(-0.35, Math.min(0.2, landOff));
+    // damage roll spring
+    rollKickVel += (-60 * rollKick - 9 * rollKickVel) * dt;
+    rollKick += rollKickVel * dt;
+    pitchKick *= Math.max(0, 1 - dt * 7);
+    trauma = Math.max(0, trauma - dt * 1.5);
+    const sh = trauma * trauma;
+    const sx = (Math.sin(time * 53) + Math.sin(time * 31.7)) * 0.5 * sh * 0.05;
+    const sy2 = Math.sin(time * 47.3 + 1.3) * sh * 0.05;
+    const sz = Math.sin(time * 39.1 + 2.1) * sh * 0.06;
+
+    const amp = st.bobAmp;
+    const bobScale = sprinting ? 0.055 : st.crouching ? 0.02 : 0.034;
+    const bobY = -Math.cos(2 * st.bobPhase) * bobScale * amp * 0.5;
+    const bobX = Math.sin(st.bobPhase) * bobScale * amp * 0.7;
+    const bobRoll = Math.sin(st.bobPhase) * 0.006 * amp * (sprinting ? 1.6 : 1);
+    const breathe = Math.sin(time * 1.3) * 0.0018 * (1 - amp);
+
+    strafeRoll +=
+      (-strafe * Math.min(1, speed / 3) * 0.018 - strafeRoll) *
+      Math.min(1, dt * 6);
+
+    const cy = Math.cos(yaw);
+    const sy = Math.sin(yaw);
+    cam.position.set(
+      position.x + cy * bobX,
+      position.y + bobY + landOff + breathe,
+      position.z - sy * bobX,
+    );
+    cam.rotation.set(
+      pitch + sx + pitchKick + landOff * 0.12 + bobY * 0.15,
+      yaw + sy2,
+      bobRoll + strafeRoll + sz + rollKick,
+    );
+    forward.set(0, 0, -1).applyEuler(cam.rotation);
+  }
+
+  function deathUpdate(dt: number) {
+    deathT += dt;
+    const t = Math.min(1, deathT / 1.1);
+    const e = 1 - (1 - t) * (1 - t);
+    const deadEye = 0.3;
+    const eyeNow = eye + (deadEye - eye) * e;
+    cam.position.set(position.x, feetY + eyeNow, position.z);
+    cam.rotation.set(pitch * (1 - e) - 0.25 * e, yaw, 1.25 * e);
+    forward.set(0, 0, -1).applyEuler(cam.rotation);
+    vel.set(0, 0, 0);
+  }
+
+  return {
+    update,
+    dispose() {
+      removeEventListener("keydown", onKeyDown);
+      removeEventListener("keyup", onKeyUp);
+      removeEventListener("mousemove", onMouseMove);
+      removeEventListener("blur", onBlur);
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("pointerlockchange", onLockChange);
+      offStart();
+    },
+  };
+}

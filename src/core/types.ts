@@ -1,0 +1,105 @@
+import type * as THREE from "three";
+import type { EventBus } from "./events";
+import type { CollisionWorld } from "./collision";
+import type { Assets } from "./assets";
+
+/** Anything updated every frame. `dt` is seconds since last frame (clamped), `time` is seconds since start. */
+export interface System {
+  update(dt: number, time: number): void;
+  dispose?(): void;
+}
+
+export type DayPhase = "day" | "dusk" | "night" | "dawn";
+
+/** Written by the env module (src/env), read by everyone else. */
+export interface TimeOfDay {
+  phase: DayPhase;
+  /** Seconds elapsed inside the current phase. */
+  phaseTime: number;
+  /** Length in seconds of the current phase. */
+  phaseLength: number;
+  /** 0 = full day, 1 = full night. Smoothly animated through dusk and dawn. */
+  nightFactor: number;
+  /** Normalized direction pointing TO the sun (y < 0 when below horizon). */
+  sunDir: THREE.Vector3;
+  /** Normalized direction pointing TO the moon. */
+  moonDir: THREE.Vector3;
+  /** 1-based count of nights started so far (0 during the first day). */
+  nightNumber: number;
+  /** Debug/testing: jump to a phase. */
+  skipTo(phase: DayPhase): void;
+  /** Debug/testing: multiply time speed. */
+  timeScale: number;
+}
+
+/** Implemented by src/world/terrain.ts. */
+export interface TerrainQuery {
+  /** Ground height (world y) at x,z. Under the pond it returns the pond bed height. */
+  heightAt(x: number, z: number): number;
+  /** World-space ground normal at x,z (writes into `out`). */
+  normalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3;
+  /** Water surface height if (x,z) is inside the pond, otherwise null. */
+  waterAt(x: number, z: number): number | null;
+  /** The terrain mesh (for arrow raycasts). */
+  mesh: THREE.Object3D;
+}
+
+export interface PlayerState {
+  position: THREE.Vector3;
+  /** Camera forward direction. */
+  forward: THREE.Vector3;
+  health: number;
+  maxHealth: number;
+  alive: boolean;
+  /** Called by zombies when they hit the player. */
+  damage(amount: number, from: THREE.Vector3): void;
+}
+
+/** Something arrows and knife can hit (zombies, cows). */
+export interface Damageable {
+  /** Root object; raycasts are done against `hitMeshes`. */
+  root: THREE.Object3D;
+  hitMeshes: THREE.Object3D[];
+  alive: boolean;
+  /** `hitPoint` in world space; `isHead` true if the hit is in the head zone. Returns true if killed by this hit. */
+  takeHit(
+    amount: number,
+    hitPoint: THREE.Vector3,
+    dir: THREE.Vector3,
+    isHead: boolean,
+  ): boolean;
+  /** World y of the top of the head and head radius, used to detect head shots. */
+  headPosition(out: THREE.Vector3): THREE.Vector3;
+  headRadius: number;
+}
+
+export interface Quality {
+  shadowMapSize: number;
+  grassDensity: number;
+  pixelRatio: number;
+  maxZombies: number;
+}
+
+export interface GameContext {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  events: EventBus;
+  assets: Assets;
+  collision: CollisionWorld;
+  quality: Quality;
+  /** Root DOM element for UI overlays. */
+  uiRoot: HTMLElement;
+  /** Set by modules during startup in this order: terrain, time, player. */
+  terrain: TerrainQuery;
+  time: TimeOfDay;
+  player: PlayerState;
+  /** Everything arrows/knife can damage. Zombies/cows register and unregister themselves. */
+  damageables: Set<Damageable>;
+  /** Objects arrows should stop on (houses, fences, trees, terrain). Static world modules push into this. */
+  solidMeshes: THREE.Object3D[];
+  /** Post-processing hook set by env: modules can register a callback to run before render. */
+  beforeRender: Array<(dt: number) => void>;
+  /** True while pointer is locked and game is running. */
+  playing: boolean;
+}

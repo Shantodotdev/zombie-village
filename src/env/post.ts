@@ -1,0 +1,118 @@
+import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
+import type { Quality } from "../core/types";
+
+const GradeShader = {
+  name: "GradeShader",
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uNight: { value: 0 },
+    uGold: { value: 0 },
+    uVignette: { value: 0.25 },
+    uGrain: { value: 0 },
+    uTime: { value: 0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uNight;
+    uniform float uGold;
+    uniform float uVignette;
+    uniform float uGrain;
+    uniform float uTime;
+    varying vec2 vUv;
+
+    float hash12( vec2 p ) {
+      vec3 p3 = fract( vec3( p.xyx ) * 0.1031 );
+      p3 += dot( p3, p3.yzx + 33.33 );
+      return fract( ( p3.x + p3.y ) * p3.z );
+    }
+
+    void main() {
+      vec4 tex = texture2D( tDiffuse, vUv );
+      vec3 c = tex.rgb;
+      float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
+      // saturation: slightly rich by day, drained at night
+      c = mix( vec3( l ), c, mix( 1.07, 0.70, uNight ) );
+      // warm day / golden hour grade, teal-blue night grade
+      vec3 dayTint = mix( vec3( 1.03, 1.0, 0.95 ), vec3( 1.09, 0.98, 0.85 ), uGold );
+      vec3 nightTint = vec3( 0.80, 0.97, 1.18 );
+      c *= mix( dayTint, nightTint, uNight );
+      // vignette
+      vec2 q = vUv - 0.5;
+      float v = length( q ) * 1.4142;
+      float m = smoothstep( 0.4, 1.05, v );
+      c *= 1.0 - uVignette * m * m;
+      // film grain (mostly night)
+      float n = hash12( vUv * vec2( 1920.0, 1080.0 ) + fract( uTime * 7.31 ) * 713.0 ) - 0.5;
+      c *= 1.0 + n * uGrain;
+      gl_FragColor = vec4( max( c, 0.0 ), tex.a );
+    }`,
+};
+
+export interface PostChain {
+  render(dt: number): void;
+  setSize(w: number, h: number): void;
+  bloom: UnrealBloomPass;
+  grade: ShaderPass;
+  dispose(): void;
+}
+
+export function createPost(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.PerspectiveCamera,
+  quality: Quality,
+): PostChain {
+  const pr = renderer.getPixelRatio();
+  const size = renderer.getSize(new THREE.Vector2());
+  const w = Math.max(1, Math.floor(size.x * pr));
+  const h = Math.max(1, Math.floor(size.y * pr));
+
+  const rt = new THREE.WebGLRenderTarget(w, h, {
+    type: THREE.HalfFloatType,
+    samples: quality.shadowMapSize <= 1024 ? 2 : 4,
+  });
+  const composer = new EffectComposer(renderer, rt);
+  composer.setPixelRatio(pr);
+  composer.setSize(size.x, size.y);
+
+  composer.addPass(new RenderPass(scene, camera));
+
+  const bloom = new UnrealBloomPass(
+    new THREE.Vector2(size.x, size.y),
+    0.2,
+    0.6,
+    1.4,
+  );
+  composer.addPass(bloom);
+
+  const grade = new ShaderPass(GradeShader);
+  composer.addPass(grade);
+
+  composer.addPass(new OutputPass());
+
+  const smaa = new SMAAPass();
+  composer.addPass(smaa);
+
+  return {
+    render: (dt) => composer.render(dt),
+    setSize: (cw, ch) => {
+      composer.setPixelRatio(renderer.getPixelRatio());
+      composer.setSize(cw, ch);
+    },
+    bloom,
+    grade,
+    dispose: () => composer.dispose(),
+  };
+}
