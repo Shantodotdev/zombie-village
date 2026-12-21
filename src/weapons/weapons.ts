@@ -125,6 +125,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
   const cam = ctx.camera;
   const scene = ctx.scene;
   const solids = new SolidIndex(ctx);
+  solids.warm();
   const heightAt = (x: number, z: number) =>
     ctx.terrain ? ctx.terrain.heightAt(x, z) : -1e9;
 

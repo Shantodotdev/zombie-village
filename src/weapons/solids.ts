@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { acceleratedRaycast, MeshBVH } from "three-mesh-bvh";
 import type { GameContext } from "../core/types";
 
 export interface SolidHit {
@@ -7,6 +8,20 @@ export interface SolidHit {
   /** Surface normal, facing the ray. */
   normal: THREE.Vector3;
   object: THREE.Object3D;
+}
+
+// The buildings are merged meshes of 100k+ triangles: testing each one per ray would
+// stall the frame, so rays go through a bounding volume tree. Meshes without a tree
+// keep three's own test.
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
+const TREE_FROM = 300; // triangles
+
+function plantTree(g: THREE.BufferGeometry): void {
+  const has = g as THREE.BufferGeometry & { boundsTree?: MeshBVH };
+  if (has.boundsTree) return;
+  const n = (g.index ?? g.getAttribute("position")).count / 3;
+  // `indirect` leaves the index buffer, which is already on the GPU, alone
+  if (n >= TREE_FROM) has.boundsTree = new MeshBVH(g, { indirect: true });
 }
 
 const CELL = 16;
@@ -36,6 +51,15 @@ export class SolidIndex {
     this.raycaster.layers.enableAll();
   }
 
+  /** Build everything now rather than on the first shot. */
+  warm(): void {
+    const t = performance.now();
+    this.refresh(0);
+    console.info(
+      `[solids] ${this.meshes.length} meshes ready in ${(performance.now() - t).toFixed(0)} ms`,
+    );
+  }
+
   private refresh(now: number) {
     const list = this.ctx.solidMeshes;
     if (list.length === this.lastCount && now - this.lastRefresh < 4) return;
@@ -52,6 +76,7 @@ export class SolidIndex {
       root.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh || skip.has(o) || !m.geometry) return;
+        plantTree(m.geometry);
         const box = new THREE.Box3();
         const im = m as unknown as THREE.InstancedMesh;
         if (im.isInstancedMesh) {
