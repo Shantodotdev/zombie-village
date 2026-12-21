@@ -456,7 +456,8 @@ export async function buildScatter(
   const addTree = (x: number, z: number): void => {
     const ti = pickType();
     const t = trees[ti];
-    const s = 0.85 + rng() * 0.45;
+    // source trees are only 2.6-5 m tall; real village trees are ~8-14 m
+    const s = (0.85 + rng() * 0.45) * 2.4;
     const y = ctx.terrain.heightAt(x, z) - 0.12;
     perType[ti].push(placeMatrix(x, y, z, rng() * 6.283, s, 0.06, rng));
     spacing.add(x, z);
