@@ -93,6 +93,7 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       ctx.events.emit("player-damaged", {
         amount,
         health: player.health,
+        from: from.clone(),
       });
       if (player.health <= 0) die();
     },

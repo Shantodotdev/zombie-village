@@ -341,6 +341,7 @@ export class Zombie implements Damageable {
       this.die(isHead, dir, false, hitPoint, amount);
       return true;
     }
+    sh.ctx.events.emit("zombie-hit", { headshot: isHead, kind: this.kind });
     // aggro towards the shooter
     if (!this.burning) this.makeAggro(false);
     // knockback + flinch

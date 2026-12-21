@@ -5,7 +5,14 @@ import type { DayPhase } from "./types";
 export interface GameEvents {
   "phase-changed": { phase: DayPhase; nightNumber: number };
   "zombie-killed": { position: THREE.Vector3; headshot: boolean; kind: string };
-  "player-damaged": { amount: number; health: number };
+  /** An arrow or the knife struck a zombie that is still standing. */
+  "zombie-hit": { headshot: boolean; kind: string };
+  "player-damaged": {
+    amount: number;
+    health: number;
+    /** Where the blow came from. */
+    from: THREE.Vector3;
+  };
   "player-died": Record<string, never>;
   "night-survived": { nightNumber: number };
   "arrows-changed": { inQuiver: number };
