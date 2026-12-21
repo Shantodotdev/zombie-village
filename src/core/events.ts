@@ -31,8 +31,13 @@ export class EventBus {
   }
 
   emit<K extends keyof GameEvents>(name: K, payload: GameEvents[K]): void {
-    this.handlers
-      .get(name)
-      ?.forEach((fn) => (fn as Handler<GameEvents[K]>)(payload));
+    this.handlers.get(name)?.forEach((fn) => {
+      // one faulty listener must not stop the others or the emitter
+      try {
+        (fn as Handler<GameEvents[K]>)(payload);
+      } catch (err) {
+        console.error(`[event] ${name} handler failed`, err);
+      }
+    });
   }
 }

@@ -11,6 +11,8 @@ const MOUSE_BASE = 0.0022;
 const STAMINA_DRAIN = 22;
 const STAMINA_REGEN = 15;
 const STEP_LEN = { walk: 0.78, sprint: 1.05, crouch: 0.6 };
+/** Deepest the feet go below a water surface; past this the player floats. */
+const MAX_WADE = 1.15;
 
 export async function createPlayer(ctx: GameContext): Promise<System> {
   const cam = ctx.camera;
@@ -22,7 +24,14 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
   const waterAt = (x: number, z: number) =>
     ctx.terrain ? ctx.terrain.waterAt(x, z) : null;
 
-  let feetY = heightAt(PLAYER_SPAWN.x, PLAYER_SPAWN.z);
+  /** What the feet rest on: the terrain, or a float line in deep water. */
+  const floorAt = (x: number, z: number) => {
+    const g = heightAt(x, z);
+    const w = waterAt(x, z);
+    return w === null ? g : Math.max(g, w - MAX_WADE);
+  };
+
+  let feetY = floorAt(PLAYER_SPAWN.x, PLAYER_SPAWN.z);
   let eye = EYE_STAND;
   const position = new THREE.Vector3(
     PLAYER_SPAWN.x,
@@ -132,8 +141,13 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       /* browser may refuse right after Esc; user clicks again */
     }
   };
-  const onClick = () => requestLock();
-  if (new URLSearchParams(location.search).has("debug")) {
+  const onClick = (e: MouseEvent) => {
+    // dragging the pause-menu sensitivity slider must not grab the mouse
+    if ((e.target as Element | null)?.closest?.(".vod-sens")) return;
+    requestLock();
+  };
+  const debug = new URLSearchParams(location.search).has("debug");
+  if (debug) {
     // test hook: aim the camera without pointer lock (automated play-tests)
     (window as unknown as { __look: (y: number, p: number) => void }).__look = (
       y: number,
@@ -148,7 +162,15 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     ctx.playing = locked && player.alive;
     if (!locked) keys.clear();
   };
-  const onBlur = () => keys.clear();
+  const onBlur = () => {
+    keys.clear();
+    // losing focus pauses the game
+    if (document.pointerLockElement === dom) document.exitPointerLock();
+  };
+  // Ctrl (crouch) + W closes the tab: ask first while a game is running
+  const onBeforeUnload = (e: BeforeUnloadEvent) => {
+    if (ctx.playing && !debug) e.preventDefault();
+  };
   const offStart = ctx.events.on("game-start", () => {
     started = true;
   });
@@ -157,6 +179,7 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
   addEventListener("keyup", onKeyUp);
   addEventListener("mousemove", onMouseMove);
   addEventListener("blur", onBlur);
+  addEventListener("beforeunload", onBeforeUnload);
   document.addEventListener("click", onClick);
   document.addEventListener("pointerlockchange", onLockChange);
 
@@ -270,7 +293,7 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     const speed = Math.hypot(vel.x, vel.z);
 
     // ---- vertical
-    const g2 = heightAt(position.x, position.z);
+    const g2 = floorAt(position.x, position.z);
     if (
       grounded &&
       playing &&
@@ -440,6 +463,7 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       removeEventListener("keyup", onKeyUp);
       removeEventListener("mousemove", onMouseMove);
       removeEventListener("blur", onBlur);
+      removeEventListener("beforeunload", onBeforeUnload);
       document.removeEventListener("click", onClick);
       document.removeEventListener("pointerlockchange", onLockChange);
       offStart();

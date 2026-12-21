@@ -61,13 +61,14 @@ export async function createHud(ctx: GameContext): Promise<System> {
         <div><b id="vod-s-time">0:00</b><span>Time</span></div>
       </div>
       <button class="vod-btn" id="vod-retry">Try again</button>
+      <div class="vod-keyhint">or press <kbd>R</kbd></div>
     </div>
 
     <div id="vod-hud">
       <div id="vod-phase"></div>
       <div id="vod-wave"></div>
       <div id="vod-feed"></div>
-      <div id="vod-cross"><div class="ring" id="vod-ring"></div><div class="dot"></div></div>
+      <div id="vod-cross"><i class="l"></i><i class="r"></i><i class="d"></i><div class="dot"></div></div>
       <div id="vod-hit"><i></i><i></i><i></i><i></i></div>
       <div id="vod-hint"></div>
       <div id="vod-title"><div class="t"></div><div class="s"></div></div>
@@ -103,7 +104,6 @@ export async function createHud(ctx: GameContext): Promise<System> {
   const stEl = $("vod-st");
   const stFill = stEl.firstElementChild as HTMLElement;
   const crossEl = $("vod-cross");
-  const ringEl = $("vod-ring");
   const hintEl = $("vod-hint");
   const arrowsEl = $("vod-arrows");
   const countEl = $("vod-count");
@@ -120,7 +120,12 @@ export async function createHud(ctx: GameContext): Promise<System> {
 
   sens.value = String(ps.sensitivity);
   sens.addEventListener("input", () => setSensitivity(parseFloat(sens.value)));
+  // A reload is the only way every module (arrows, cows, zombies, clock) resets.
   $("vod-retry").addEventListener("click", () => location.reload());
+  addEventListener("keydown", (e) => {
+    if (e.code === "KeyR" && !e.ctrlKey && !e.metaKey && current === "death")
+      location.reload();
+  });
   $("vod-resume").addEventListener("click", () => {
     try {
       const p = ctx.renderer.domElement.requestPointerLock() as unknown as
@@ -143,10 +148,9 @@ export async function createHud(ctx: GameContext): Promise<System> {
   let everLocked = false;
   let current: Screen = "loading";
   let deathShownAt = -1;
-  let deathStart = 0;
   let stats = { kills: 0, heads: 0, nights: 0, time: 0 };
   let damageFlash = 0;
-  let lastDamageAt = -100;
+  let lastFilter = "";
   let hudClock = 0;
 
   function setScreen(s: Screen) {
@@ -192,12 +196,13 @@ export async function createHud(ctx: GameContext): Promise<System> {
     slot2.classList.toggle("on", weapon === "knife");
   });
   ev.on("phase-changed", ({ phase, nightNumber }) => {
-    if (!started) return;
+    if (!started || ctx.player?.alive === false) return;
     if (phase === "night")
       announce(`Night ${nightNumber}`, "Stay alive until dawn", "#d9c9c4");
     else if (phase === "dusk") announce("Dusk", "Night is falling");
     else if (phase === "dawn") announce("Dawn", "The sun rises");
-    else if (phase === "day") announce("Day", "A moment of calm");
+    else if (phase === "day")
+      announce(`Day ${nightNumber + 1}`, "A moment of calm");
   });
   ev.on("night-survived", () => {
     stats.nights++;
@@ -220,11 +225,9 @@ export async function createHud(ctx: GameContext): Promise<System> {
     while (feedEl.childElementCount > 5) feedEl.firstElementChild?.remove();
   });
   ev.on("player-damaged", ({ amount }) => {
-    lastDamageAt = hudClock;
     damageFlash = Math.min(1, 0.45 + amount / 40);
   });
   ev.on("player-died", () => {
-    deathStart = hudClock;
     deathShownAt = hudClock + 1.8;
     ($("vod-s-nights") as HTMLElement).textContent = String(stats.nights);
     ($("vod-s-kills") as HTMLElement).textContent = String(stats.kills);
@@ -252,6 +255,7 @@ export async function createHud(ctx: GameContext): Promise<System> {
     else if (!everLocked) want = "start";
     else want = "pause";
     setScreen(want);
+    hudEl.classList.toggle("paused", current === "pause");
 
     if (current === "loading") return;
     if (ctx.playing && alive) stats.time += dt;
@@ -287,22 +291,19 @@ export async function createHud(ctx: GameContext): Promise<System> {
       const hp = Math.max(0, player.health / player.maxHealth);
       hpFill.style.transform = `scaleX(${hp})`;
       fullFor = hp >= 0.999 ? fullFor + dt : 0;
-      hpEl.style.opacity = fullFor > 3 ? "0.18" : "1";
+      hpEl.style.opacity = fullFor > 3 ? "0.65" : "1";
       hpFill.style.filter = hp < 0.3 ? "brightness(1.4) saturate(1.2)" : "";
     }
     const st = Math.max(0, ps.stamina / ps.maxStamina);
     stFill.style.transform = `scaleX(${st})`;
     stEl.style.opacity = st > 0.995 ? "0" : "1";
+    stEl.classList.toggle("spent", st < 0.28);
 
-    // crosshair
-    const dotHidden = !alive;
-    crossEl.style.opacity = dotHidden ? "0" : "1";
-    if (ws.weapon === "bow") {
-      const r = 6 + ws.drawT * 12;
-      ringEl.style.width = ringEl.style.height = r * 2 + "px";
-      ringEl.style.left = ringEl.style.top = -r + "px";
-      ringEl.style.opacity = ws.drawing ? String(0.25 + ws.drawT * 0.55) : "0";
-    } else ringEl.style.opacity = "0";
+    // crosshair: the side ticks close in as the bow is drawn
+    crossEl.style.opacity = alive ? "1" : "0";
+    const draw = ws.weapon === "bow" && ws.drawing ? ws.drawT : 0;
+    crossEl.style.setProperty("--gap", (11 - draw * 6).toFixed(2) + "px");
+    crossEl.classList.toggle("full", draw >= 1);
 
     if (ws.hint !== lastHint) {
       lastHint = ws.hint;
@@ -321,11 +322,18 @@ export async function createHud(ctx: GameContext): Promise<System> {
           (0.55 + 0.45 * Math.sin(hudClock * (4 + (0.35 - hp) * 10)));
     }
     if (!alive) low = 0.85;
-    const v = Math.min(1, Math.max(damageFlash, low * 0.8));
+    const v = Math.min(1, Math.max(damageFlash, low));
     vignette.style.opacity = v.toFixed(3);
     flash.style.opacity = (damageFlash * damageFlash * 0.6).toFixed(3);
-    void lastDamageAt;
-    void deathStart;
+
+    // the world loses its colour as health runs out
+    const hpNow = player ? player.health / player.maxHealth : 1;
+    const drain = Math.max(0, Math.min(1, (0.35 - hpNow) / 0.35));
+    const filter = drain > 0 ? `saturate(${(1 - drain * 0.7).toFixed(2)})` : "";
+    if (filter !== lastFilter) {
+      lastFilter = filter;
+      ctx.renderer.domElement.style.filter = filter;
+    }
   }
 
   return { update };

@@ -27,7 +27,9 @@ body {
   --ink: #e9e4d8;
   --dim: #a59f90;
   --blood: #a3231b;
-  --shadow: 0 1px 3px rgba(0, 0, 0, 0.85), 0 0 12px rgba(0, 0, 0, 0.5);
+  --shadow:
+    0 1px 2px rgba(0, 0, 0, 0.95), 0 0 4px rgba(0, 0, 0, 0.7),
+    0 0 18px rgba(0, 0, 0, 0.45);
 }
 
 /* ---------------------------------------------------------------- screens */
@@ -53,6 +55,16 @@ body {
     opacity 0.45s ease,
     visibility 0s;
 }
+#vod-start.show {
+  transition:
+    opacity 0.45s ease 0.4s,
+    visibility 0s linear 0.4s;
+}
+#vod-loading:not(.show) {
+  transition:
+    opacity 0.35s ease,
+    visibility 0s linear 0.35s;
+}
 #vod-loading {
   background: radial-gradient(ellipse at 50% 40%, #1b1a17 0%, #060606 75%);
   z-index: 50;
@@ -61,8 +73,8 @@ body {
 #vod-pause {
   background: radial-gradient(
     ellipse at 50% 50%,
-    rgba(6, 6, 6, 0.45) 0%,
-    rgba(4, 4, 4, 0.78) 100%
+    rgba(6, 6, 6, 0.66) 0%,
+    rgba(4, 4, 4, 0.86) 100%
   );
   z-index: 40;
 }
@@ -90,7 +102,7 @@ body {
   letter-spacing: 0.34em;
   text-transform: uppercase;
   font-size: 13px;
-  color: var(--dim);
+  color: #c4bdac;
   margin-bottom: 36px;
 }
 .vod-bar {
@@ -200,6 +212,13 @@ kbd {
   text-transform: uppercase;
   color: #c0372c;
 }
+.vod-keyhint {
+  margin-top: 14px;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
 .vod-stats {
   margin-top: 30px;
   display: grid;
@@ -232,61 +251,88 @@ kbd {
 #vod-hud.show {
   opacity: 1;
 }
+/* soft shading behind the readouts so they hold up against a bright sky */
+#vod-hud::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(rgba(0, 0, 0, 0.38), transparent 72px),
+    radial-gradient(360px 190px at 0 100%, rgba(0, 0, 0, 0.42), transparent),
+    radial-gradient(360px 210px at 100% 100%, rgba(0, 0, 0, 0.45), transparent);
+}
 #vod-phase {
   position: absolute;
-  top: 18px;
+  top: 16px;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 13px;
+  font-size: 11px;
   letter-spacing: 0.3em;
   text-transform: uppercase;
   color: var(--ink);
-  opacity: 0.8;
+  opacity: 0.85;
   text-shadow: var(--shadow);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 #vod-phase.night {
-  color: #c9bfd8;
+  color: #cfc6de;
 }
+/* crosshair: aim dot, two ticks that close as the bow draws, a drop mark */
 #vod-cross {
   position: absolute;
   left: 50%;
   top: 50%;
   width: 0;
   height: 0;
+  --gap: 11px;
+}
+#vod-cross .dot,
+#vod-cross i {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
 }
 #vod-cross .dot {
-  position: absolute;
   left: -1.5px;
   top: -1.5px;
   width: 3px;
   height: 3px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
-  transition: opacity 0.2s;
 }
-#vod-cross .ring {
-  position: absolute;
-  border: 1.5px solid rgba(255, 255, 255, 0.6);
-  border-radius: 50%;
-  box-shadow: 0 0 2px rgba(0, 0, 0, 0.8);
-  opacity: 0;
-  transition: opacity 0.15s;
+#vod-cross i.l,
+#vod-cross i.r {
+  top: -0.5px;
+  width: 6px;
+  height: 1px;
 }
-#vod-cross.knife .dot {
-  width: 2px;
-  height: 2px;
-  left: -1px;
-  top: -1px;
+#vod-cross i.l {
+  right: var(--gap);
+}
+#vod-cross i.r {
+  left: var(--gap);
+}
+#vod-cross i.d {
+  left: -0.5px;
+  top: var(--gap);
+  width: 1px;
+  height: 4px;
   opacity: 0.6;
+}
+#vod-cross.full .dot,
+#vod-cross.full i {
+  background: #ffd98a;
+}
+#vod-cross.knife i {
+  display: none;
 }
 #vod-hint {
   position: absolute;
   left: 50%;
   top: calc(50% + 46px);
   transform: translateX(-50%);
-  font-size: 13px;
+  white-space: nowrap;
+  font-size: 11px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   text-shadow: var(--shadow);
@@ -298,15 +344,16 @@ kbd {
 }
 #vod-status {
   position: absolute;
-  left: 26px;
+  left: 24px;
   bottom: 24px;
-  width: 210px;
+  width: 190px;
   text-shadow: var(--shadow);
 }
 .vod-meter {
-  height: 5px;
-  background: rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  height: 4px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.45);
   border-radius: 3px;
   overflow: hidden;
   margin-top: 7px;
@@ -319,7 +366,7 @@ kbd {
   transform-origin: left center;
 }
 #vod-hp > i {
-  background: linear-gradient(90deg, #7d1812, #c0372c);
+  background: linear-gradient(90deg, #a3221a, #e0493c);
 }
 #vod-st {
   height: 3px;
@@ -329,9 +376,12 @@ kbd {
 #vod-st > i {
   background: linear-gradient(90deg, #8c8466, #d4cba6);
 }
+#vod-st.spent > i {
+  background: #b0663c;
+}
 #vod-ammo {
   position: absolute;
-  right: 28px;
+  right: 24px;
   bottom: 24px;
   text-align: right;
   text-shadow: var(--shadow);
@@ -347,9 +397,10 @@ kbd {
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  font-size: 30px;
-  font-weight: 300;
+  font-size: 24px;
+  font-weight: 400;
   margin-top: 2px;
+  font-variant-numeric: tabular-nums;
 }
 #vod-ammo .count svg {
   width: 38px;
@@ -381,25 +432,32 @@ kbd {
   position: absolute;
   left: 0;
   right: 0;
-  top: 24%;
+  top: 22%;
   text-align: center;
   pointer-events: none;
   opacity: 0;
   text-shadow: var(--shadow);
 }
 #vod-title .t {
-  font-size: clamp(34px, 6.5vw, 86px);
+  font-size: clamp(24px, 3.2vw, 52px);
   font-weight: 300;
   letter-spacing: 0.4em;
   margin-left: 0.4em;
   text-transform: uppercase;
 }
 #vod-title .s {
-  margin-top: 12px;
-  font-size: 15px;
+  margin-top: 10px;
+  font-size: 12px;
   letter-spacing: 0.4em;
   text-transform: uppercase;
-  color: var(--dim);
+  color: var(--ink);
+  opacity: 0.8;
+}
+#vod-hud.paused #vod-title,
+#vod-hud.paused #vod-wave,
+#vod-hud.paused #vod-feed div {
+  animation-play-state: paused;
+  visibility: hidden;
 }
 #vod-title.play {
   animation: vod-title 4.2s ease forwards;
@@ -423,9 +481,10 @@ kbd {
 #vod-wave {
   position: absolute;
   left: 50%;
-  top: 56px;
+  top: 42px;
   transform: translateX(-50%);
-  font-size: 15px;
+  white-space: nowrap;
+  font-size: 12px;
   letter-spacing: 0.4em;
   text-transform: uppercase;
   color: #d9a39b;
@@ -464,7 +523,7 @@ kbd {
 #vod-feed div {
   margin-bottom: 5px;
   animation: vod-feed 4.5s ease forwards;
-  color: var(--dim);
+  color: var(--ink);
 }
 #vod-feed div.head {
   color: #e0675a;
@@ -536,8 +595,8 @@ kbd {
   opacity: 0;
   background: radial-gradient(
     ellipse at 50% 50%,
-    rgba(120, 0, 0, 0) 38%,
-    rgba(140, 6, 4, 0.55) 78%,
+    rgba(120, 0, 0, 0) 30%,
+    rgba(140, 6, 4, 0.6) 72%,
     rgba(90, 0, 0, 0.9) 100%
   );
 }

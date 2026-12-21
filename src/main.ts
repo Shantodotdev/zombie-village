@@ -58,7 +58,10 @@ async function boot() {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  // The composer renders several passes per frame; reset once per frame so the
+  // debug overlay shows whole-frame totals.
+  renderer.info.autoReset = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
@@ -115,41 +118,154 @@ async function boot() {
   ]);
   await load("cows", () => createCows(ctx));
   await load("player", () => createPlayer(ctx));
-  await load("weapons", () => createWeapons(ctx));
+  const weapons = await load("weapons", () => createWeapons(ctx));
   await load("zombies", () => createZombies(ctx));
   ctx.events.emit("game-start", {});
 
-  addEventListener("resize", () => {
-    camera.aspect = innerWidth / innerHeight;
+  const resize = () => {
+    const w = Math.max(1, innerWidth);
+    const h = Math.max(1, innerHeight);
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth, innerHeight);
-    env?.resize?.(innerWidth, innerHeight);
-  });
+    renderer.setSize(w, h);
+    env?.resize?.(w, h);
+  };
+  addEventListener("resize", resize);
 
   if (DEBUG) installDebug(ctx);
 
-  const clock = new THREE.Clock();
-  let elapsed = 0;
-  renderer.setAnimationLoop(() => {
-    const dt = Math.min(clock.getDelta(), 0.05);
-    elapsed += dt;
-    for (const s of systems) {
-      try {
-        s.update(dt, elapsed);
-      } catch (err) {
-        console.error("[update]", err);
-      }
-    }
-    for (const f of ctx.beforeRender) f(dt);
-    if (env?.render) env.render(dt);
-    else renderer.render(scene, camera);
+  // The day must not tick behind the start menu or after death.
+  // (Debug sessions keep the clock running so scripts can drive it without a click.)
+  if (!DEBUG && ctx.time) ctx.time.timeScale = 0;
+  ctx.events.on("player-died", () => {
+    if (ctx.time) ctx.time.timeScale = 0;
   });
+
+  const guard = createQualityGuard(quality.pixelRatio, (ratio) => {
+    renderer.setPixelRatio(ratio);
+    resize();
+  });
+
+  const timer = new THREE.Timer();
+  timer.connect(document);
+  let elapsed = 0;
+  let everPlayed = false;
+  let paused = false;
+  let errors = 0;
+  const report = (tag: string, err: unknown) => {
+    // a fault repeating every frame must not flood the console
+    if (errors++ < 20) console.error(tag, err);
+  };
+
+  const step = (s: System, dt: number) => {
+    try {
+      s.update(dt, elapsed);
+    } catch (err) {
+      report("[update]", err);
+    }
+  };
+
+  renderer.setAnimationLoop((timestamp) => {
+    // An exception escaping this callback would stop the loop for good.
+    try {
+      timer.update(timestamp);
+      const raw = Math.max(0, timer.getDelta());
+      let dt = Math.min(raw, 0.05);
+
+      if (ctx.playing && !everPlayed) {
+        everPlayed = true;
+        if (ctx.time) ctx.time.timeScale = 1;
+      }
+      const wasPaused = paused;
+      paused = everPlayed && !ctx.playing && ctx.player?.alive !== false;
+
+      renderer.info.reset();
+      if (paused) {
+        // one zero-length tick so a half-drawn bow is let down, not fired on resume
+        if (!wasPaused && weapons) step(weapons, 0);
+        step(hud, dt);
+        dt = 0;
+      } else {
+        elapsed += dt;
+        for (const s of systems) step(s, dt);
+      }
+      for (const f of ctx.beforeRender) f(dt);
+      if (env?.render) env.render(dt);
+      else renderer.render(scene, camera);
+
+      if (ctx.playing && !document.hidden) guard.frame(raw);
+      else guard.reset();
+    } catch (err) {
+      report("[frame]", err);
+    }
+  });
+}
+
+/**
+ * Drops the render resolution when the frame rate stays low, and only raises it
+ * again after a long stretch at full speed. A level that proved too slow after a
+ * step up is never tried again, so it cannot oscillate.
+ */
+function createQualityGuard(base: number, apply: (ratio: number) => void) {
+  const FLOOR = Math.min(0.8, base);
+  const STEP = 0.15;
+  let ratio = base;
+  let ceiling = base;
+  let steppedUp = false;
+  let time = 0;
+  let frames = 0;
+  let worst = 0;
+  let slow = 0;
+  let fast = 0;
+  let settle = 3;
+
+  const set = (next: number) => {
+    ratio = next;
+    slow = fast = 0;
+    settle = 3;
+    apply(ratio);
+    console.info(`[quality] pixel ratio ${ratio.toFixed(2)}`);
+  };
+  const reset = () => {
+    time = frames = worst = slow = fast = 0;
+    settle = Math.max(settle, 1);
+  };
+
+  return {
+    reset,
+    frame(dt: number) {
+      // a long stall (tab switch, debugger, window drag) says nothing about speed
+      if (dt > 0.5) return reset();
+      time += dt;
+      frames++;
+      worst = Math.max(worst, dt);
+      if (time < 1) return;
+      const fps = frames / time;
+      const span = time;
+      const hitch = worst;
+      time = frames = worst = 0;
+      if (settle > 0) {
+        settle -= span;
+        return;
+      }
+      slow = fps < 45 ? slow + span : 0;
+      fast = fps > 57 && hitch < 0.034 ? fast + span : 0;
+      if (slow >= 5 && ratio > FLOOR + 1e-3) {
+        if (steppedUp) ceiling = Math.max(FLOOR, ratio - STEP);
+        steppedUp = false;
+        set(Math.max(FLOOR, ratio - STEP));
+      } else if (fast >= 30 && ratio < ceiling - 1e-3) {
+        steppedUp = true;
+        set(Math.min(ceiling, ratio + STEP));
+      }
+    },
+  };
 }
 
 function installDebug(ctx: GameContext) {
   const el = document.createElement("div");
   el.style.cssText =
-    "position:fixed;left:8px;bottom:8px;font:12px monospace;color:#fff;background:#0008;padding:4px 6px;z-index:99;pointer-events:none;white-space:pre";
+    "position:fixed;left:8px;top:8px;font:12px monospace;color:#fff;background:#0008;padding:4px 6px;z-index:99;pointer-events:none;white-space:pre";
   document.body.appendChild(el);
   let frames = 0;
   let last = performance.now();

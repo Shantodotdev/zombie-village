@@ -28,6 +28,7 @@ const CELL = 8;
 
 export class CollisionWorld {
   private grid = new Map<string, Collider[]>();
+  private seen = new Set<Collider>();
   readonly all: Collider[] = [];
   /** Half-size of the walkable square, centred at the origin. */
   constructor(public readonly bound: number) {}
@@ -62,7 +63,8 @@ export class CollisionWorld {
    */
   resolve(pos: { x: number; z: number }, r: number): boolean {
     let hit = false;
-    const seen = new Set<Collider>();
+    const seen = this.seen;
+    seen.clear();
     const ci = Math.floor(pos.x / CELL);
     const cj = Math.floor(pos.z / CELL);
     for (let i = ci - 1; i <= ci + 1; i++)
