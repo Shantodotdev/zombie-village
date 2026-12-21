@@ -17,7 +17,7 @@ export const ENV_TUNING = {
   /** Tone-mapping exposure: day, golden hour, night. */
   exposureDay: 0.55,
   exposureGold: 0.55,
-  exposureNight: 2.4,
+  exposureNight: 2.7,
   /** Sun / moon light intensity (three physical units). */
   sunIntensity: 4.5,
   moonIntensity: 0.6,
@@ -35,7 +35,7 @@ export const ENV_TUNING = {
   envIntensityDay: 0.6, // matches the visible sky gain (uSkyGain) so reflections are not brighter than the sky
   envIntensityNight: 0.12,
   hemiDay: 0.9,
-  hemiNight: 2.4,
+  hemiNight: 2.9,
   /** Film grain and vignette. */
   grainNight: 0.1,
   grainDay: 0.02,
@@ -96,8 +96,8 @@ export async function createEnvironment(
   su.rayleigh.value = 1.3;
   su.mieCoefficient.value = 0.0035;
   su.mieDirectionalG.value = 0.85;
-  su.cloudCoverage.value = 0.38;
-  su.cloudDensity.value = 0.42;
+  su.cloudCoverage.value = 0.34;
+  su.cloudDensity.value = 0.3;
   su.cloudElevation.value = 0.55;
   scene.add(sky);
 
@@ -262,7 +262,7 @@ export async function createEnvironment(
     // sky uniforms
     su.sunPosition.value.copy(t.sunDir);
     su.time.value = elapsed;
-    su.cloudCoverage.value = nightSky > 0.98 ? 0 : 0.38;
+    su.cloudCoverage.value = nightSky > 0.98 ? 0 : 0.34;
     du.uSunDir.value.copy(t.sunDir);
     du.uMoonDir.value.copy(t.moonDir);
     du.uNight.value = nightSky;

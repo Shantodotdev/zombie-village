@@ -120,7 +120,7 @@ float wFor = smoothstep(0.35, 0.65, sA.b + (nMd - 0.5) * 0.4 + edgeN * 0.4 * min
 float wCrp = sharpW(sA.a, edgeN * 0.6);
 
 // grass base: leafy <-> sparse by macro noise, sparse in the pasture
-float sparseMix = clamp(smoothstep(0.35, 0.68, nMd * 0.45 + nLo * 0.55 + (nHi - 0.5) * 0.25) + sB.r * 0.85, 0.0, 1.0);
+float sparseMix = clamp(smoothstep(0.35, 0.68, nMd * 0.45 + nLo * 0.55 + (nHi - 0.5) * 0.25) + sB.r * 0.3, 0.0, 1.0);
 float tileBreak = smoothstep(0.3, 0.7, nMd);
 TxL acc;
 if (sparseMix < 0.98) {
@@ -133,6 +133,12 @@ if (sparseMix < 0.98) {
   }
 } else {
   acc = fetchGrass(1.0, 3.6, wp, wdx, wdy, 1.0 - tileBreak);
+}
+// pull the sward colour towards the blades so the soil does not show as brown between them
+{
+  float gl = clamp(dot(acc.alb, vec3(0.2126, 0.7152, 0.0722)) / 0.09, 0.55, 1.5);
+  vec3 sward = mix(vec3(0.068, 0.118, 0.030), vec3(0.135, 0.145, 0.048), smoothstep(0.4, 0.75, nLo + (nHi - 0.5) * 0.5));
+  acc.alb = mix(acc.alb, sward * gl, 0.72);
 }
 // large-scale tint variation: lush / dry patches
 vec3 tint = mix(vec3(0.80, 0.90, 0.66), vec3(1.15, 1.08, 0.86), smoothstep(0.2, 0.8, nLo * 0.6 + nMd * 0.4));
@@ -149,12 +155,14 @@ if (wFor > 0.003) {
 }
 if (wCrp > 0.003) {
   TxL t = fetchLayer(5.0, 3.0, wp, wdx, wdy);
-  t.alb *= vec3(1.55, 1.75, 1.7);
+  // neutral earthy brown, matte
+  t.alb = mix(vec3(dot(t.alb, vec3(0.2126, 0.7152, 0.0722))), t.alb, 0.1) * vec3(2.4, 1.72, 1.02);
+  t.arm.g = max(t.arm.g, 0.92);
   acc.alb = mix(acc.alb, t.alb, wCrp); acc.nor = mix(acc.nor, t.nor, wCrp); acc.arm = mix(acc.arm, t.arm, wCrp);
 }
 if (wMud > 0.003) {
   TxL t = fetchLayer(3.0, 3.0, wp, wdx, wdy);
-  t.alb *= vec3(0.62, 0.78, 0.60); // wet, brown rather than red
+  t.alb = mix(vec3(dot(t.alb, vec3(0.2126, 0.7152, 0.0722))), t.alb, 0.55) * vec3(0.78, 0.74, 0.60); // wet, brown rather than red
   acc.alb = mix(acc.alb, t.alb, wMud); acc.nor = mix(acc.nor, t.nor, wMud); acc.arm = mix(acc.arm, t.arm, wMud);
 }
 if (wDirt > 0.003) {
@@ -164,6 +172,8 @@ if (wDirt > 0.003) {
   float earth = 0.35 + 0.4 * smoothstep(0.3, 0.7, nMd + (nHi - 0.5) * 0.5);
   t.alb = mix(t.alb * vec3(1.1, 0.93, 0.74), m2.alb * vec3(0.95, 1.12, 0.92), earth);
   t.nor = mix(t.nor, m2.nor, earth * 0.6);
+  t.alb = mix(t.alb, vec3(dot(t.alb, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.42, 0.98, 0.62), 0.55);
+  t.arm.g = max(t.arm.g, 0.9);
   acc.alb = mix(acc.alb, t.alb, wDirt); acc.nor = mix(acc.nor, t.nor, wDirt); acc.arm = mix(acc.arm, t.arm, wDirt);
 }
 // furrow shading (rows along x; matches FURROW_* in ground.ts)

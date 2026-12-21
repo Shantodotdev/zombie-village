@@ -195,14 +195,26 @@ function cattailGeometry() {
   stalk.setIndex(idx);
   stalk.computeVertexNormals();
 
-  const head = new THREE.CylinderGeometry(0.019, 0.016, 0.2, 7, 1);
+  // velvety rounded seed head with the thin male spike above it
+  const head = new THREE.CapsuleGeometry(0.019, 0.17, 3, 8);
   head.deleteAttribute("uv");
   head.translate(0, 1.33, 0.04);
   const n = head.getAttribute("position").count;
   const hc: number[] = [];
-  for (let i = 0; i < n; i++) hc.push(0.1, 0.045, 0.02);
+  for (let i = 0; i < n; i++) {
+    const v = 0.85 + 0.3 * Math.abs(Math.sin(i * 12.9898));
+    hc.push(0.12 * v, 0.058 * v, 0.022 * v);
+  }
   head.setAttribute("color", new THREE.Float32BufferAttribute(hc, 3));
-  const merged = mergeGeometries([stalk, head], false)!;
+  const spike = new THREE.CylinderGeometry(0.002, 0.006, 0.12, 5, 1);
+  spike.deleteAttribute("uv");
+  spike.translate(0, 1.49, 0.045);
+  const sc: number[] = [];
+  for (let i = 0; i < spike.getAttribute("position").count; i++)
+    sc.push(0.22, 0.17, 0.07);
+  spike.setAttribute("color", new THREE.Float32BufferAttribute(sc, 3));
+  const merged = mergeGeometries([stalk, head, spike], false)!;
+  spike.dispose();
   stalk.dispose();
   head.dispose();
   return merged;
@@ -341,7 +353,8 @@ export async function createWater(ctx: GameContext): Promise<System> {
       const dry = rnd() * rnd();
       reedCols.push(
         new THREE.Color(1, 1, 1)
-          .lerp(new THREE.Color(2.2, 1.7, 0.7), dry * 0.7)
+          .lerp(new THREE.Color(2.2, 1.7, 0.7), dry * 0.9)
+          .lerp(new THREE.Color(0.65, 0.85, 1.1), (s % 3 === 0 ? 1 : 0) * rnd())
           .multiplyScalar(0.8 + rnd() * 0.4),
       );
     }

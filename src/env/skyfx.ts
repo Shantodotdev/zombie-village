@@ -17,6 +17,11 @@ export function patchSkyForFog(sky: Sky, fogColor: THREE.Color): void {
     .replace(
       marker,
       `texColor *= uSkyGain;
+			// highlight shoulder keeps cloud structure (the sun disc is far above it)
+			float skyL = dot( texColor, vec3( 0.2126, 0.7152, 0.0722 ) );
+			if ( skyL > 0.5 && skyL < 20.0 ) texColor *= ( 0.5 + ( skyL - 0.5 ) / ( 1.0 + ( skyL - 0.5 ) * 2.0 ) ) / skyL;
+			// deeper, cleaner blue towards the zenith
+			texColor *= mix( vec3( 1.0 ), vec3( 0.55, 0.74, 0.98 ), smoothstep( 0.02, 0.5, direction.y ) );
 			float hz = 1.0 - smoothstep( 0.0, 0.2, direction.y );
 			texColor = mix( texColor, uFogColor, hz * uHorizonMix );
 			gl_FragColor = vec4( texColor, 1.0 );`,

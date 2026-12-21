@@ -25,7 +25,7 @@ interface Lod {
 const LODS: Lod[] = [
   { cell: 1.0, n: 44, per: 120, ring: [-10, -5, 15, 21], width: 1, segs: 4 },
   { cell: 1.5, n: 76, per: 70, ring: [13, 21, 44, 54], width: 1.6, segs: 2 },
-  { cell: 2.0, n: 94, per: 40, ring: [46, 56, 70, 88], width: 2.6, segs: 1 },
+  { cell: 2.2, n: 94, per: 40, ring: [46, 56, 76, 102], width: 3.2, segs: 1 },
 ];
 const FLOWER = { cell: 1.6, n: 46, per: 5 };
 
@@ -92,13 +92,21 @@ void grassBlade(out vec3 P, out vec3 N) {
   scale *= smoothstep(R(seed, 4u), R(seed, 4u) + 0.12, dens * 1.12);
   if (scale < 0.002) return;
 
+  // pull blades into tufts; each tuft gets its own height and hue
+  // warp the lookup so the tuft lattice never reads as rows
+  vec2 warp = (texture2D(uNoise, wxz * 0.13).rg - 0.5) * 1.6;
+  vec2 tc = floor((wxz + warp) / 0.55);
+  uint tSeed = pcg(uint(int(tc.x) + 100000) * 2246822519u ^ uint(int(tc.y) + 100000) * 3266489917u);
+  wxz = mix(wxz, (tc + vec2(R(tSeed, 1u), R(tSeed, 2u))) * 0.55 - warp, 0.28);
+  float tuft = R(tSeed, 3u);
+
   float gh = groundH(wxz);
   float nLo = texture2D(uNoise, wxz * 0.0035).r;
   float nMd = texture2D(uNoise, wxz * 0.011 + 0.37).g;
   float meadow = smoothstep(0.35, 0.75, nMd);
   float r5 = R(seed, 5u);
   float h = mix(0.13, 0.46, 0.6 * r5 * r5 + 0.4 * R(seed, 6u));
-  h *= (0.85 + 0.55 * meadow) * mix(1.0, 0.55, sB.r) * scale;
+  h *= (0.85 + 0.55 * meadow) * (0.65 + 0.7 * tuft) * mix(1.0, 0.7, sB.r) * scale;
   float dry = clamp(R(seed, 7u) * R(seed, 7u) * 0.7 + (1.0 - nLo) * 0.35 + sB.r * 0.25, 0.0, 1.0);
 
   float side = position.x;
@@ -108,7 +116,7 @@ void grassBlade(out vec3 P, out vec3 N) {
   vec2 vh = delta / max(dist, 0.001);
   vec2 perp = vec2(-vh.y, vh.x);
   Tv = normalize(mix(Tv, perp * (dot(Tv, perp) >= 0.0 ? 1.0 : -1.0), 0.35));
-  float width = mix(0.011, 0.022, R(seed, 9u)) * uWidthMul * scale;
+  float width = mix(0.015, 0.03, R(seed, 9u)) * uWidthMul * scale;
   float wt = width * (1.0 - 0.7 * t);
 
   float la = R(seed, 10u) * 6.2831853;
@@ -123,13 +131,15 @@ void grassBlade(out vec3 P, out vec3 N) {
   N = normalize(vec3(0.0, 1.0, 0.0) + bn * 0.35 + vec3(Tv.x, 0.0, Tv.y) * side * 0.25);
 
   float r12 = R(seed, 13u);
-  vec3 baseF = mix(vec3(0.028, 0.070, 0.014), vec3(0.055, 0.115, 0.022), r12);
-  vec3 tipF = mix(vec3(0.120, 0.230, 0.050), vec3(0.230, 0.300, 0.080), r12);
+  vec3 baseF = mix(vec3(0.050, 0.100, 0.022), vec3(0.085, 0.140, 0.030), r12);
+  vec3 tipF = mix(vec3(0.125, 0.230, 0.055), vec3(0.235, 0.295, 0.085), r12);
+  tipF = mix(tipF, vec3(0.27, 0.27, 0.09), smoothstep(0.62, 1.0, tuft) * 0.6);
+  tipF = mix(tipF, vec3(0.085, 0.19, 0.06), smoothstep(0.35, 0.0, tuft) * 0.7);
   vec3 baseD = vec3(0.10, 0.085, 0.03);
-  vec3 tipD = vec3(0.34, 0.28, 0.09);
+  vec3 tipD = vec3(0.32, 0.28, 0.11);
   vec3 bC = mix(baseF, baseD, dry);
   vec3 tC = mix(tipF, tipD, dry);
-  vGCol = mix(bC * 0.6, tC, pow(t, 0.75)) * (0.9 + 0.2 * R(seed, 14u));
+  vGCol = mix(bC * 0.8, tC, pow(t, 0.75)) * (0.9 + 0.2 * R(seed, 14u));
   vT = t;
 }
 `;
@@ -154,7 +164,7 @@ void grassBlade(out vec3 P, out vec3 N) {
   if (R(seed, 3u) > keep) return;
 
   float gh = groundH(wxz);
-  float h = (0.2 + 0.28 * R(seed, 5u)) * scale;
+  float h = (0.13 + 0.2 * R(seed, 5u)) * scale;
   float t = position.y;
   float part = position.z;
   vec2 vh = delta / max(dist, 0.001);
@@ -162,10 +172,10 @@ void grassBlade(out vec3 P, out vec3 N) {
   vec2 off = windOffset(wxz, R(seed, 12u) * 6.2831853) * (h / 0.45) * 0.9;
   vec3 base = vec3(wxz.x + off.x * (part > 0.5 ? 1.0 : t * t), gh - 0.01, wxz.y + off.y * (part > 0.5 ? 1.0 : t * t));
   if (part < 0.5) {
-    P = base + vec3(perp.x * position.x * 0.004, h * t, perp.y * position.x * 0.004);
+    P = base + vec3(perp.x * position.x * 0.007, h * t, perp.y * position.x * 0.007);
     vGCol = mix(vec3(0.03, 0.09, 0.015), vec3(0.08, 0.19, 0.03), t);
   } else {
-    float size = mix(0.014, 0.028, R(seed, 6u)) * scale;
+    float size = mix(0.012, 0.024, R(seed, 6u)) * scale;
     P = base + vec3(0.0, h, 0.0) + vec3(perp.x, 0.0, perp.y) * position.x * size + vec3(0.0, position.y * size, 0.0);
     float pick = R(seed, 7u);
     vec3 c = pick < 0.40 ? vec3(0.52, 0.50, 0.42)

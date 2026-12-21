@@ -261,8 +261,8 @@ export async function buildProps(
   props.add("wooden_picnic_table", -5.5, 3.6, -0.5, 1, { r: 1.0 });
   props.add("wicker_basket_01", 3.2, 3.6, 0.8, 1, { r: 0.25 });
   props.add("wicker_basket_01", -4.0, 2.2, 2, 1.1, { r: 0.25 });
-  props.add("wooden_barrels_01", -8.4, -2.6, 0.3, 1, { r: 0.8 });
-  props.add("wooden_barrels_01", 8.8, -7.4, 1.2, 1, { r: 0.8 });
+  props.add("wooden_barrel_02", -8.4, -2.6, 0.3, 1, { r: 0.8 });
+  props.add("wooden_barrel_01", 8.8, -7.4, 1.2, 1, { r: 0.8 });
   props.add("wooden_crate_01", -9.4, -4.2, 0.2, 1, { r: 0.4 });
   props.add("wooden_crate_01", -9.2, -3.4, 0.9, 0.9, { r: 0.4 });
   props.add("wooden_crate_01", -9.4, -4.2, 0.5, 0.8, { y: 0.6 });
@@ -346,7 +346,7 @@ export async function buildProps(
         h.z - lx * sn + lz * cs,
       ];
       let p = at(h.w / 2 - 1, h.d / 2 + 1.0);
-      props.add("wooden_barrels_01", p[0], p[1], h.rot, 1, { r: 0.8 });
+      props.add("wooden_barrel_02", p[0], p[1], h.rot, 1, { r: 0.8 });
       p = at(-3.5, h.d / 2 + 1.0);
       props.add("wooden_crate_01", p[0], p[1], h.rot + 0.3, 1, { r: 0.4 });
       p = at(4.5, h.d / 2 + 0.9);
@@ -361,7 +361,7 @@ export async function buildProps(
     ];
     if (h.style !== "shed") {
       let p = at(h.w / 2 + 0.7, h.d / 2 - 0.4);
-      props.add("wooden_barrels_01", p[0], p[1], h.rot + rng(), 1, { r: 0.8 });
+      props.add("wooden_barrel_01", p[0], p[1], h.rot + rng(), 1, { r: 0.8 });
       p = at(h.w * 0.15 + 1.6, h.d / 2 + 0.7);
       props.add("wooden_bucket_01", p[0], p[1], rng() * 6, 1, {});
       if (i % 2 === 0) {
@@ -376,7 +376,7 @@ export async function buildProps(
       }
     } else {
       const p = at(-h.w / 2 - 0.8, 0.2);
-      props.add("wooden_barrels_01", p[0], p[1], rng() * 6, 1, { r: 0.8 });
+      props.add("wooden_barrel_02", p[0], p[1], rng() * 6, 1, { r: 0.8 });
       const q = at(h.w / 2 + 0.8, h.d / 2 - 0.4);
       props.add("tree_stump_01", q[0], q[1], 0, 1, { r: 0.4 });
       props.add("hatchet", q[0], q[1], 1.2, 1.1, {

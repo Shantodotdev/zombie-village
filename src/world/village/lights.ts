@@ -10,7 +10,7 @@ export const NIGHT = {
   /** candela */
   lightIntensity: 22,
   lightDistance: 17,
-  haloSize: 1.7,
+  haloSize: 0.85,
   windowGlow: 1.7,
 };
 
@@ -134,8 +134,8 @@ export function createNightLights(
       cores.visible = on;
       if (on) {
         const fl = 0.93 + 0.07 * Math.sin(time * 9.1) * Math.sin(time * 4.3);
-        haloMat.opacity = nf * 0.75 * fl;
-        coreMat.color.copy(warm).multiplyScalar(nf * 2.2 * fl);
+        haloMat.opacity = nf * 0.45 * fl;
+        coreMat.color.copy(warm).multiplyScalar(nf * 1.6 * fl);
       }
       for (let k = 0; k < count; k++) {
         const f =

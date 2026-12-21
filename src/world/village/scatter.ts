@@ -383,7 +383,7 @@ async function loadBillboard(
       roughness: 1,
       metalness: 0,
       // up-facing normals catch the full sky light; darken so far trees match the 3D ones
-      color: new THREE.Color(1.9, 1.95, 1.25),
+      color: new THREE.Color(1.2, 1.32, 0.82),
       envMapIntensity: 0.5,
     });
     // both sides of the card keep the up-facing normal (three flips it on back faces -> near-black trees)
@@ -452,6 +452,8 @@ export async function buildScatter(
             mm.roughnessMap = null;
             mm.envMapIntensity = 0.3;
             mm.color.setRGB(1.12, 1.08, 0.8);
+            // the scanned bark is very pale: without this trunks read as white ghosts
+            if (!/leaves/i.test(mm.name)) mm.color.setRGB(0.7, 0.6, 0.47);
           }
       for (const p of [...l0.parts, ...l1.parts])
         applySway(p.material, 1, Math.max(4, l0.height));
