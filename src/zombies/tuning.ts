@@ -58,4 +58,12 @@ export const TUNE = {
   turnRate: { walker: 3.2, runner: 7, crawler: 4 } as Record<string, number>,
   accel: { walker: 5, runner: 10, crawler: 5 } as Record<string, number>,
   bodyRadius: 0.33,
+
+  /** Flow field towards the player. */
+  navRadius: 0.4, // clearance used to mark grid cells
+  navRefresh: 0.5, // min s between rebuilds
+  navSlice: 5000, // cells expanded per frame
+  navHugCost: 5, // extra step cost beside obstacles (straight step = 10)
+  navLookAhead: 8, // cells traced ahead for a smooth heading
+  laneWidth: 1.0, // max sideways offset so a group fans out (m)
 };

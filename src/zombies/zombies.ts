@@ -7,6 +7,7 @@ import { loadModelSet, type ModelSet } from "./models";
 import { ZombieFx } from "./fx";
 import { ZombieAudio } from "./audio";
 import { Zombie, type Shared } from "./zombie";
+import { NavField } from "./navfield";
 import { TUNE } from "./tuning";
 
 interface Spawn {
@@ -44,6 +45,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
     ctx,
     fx,
     audio,
+    nav: new NavField(ctx.collision),
     zombies: active,
     now: 0,
     noiseRadius: TUNE.noiseBase,
@@ -315,6 +317,12 @@ export async function createZombies(ctx: GameContext): Promise<System> {
     active.length = 0;
   }
 
+  // rasterise the walk grid and first flow field now, not mid-game
+  if (ctx.player) {
+    const P = ctx.player.position;
+    sh.nav.update(0, P.x, P.z);
+  }
+
   /* ------------------------------------------------------------- update */
 
   const frustumOf = () => {
@@ -350,6 +358,11 @@ export async function createZombies(ctx: GameContext): Promise<System> {
     // waves
     if (phase === "night" && time >= nextWaveAt) startWave();
     if (phase === "night") processQueue();
+
+    if (active.length) {
+      const P = ctx.player.position;
+      sh.nav.update(time, P.x, P.z);
+    }
 
     // zombies
     frustumOf();

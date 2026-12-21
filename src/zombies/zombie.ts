@@ -5,6 +5,7 @@ import { ZOMBIE_KINDS, type ZombieKind } from "../core/config";
 import type { ClipKey, Template } from "./models";
 import type { ZombieFx } from "./fx";
 import type { ZombieAudio } from "./audio";
+import type { NavField } from "./navfield";
 import { TUNE } from "./tuning";
 
 export const S = {
@@ -23,6 +24,7 @@ export interface Shared {
   ctx: GameContext;
   fx: ZombieFx;
   audio: ZombieAudio;
+  nav: NavField;
   zombies: Zombie[];
   now: number;
   /** Player horizontal noise radius this frame (m). */
@@ -42,6 +44,7 @@ const proxyMat = new THREE.MeshBasicMaterial({
 });
 const _v = new THREE.Vector3();
 const _sph = new THREE.Sphere();
+const _way = { x: 0, z: 0 };
 
 const LOCOMOTION_FADE = 0.25;
 let NEXT_ID = 1;
@@ -105,6 +108,11 @@ export class Zombie implements Damageable {
   private avoidUntil = 0;
   private sidestepUntil = 0;
   private sidestepSign = 1;
+  /** Straight walkable line to the player at the last think. */
+  private direct = false;
+  private lane = 0;
+  private goalBest = Infinity;
+  private goalBestAt = 0;
   private corpseT = 0;
   private variantIdx = 0;
   private speedJitter = 1;
@@ -189,6 +197,9 @@ export class Zombie implements Damageable {
     this.hitCd = 0;
     this.idleT = 0;
     this.lunged = false;
+    this.direct = false;
+    this.lane = (Math.random() * 2 - 1) * TUNE.laneWidth;
+    this.goalBest = Infinity;
     this.speedJitter = 0.9 + Math.random() * 0.2;
     this.variantIdx = Math.floor(Math.random() * 4);
     for (const m of this.meshes) {
@@ -450,8 +461,38 @@ export class Zombie implements Damageable {
     return this.sh.ctx.collision.isFree(x, z, TUNE.bodyRadius);
   }
 
+  /** Head for the player: straight when the way is clear, else along the flow field. */
+  private pursue(): void {
+    const nav = this.sh.nav;
+    const p = this.root.position;
+    const P = this.sh.ctx.player.position;
+    const d = Math.hypot(P.x - p.x, P.z - p.z);
+    this.direct = d < 60 && nav.clear(p.x, p.z, P.x, P.z);
+    let tx = P.x;
+    let tz = P.z;
+    let lane = this.lane;
+    if (this.direct) lane *= Math.max(0, Math.min(1.5, (d - 3) / 6));
+    else if (nav.waypoint(p.x, p.z, _way)) {
+      tx = _way.x;
+      tz = _way.z;
+    } else {
+      this.steer(P.x, P.z); // off the field: old behaviour
+      return;
+    }
+    const len = Math.hypot(tx - p.x, tz - p.z);
+    if (len > 1.5 && lane !== 0) {
+      const ox = tx - ((tz - p.z) / len) * lane;
+      const oz = tz + ((tx - p.x) / len) * lane;
+      if (nav.clear(p.x, p.z, ox, oz)) {
+        tx = ox;
+        tz = oz;
+      }
+    }
+    this.steer(tx, tz, 0.7);
+  }
+
   /** Whisker steering around static obstacles; stores the result in dx/dz. */
-  private steer(tx: number, tz: number): void {
+  private steer(tx: number, tz: number, reach = 0): void {
     const p = this.root.position;
     let ddx = tx - p.x;
     let ddz = tz - p.z;
@@ -460,7 +501,7 @@ export class Zombie implements Damageable {
     ddx /= len;
     ddz /= len;
     const now = this.sh.now;
-    const probe = this.kind === "runner" ? 2.0 : 1.3;
+    const probe = Math.min(len, reach || (this.kind === "runner" ? 2.0 : 1.3));
     if (now < this.sidestepUntil) {
       const a = (Math.PI / 2) * this.sidestepSign;
       const c = Math.cos(a);
@@ -558,12 +599,22 @@ export class Zombie implements Damageable {
     // ---- goals / steering
     switch (this.state) {
       case S.Chase:
-        this.steer(P.x, P.z);
+        this.pursue();
         break;
       case S.Wander: {
         const gx = this.goal.x - p.x;
         const gz = this.goal.z - p.z;
-        if (gx * gx + gz * gz < 9) {
+        const gd = Math.hypot(gx, gz);
+        if (this.stateT < 0.5 || gd < this.goalBest - 1) {
+          this.goalBest = gd;
+          this.goalBestAt = now;
+        } else if (now - this.goalBestAt > 6) {
+          // no progress (something big in the way): go somewhere else
+          sh.pickGoal(this.goal);
+          this.goalBest = Infinity;
+          this.goalBestAt = now;
+        }
+        if (gd < 3) {
           this.state = S.Idle;
           this.stateT = 0;
           this.idleT = 1.5 + Math.random() * 4.5;
@@ -578,7 +629,7 @@ export class Zombie implements Damageable {
         }
         break;
       case S.Feed:
-        if (d > 1.1) this.steer(P.x, P.z);
+        if (d > 1.1) this.pursue();
         break;
     }
 
@@ -588,10 +639,19 @@ export class Zombie implements Damageable {
       const mz = p.z - this.lastZ;
       const moved = Math.hypot(mx, mz);
       const wanted = this.currentSpeed() * 0.7;
-      if (wanted > 0.3 && moved < wanted * 0.3 && this.state !== S.Attack) {
+      const arrived = this.state !== S.Wander && d < 2;
+      if (
+        wanted > 0.3 &&
+        moved < wanted * 0.3 &&
+        this.state !== S.Attack &&
+        !arrived
+      ) {
         this.stuck++;
-        this.sidestepSign = Math.random() < 0.5 ? 1 : -1;
-        this.sidestepUntil = now + 0.8 + Math.random() * 0.6;
+        // last resort while chasing: the field gets a second chance first
+        if (this.state === S.Wander || this.stuck > 1) {
+          this.sidestepSign = Math.random() < 0.5 ? 1 : -1;
+          this.sidestepUntil = now + 0.5 + Math.random() * 0.5;
+        }
         if (this.stuck > 3 && this.state === S.Wander) {
           sh.pickGoal(this.goal);
           this.stuck = 0;
@@ -685,8 +745,13 @@ export class Zombie implements Damageable {
     switch (this.state) {
       case S.Chase: {
         want = this.cfg.chaseSpeed;
-        facePlayer = d < 4;
-        if (d < 8 && sh.now > this.avoidUntil && sh.now > this.sidestepUntil) {
+        facePlayer = d < 4 && this.direct;
+        if (
+          this.direct &&
+          d < 5 &&
+          sh.now > this.avoidUntil &&
+          sh.now > this.sidestepUntil
+        ) {
           this.dx = toX / d;
           this.dz = toZ / d;
         }
