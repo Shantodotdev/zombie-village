@@ -24,6 +24,8 @@ export interface HouseCtx {
   rng: Rng;
   idx: number;
   all: HouseMesh[];
+  /** Receives the leaf of the front door, so that it can swing and break. */
+  leaf?: HouseMesh;
 }
 
 export const face = (rotY: number, off: number): THREE.Matrix4 =>
@@ -478,6 +480,12 @@ export function doorUnit(
       0.2,
       { rng: r, wob: 0.015, seg: 3, chamfer: 0.022 },
     );
+  if (c.leaf) {
+    // the dark of the house behind an open door
+    t.tint(0x0c0906);
+    t.bar(q.x, q.y + q.h / 2, z - 0.24, q.w + 0.3, q.h + 0.2, 0.04);
+  }
+  const d = c.leaf ?? t;
   // boards
   const iw = q.w - 2 * jamb + 0.01;
   const ih = q.h - 0.13;
@@ -487,9 +495,9 @@ export function doorUnit(
   const sum = cuts.reduce((a, b) => a + b, 0);
   for (const k of cuts) {
     const bw = (k / sum) * iw;
-    t.tint(o.color, 0.22, r);
-    t.ax = [1.5, rr(r, 0.2, 0.6), 0];
-    t.bar(
+    d.tint(o.color, 0.22, r);
+    d.ax = [1.5, rr(r, 0.2, 0.6), 0];
+    d.bar(
       x + bw / 2,
       q.y + 0.02 + ih / 2,
       z + 0.02 + (r() - 0.5) * 0.008,
@@ -505,26 +513,26 @@ export function doorUnit(
     x += bw;
   }
   // ironwork
-  t.ax = [2, 0, 1];
-  t.tint(IRON);
+  d.ax = [2, 0, 1];
+  d.tint(IRON);
   const hz = z + 0.05;
   for (const y of [q.y + 0.38, q.y + ih - 0.32]) {
     const xL = q.x - iw / 2 - 0.02;
-    t.beam(V(xL, y, hz), V(xL + iw * 0.8, y + 0.008, hz), 0.012, 0.055, {
+    d.beam(V(xL, y, hz), V(xL + iw * 0.8, y + 0.008, hz), 0.012, 0.055, {
       taper: 0.45,
       chamfer: 0.003,
     });
-    t.bar(xL + 0.01, y, hz + 0.01, 0.035, 0.12, 0.03, { chamfer: 0.006 });
-    t.bar(xL + iw * 0.82, y + 0.008, hz, 0.05, 0.05, 0.01, { chamfer: 0.012 });
+    d.bar(xL + 0.01, y, hz + 0.01, 0.035, 0.12, 0.03, { chamfer: 0.006 });
+    d.bar(xL + iw * 0.82, y + 0.008, hz, 0.05, 0.05, 0.01, { chamfer: 0.012 });
     for (let k = 0; k < 4; k++)
-      t.bar(xL + 0.1 + k * iw * 0.19, y, hz + 0.01, 0.02, 0.02, 0.014, {
+      d.bar(xL + 0.1 + k * iw * 0.19, y, hz + 0.01, 0.02, 0.02, 0.014, {
         chamfer: 0.005,
         caps: true,
       });
   }
   const hx = q.x + iw / 2 - 0.12;
   const hy = q.y + 0.98;
-  t.bar(hx, hy, hz, 0.07, 0.19, 0.01, { chamfer: 0.003 });
+  d.bar(hx, hy, hz, 0.07, 0.19, 0.01, { chamfer: 0.003 });
   const ring: THREE.Vector3[] = [];
   for (let k = 0; k <= 12; k++) {
     const a = (k / 12) * Math.PI * 2;
@@ -532,12 +540,13 @@ export function doorUnit(
       V(hx + Math.sin(a) * 0.05, hy - 0.03 + Math.cos(a) * 0.05, hz + 0.022),
     );
   }
-  t.tube(
+  d.tube(
     ring,
     ring.map(() => 0.008),
     5,
     false,
   );
+  d.ax = [2, 0, 0];
   t.ax = [2, 0, 0];
   // threshold and steps
   const st = B.stone;

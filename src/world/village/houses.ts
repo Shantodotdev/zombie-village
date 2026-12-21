@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { GameContext } from "../../core/types";
 import { HOUSES, type HouseSpot } from "../layout";
+import { doorSpecs } from "./doors";
 import { houseMats } from "./houseMats";
 import { HouseMesh, noise3, V } from "./houseMesh";
 import {
@@ -883,6 +884,7 @@ export async function buildHouses(
   const B = {} as Builders;
   for (const k of KEYS) B[k] = new HouseMesh();
   const all = KEYS.map((k) => B[k]);
+  const leaves: { idx: number; leaf: HouseMesh; toWorld: THREE.Matrix4 }[] = [];
   const hayBales: Array<{ x: number; y: number; z: number; rot: number }> = [];
 
   HOUSES.forEach((h, idx) => {
@@ -931,7 +933,12 @@ export async function buildHouses(
         hayBales.push({ x: gx, y: gy + ly + 0.43, z: gz, rot: h.rot + lr });
         if (ly === 0) ctx.collision.addCircle(gx, gz, 0.75, 0.86);
       }
-    } else buildCottage(hc, h, minG);
+    } else {
+      const leaf = new HouseMesh();
+      leaf.reset(toWorld);
+      buildCottage({ ...hc, all: [...all, leaf], leaf }, h, minG);
+      leaves.push({ idx, leaf, toWorld });
+    }
     for (const b of all) b.endPart();
     ctx.collision.addBox(h.x, h.z, h.w / 2 + 0.15, h.d / 2 + 0.15, h.rot);
   });
@@ -958,6 +965,28 @@ export async function buildHouses(
     `[village] houses: ${Math.round(tris / 1000)}k triangles`,
     KEYS.map((k) => `${k} ${Math.round(B[k].tris / 100) / 10}k`).join(", "),
   );
+
+  // front doors: separate meshes that share the timber
+  for (const { idx, leaf, toWorld } of leaves) {
+    const h = HOUSES[idx];
+    const mesh = leaf.mesh(hm.timber);
+    if (!mesh) continue;
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.name = "house_door";
+    group.add(mesh);
+    ctx.solidMeshes.push(mesh);
+    const dx = h.w * 0.15;
+    const at = (x: number, z: number) => V(x, 0.45, z).applyMatrix4(toWorld);
+    doorSpecs.push({
+      house: idx,
+      mesh,
+      hinge: at(dx - 0.47, h.d / 2 - 0.12),
+      sill: at(dx, h.d / 2),
+      out: V(0, 0, 1).transformDirection(toWorld),
+      width: 0.92,
+      height: 1.97,
+    });
+  }
 
   if (hayBales.length) {
     const im = new THREE.InstancedMesh(baleGeometry(), hm.hay, hayBales.length);

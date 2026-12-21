@@ -3,6 +3,7 @@ import type { EventBus } from "./events";
 import type { CollisionWorld } from "./collision";
 import type { Assets } from "./assets";
 import type { Physics } from "../physics/physics";
+import type { Doors } from "../world/village/doors";
 
 /** Anything updated every frame. `dt` is seconds since last frame (clamped), `time` is seconds since start. */
 export interface System {
@@ -90,6 +91,8 @@ export interface GameContext {
   collision: CollisionWorld;
   /** Rigid bodies (loose props, ragdolls). Missing if the physics engine failed to load. */
   physics?: Physics;
+  /** Front doors of the homes. */
+  doors?: Doors;
   quality: Quality;
   /** Root DOM element for UI overlays. */
   uiRoot: HTMLElement;

@@ -11,6 +11,7 @@ import { createGrass } from "./world/grass";
 import { createVillage } from "./world/village";
 import { createEnvironment, type EnvironmentSystem } from "./env/environment";
 import { createImpact } from "./world/impact";
+import { createDoors } from "./world/village/doors";
 import { createLife } from "./world/life";
 import { createPhysics } from "./physics/physics";
 import { createCows } from "./animals/cows";
@@ -122,6 +123,8 @@ async function boot() {
   await load("physics", () => createPhysics(ctx));
   await load("impact", () => createImpact(ctx));
   await load("life", () => createLife(ctx));
+  const doors = await load("doors", () => createDoors(ctx));
+  if (doors) ctx.doors = doors;
   await load("cows", () => createCows(ctx));
   await load("player", () => createPlayer(ctx));
   const weapons = await load("weapons", () => createWeapons(ctx));

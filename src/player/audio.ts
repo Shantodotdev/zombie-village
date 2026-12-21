@@ -294,6 +294,26 @@ export const sfx = {
       });
     }
   },
+  /** A fist or shoulder on a barred door; `strain` 0..1 adds cracking. */
+  doorHit(vol: number, strain: number) {
+    tone({ type: "sine", freq: 95, freqEnd: 48, dur: 0.22, gain: 0.6 * vol });
+    noise({ type: "lowpass", freq: 520, dur: 0.16, gain: 0.5 * vol });
+    noise({ freq: 1100, q: 2, dur: 0.05, gain: 0.2 * vol, delay: 0.015 });
+    if (Math.random() < strain)
+      noise({ freq: 2100, q: 3, dur: 0.07, gain: 0.3 * vol, delay: 0.05 });
+  },
+  doorBreak(vol: number) {
+    tone({ type: "sine", freq: 80, freqEnd: 35, dur: 0.5, gain: 0.8 * vol });
+    for (let i = 0; i < 7; i++)
+      noise({
+        freq: 700 + Math.random() * 2200,
+        q: 2,
+        dur: 0.06 + Math.random() * 0.1,
+        gain: 0.45 * vol,
+        delay: i * 0.045 + Math.random() * 0.04,
+      });
+    noise({ type: "lowpass", freq: 400, dur: 0.6, gain: 0.5 * vol });
+  },
   knifeSwish(heavy: boolean) {
     noise({
       freq: heavy ? 1500 : 2800,
