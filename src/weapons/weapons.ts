@@ -209,6 +209,9 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
   kHand.position.set(0, -0.004, 0.06);
   const kSleeve = makeSleeve(0.038);
   knifeInner.add(kHand, kSleeve);
+  // Primitive hands read as toy-like; hide them until real first-person arms exist.
+  for (const m of [handL, handR, sleeveL, sleeveR, kHand, kSleeve])
+    m.visible = false;
   {
     const a = new THREE.Vector3(0, -0.01, 0.09);
     const b = new THREE.Vector3(0.05, -0.2, 0.5);

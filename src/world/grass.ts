@@ -27,7 +27,7 @@ const LODS: Lod[] = [
   { cell: 1.5, n: 76, per: 70, ring: [13, 21, 44, 54], width: 1.6, segs: 2 },
   { cell: 2.0, n: 94, per: 40, ring: [46, 56, 70, 88], width: 2.6, segs: 1 },
 ];
-const FLOWER = { cell: 1.6, n: 46, per: 3 };
+const FLOWER = { cell: 1.6, n: 46, per: 5 };
 
 const COMMON_VS = /* glsl */ `
 uniform vec3 uCam;
@@ -165,13 +165,13 @@ void grassBlade(out vec3 P, out vec3 N) {
     P = base + vec3(perp.x * position.x * 0.004, h * t, perp.y * position.x * 0.004);
     vGCol = mix(vec3(0.03, 0.09, 0.015), vec3(0.08, 0.19, 0.03), t);
   } else {
-    float size = mix(0.032, 0.058, R(seed, 6u)) * scale;
+    float size = mix(0.014, 0.028, R(seed, 6u)) * scale;
     P = base + vec3(0.0, h, 0.0) + vec3(perp.x, 0.0, perp.y) * position.x * size + vec3(0.0, position.y * size, 0.0);
     float pick = R(seed, 7u);
-    vec3 c = pick < 0.40 ? vec3(0.70, 0.68, 0.58)
-           : pick < 0.68 ? vec3(0.75, 0.46, 0.02)
-           : pick < 0.86 ? vec3(0.42, 0.07, 0.20)
-           : vec3(0.10, 0.10, 0.46);
+    vec3 c = pick < 0.40 ? vec3(0.52, 0.50, 0.42)
+           : pick < 0.68 ? vec3(0.55, 0.38, 0.04)
+           : pick < 0.86 ? vec3(0.30, 0.08, 0.17)
+           : vec3(0.12, 0.12, 0.34);
     vGCol = c * (0.85 + 0.3 * R(seed, 8u));
   }
   vFl = position;
