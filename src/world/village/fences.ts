@@ -129,6 +129,7 @@ class FenceBuilder {
         l / 2 + 0.05,
         0.1,
         Math.atan2(-dz, dx),
+        1.15,
       );
     }
   }
@@ -206,6 +207,7 @@ export async function buildFences(
     glen / 2,
     0.08,
     Math.atan2(-dzg, dxg),
+    1.25,
   );
 
   // ---- gardens ----

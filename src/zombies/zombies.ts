@@ -384,6 +384,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
         }
       }
       if (interval < 3 && d > 20 && !z.inFrustum(_frustum)) interval = 3;
+      if (z.tumbling) interval = 1;
       z.accDt += dt;
       if ((sh.frame + z.id) % interval === 0) {
         const step = Math.min(z.accDt, 0.25);
@@ -391,7 +392,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
         z.update(step);
         if (z.active && d < 50) z.syncBones();
       }
-      if (z.active) z.setShadows(d < TUNE.shadowDist && !z.isCorpse);
+      if (z.active) z.setShadows(d < (z.isCorpse ? 20 : TUNE.shadowDist));
       if (z.isCorpse && z.active) {
         corpses++;
         if (z.corpseAge > oldestAge) {

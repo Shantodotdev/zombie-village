@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import type { GameContext } from "../../core/types";
+import type { Collider } from "../../core/collision";
+import { MOVABLE, movables } from "../../physics/movables";
 import { GARDENS, HOUSES, PATHS, SQUARE } from "../layout";
 import { getModel, MeshBuilder, mulberry32, toMesh, type Mats } from "./util";
 import type { LanternSpot } from "./houses";
@@ -8,6 +10,8 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 interface Placement {
   m: THREE.Matrix4;
+  scale: number;
+  holder: Collider | null;
 }
 
 /** Collects placements per model id and builds one InstancedMesh per part. */
@@ -30,6 +34,8 @@ export class StaticProps {
       y?: number;
       /** collider radius (0 = none) */
       r?: number;
+      /** collider height, for the physics */
+      top?: number;
       tilt?: number;
       absY?: boolean;
       solid?: boolean;
@@ -48,16 +54,21 @@ export class StaticProps {
     );
     let arr = this.map.get(id);
     if (!arr) this.map.set(id, (arr = []));
-    arr.push({ m });
     if (opts.solid !== false && (opts.r ?? 0) > 0) this.solid.add(id);
     if (opts.cast === false) this.nocast.add(id);
-    if (opts.r && opts.r > 0) this.ctx.collision.addCircle(x, z, opts.r);
+    const holder =
+      opts.r && opts.r > 0
+        ? this.ctx.collision.addCircle(x, z, opts.r, opts.top ?? 0.8)
+        : null;
+    arr.push({ m, scale, holder });
   }
 
   async build(group: THREE.Group): Promise<void> {
     for (const [id, arr] of this.map) {
       const model = await getModel(this.ctx, id, this.mats);
       if (!model) continue;
+      const loose = id in MOVABLE;
+      const meshes: THREE.InstancedMesh[] = [];
       for (const part of model.parts) {
         const im = new THREE.InstancedMesh(
           part.geometry,
@@ -71,8 +82,26 @@ export class StaticProps {
         im.computeBoundingSphere();
         im.name = "prop_" + id;
         group.add(im);
-        if (this.solid.has(id)) this.ctx.solidMeshes.push(im);
+        meshes.push(im);
+        if (this.solid.has(id) && !loose) this.ctx.solidMeshes.push(im);
       }
+      if (!loose) continue;
+      const box = new THREE.Box3();
+      for (const part of model.parts) {
+        part.geometry.computeBoundingBox();
+        box.union(part.geometry.boundingBox!);
+      }
+      arr.forEach((p, index) =>
+        movables.push({
+          id,
+          meshes,
+          index,
+          matrix: p.m,
+          box,
+          scale: p.scale,
+          holder: p.holder,
+        }),
+      );
     }
   }
 }
@@ -149,7 +178,7 @@ function wellMesh(
     group.add(mesh);
     ctx.solidMeshes.push(mesh);
   }
-  ctx.collision.addCircle(x, z, 1.15);
+  ctx.collision.addCircle(x, z, 1.15, 0.9);
 }
 
 function woodpile(
@@ -194,7 +223,7 @@ function woodpile(
     group.add(mesh);
     ctx.solidMeshes.push(mesh);
   }
-  ctx.collision.addBox(x, z, 0.72, 0.6, rot + Math.PI / 2);
+  ctx.collision.addBox(x, z, 0.72, 0.6, rot + Math.PI / 2, 0.75);
 }
 
 function lampPost(
@@ -256,7 +285,10 @@ export async function buildProps(
   const lanterns: LanternSpot[] = [];
 
   // ---- village square ----
-  props.add("stone_fire_pit", SQUARE.x, SQUARE.z - 0.5, 0, 1.3, { r: 0.95 });
+  props.add("stone_fire_pit", SQUARE.x, SQUARE.z - 0.5, 0, 1.3, {
+    r: 0.95,
+    top: 0.3,
+  });
   props.add("wooden_picnic_table", 4.8, 2.4, 0.45, 1, { r: 1.0 });
   props.add("wooden_picnic_table", -5.5, 3.6, -0.5, 1, { r: 1.0 });
   props.add("wicker_basket_01", 3.2, 3.6, 0.8, 1, { r: 0.25 });

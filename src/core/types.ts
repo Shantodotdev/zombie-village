@@ -2,6 +2,7 @@ import type * as THREE from "three";
 import type { EventBus } from "./events";
 import type { CollisionWorld } from "./collision";
 import type { Assets } from "./assets";
+import type { Physics } from "../physics/physics";
 
 /** Anything updated every frame. `dt` is seconds since last frame (clamped), `time` is seconds since start. */
 export interface System {
@@ -87,6 +88,8 @@ export interface GameContext {
   events: EventBus;
   assets: Assets;
   collision: CollisionWorld;
+  /** Rigid bodies (loose props, ragdolls). Missing if the physics engine failed to load. */
+  physics?: Physics;
   quality: Quality;
   /** Root DOM element for UI overlays. */
   uiRoot: HTMLElement;

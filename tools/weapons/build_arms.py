@@ -29,6 +29,8 @@ from bl_ext.user_default.mpfb.services.humanservice import HumanService
 from bl_ext.user_default.mpfb.services.targetservice import TargetService
 
 FINGERS = ("index", "middle", "ring", "pinky")
+# ulnar deviation (deg): tips the blade forward, away from square to the forearm
+KNIFE_DEV = float(os.environ.get("KNIFE_DEV", "28"))
 
 
 def select_only(*obs):
@@ -373,7 +375,7 @@ def build_variant(name, s, mode):
     if mode == "grip":
         C, up, f, n = pose_fist(s, 0.0158, ((292, 0.022, 0.012), (232, 0.018, 0.006), (172, 0.022, -0.012)), wrist=(4, 0))
     elif mode == "knife":
-        C, up, f, n = pose_fist(s, 0.0145, ((290, 0.022, 0.014), (228, 0.018, 0.010), (176, 0.022, -0.006)), wrist=(6, 0))
+        C, up, f, n = pose_fist(s, 0.0145, ((290, 0.022, 0.014), (228, 0.018, 0.010), (176, 0.022, -0.006)), wrist=(6, KNIFE_DEV))
     else:
         C, up, f, n = pose_draw(s)
     ob = duplicate(arms[s], name)

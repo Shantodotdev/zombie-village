@@ -7,6 +7,7 @@ import type { ZombieFx } from "./fx";
 import type { ZombieAudio } from "./audio";
 import type { NavField } from "./navfield";
 import { TUNE } from "./tuning";
+import type { Ragdoll } from "../physics/ragdoll";
 
 export const S = {
   Wander: 0,
@@ -45,6 +46,26 @@ const proxyMat = new THREE.MeshBasicMaterial({
 const _v = new THREE.Vector3();
 const _sph = new THREE.Sphere();
 const _way = { x: 0, z: 0 };
+const _axis = new THREE.Vector3();
+const _fq = new THREE.Quaternion();
+const _pq = new THREE.Quaternion();
+/** What a zombie brings to bear when it walks into a barrel. */
+const MOVER = { mass: 75, radius: 0.33, height: 1.5 };
+const MOVER_LOW = { mass: 60, radius: 0.35, height: 0.5 };
+
+/** Give of the upper body when hit: how much each bone takes. */
+const FLINCH: [string, number][] = [
+  ["spine_01", 0.35],
+  ["spine_02", 0.45],
+  ["neck_01", 0.5],
+];
+
+interface FlinchBone {
+  bone: THREE.Object3D;
+  share: number;
+  /** Rotation from the animation, before the flinch was added. */
+  base: THREE.Quaternion;
+}
 
 const LOCOMOTION_FADE = 0.25;
 let NEXT_ID = 1;
@@ -114,6 +135,18 @@ export class Zombie implements Damageable {
   private goalBest = Infinity;
   private goalBestAt = 0;
   private corpseT = 0;
+  private doll: Ragdoll | null = null;
+  /** Local transforms to put back before the skeleton is reused. */
+  private rest: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion }[] =
+    [];
+  private stained = false;
+  private flinchBones: FlinchBone[] = [];
+  /** Lean (rad) away from a hit about world x / z, as a damped spring. */
+  private fx = 0;
+  private fz = 0;
+  private fvx = 0;
+  private fvz = 0;
+  private flinching = false;
   private variantIdx = 0;
   private speedJitter = 1;
   private inWater = false;
@@ -154,6 +187,11 @@ export class Zombie implements Damageable {
         }
       }
     });
+    for (const [name, share] of FLINCH) {
+      const bone = this.model.getObjectByName(name);
+      if (bone)
+        this.flinchBones.push({ bone, share, base: new THREE.Quaternion() });
+    }
     // hit proxies parented to bones
     for (const seg of tpl.segments) {
       const bone = this.model.getObjectByName(seg.bone);
@@ -174,6 +212,10 @@ export class Zombie implements Damageable {
   /* ------------------------------------------------------------ lifecycle */
 
   init(kind: ZombieKind, x: number, z: number, debug: boolean): void {
+    this.dropDoll();
+    this.fx = this.fz = this.fvx = this.fvz = 0;
+    this.flinching = false;
+    this.stained = false;
     this.kind = kind;
     this.cfg = ZOMBIE_KINDS[kind];
     this.debug = debug;
@@ -256,6 +298,7 @@ export class Zombie implements Damageable {
     this.active = false;
     this.sh.ctx.damageables.delete(this);
     this.root.visible = false;
+    this.dropDoll();
     this.mixer.stopAllAction();
     this.cur = null;
     this.curAction = null;
@@ -291,7 +334,7 @@ export class Zombie implements Damageable {
     _v.copy(dir).multiplyScalar(-0.5);
     sh.fx.burst(hitPoint, _v, 4, 0.5);
     if (this.health <= 0 || headKill) {
-      this.die(isHead, dir, false);
+      this.die(isHead, dir, false, hitPoint, amount);
       return true;
     }
     // aggro towards the shooter
@@ -301,6 +344,10 @@ export class Zombie implements Damageable {
     const len = Math.hypot(dir.x, dir.z) || 1;
     this.kbx += (dir.x / len) * kb;
     this.kbz += (dir.z / len) * kb;
+    // the trunk gives way under the blow, then springs back
+    const give = Math.min(7, 2.2 + amount * 0.06);
+    this.fvx += (dir.z / len) * give;
+    this.fvz -= (dir.x / len) * give;
     sh.audio.hurt(
       this.root.position.x,
       this.root.position.y + 1.4,
@@ -320,6 +367,8 @@ export class Zombie implements Damageable {
     headshot: boolean,
     dir: THREE.Vector3 | null,
     silent: boolean,
+    point: THREE.Vector3 | null = null,
+    amount = 0,
   ): void {
     if (!this.alive) return;
     const sh = this.sh;
@@ -333,6 +382,17 @@ export class Zombie implements Damageable {
       const len = Math.hypot(dir.x, dir.z) || 1;
       this.kbx += (dir.x / len) * 1.4;
       this.kbz += (dir.z / len) * 1.4;
+    }
+    if (this.goLimp(headshot, dir, point, amount)) {
+      const p = this.root.position;
+      sh.audio.death(p.x, p.y + 1, p.z);
+      if (!silent)
+        sh.ctx.events.emit("zombie-killed", {
+          position: p.clone(),
+          headshot,
+          kind: this.kind,
+        });
+      return;
     }
     let key: ClipKey =
       this.kind === "crawler"
@@ -355,6 +415,68 @@ export class Zombie implements Damageable {
         kind: this.kind,
       });
     }
+  }
+
+  /** Hand the body over to the physics. False if there is no ragdoll for it. */
+  private goLimp(
+    headshot: boolean,
+    dir: THREE.Vector3 | null,
+    point: THREE.Vector3 | null,
+    amount: number,
+  ): boolean {
+    const phys = this.sh.ctx.physics;
+    if (!phys || !this.tpl.ragdoll || this.distToCam > 70) return false;
+    this.unflinch();
+    this.root.updateMatrixWorld(true);
+    // stopping the mixer resets the bones: keep the pose of this very moment
+    const pose: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion }[] =
+      [];
+    this.model.traverse((o) => {
+      if ((o as THREE.Bone).isBone)
+        pose.push({ o, p: o.position.clone(), q: o.quaternion.clone() });
+    });
+    this.mixer.stopAllAction();
+    this.actions = {};
+    this.cur = null;
+    this.curAction = null;
+    this.rest = pose.map(({ o }) => ({
+      o,
+      p: o.position.clone(),
+      q: o.quaternion.clone(),
+    }));
+    for (const b of pose) {
+      b.o.position.copy(b.p);
+      b.o.quaternion.copy(b.q);
+    }
+    this.root.updateMatrixWorld(true);
+    const doll = phys.ragdoll(this.tpl.ragdoll, this.root.scale.x);
+    doll.start(this.root, {
+      x: this.vx + this.kbx * 0.5,
+      y: 0,
+      z: this.vz + this.kbz * 0.5,
+    });
+    if (dir && point) {
+      // an arrow is light, but this is what a hit should feel like
+      const j = headshot ? 13 : Math.min(48, 22 + amount * 0.22);
+      doll.hit(point, { x: dir.x * j, y: dir.y * j + j * 0.12, z: dir.z * j });
+    }
+    this.doll = doll;
+    return true;
+  }
+
+  private dropDoll(): void {
+    this.doll?.dispose();
+    this.doll = null;
+    for (const r of this.rest) {
+      r.o.position.copy(r.p);
+      r.o.quaternion.copy(r.q);
+    }
+    this.rest = [];
+  }
+
+  /** The body is still falling or rolling. */
+  get tumbling(): boolean {
+    return !!this.doll && !this.doll.asleep;
   }
 
   /** Dawn: stumble about, then burn at `delay` seconds from now. */
@@ -850,6 +972,14 @@ export class Zombie implements Damageable {
         p.z += pz * k;
       }
     }
+    if (this.distToCam < 60)
+      ctx.physics?.shove(
+        p,
+        p.y,
+        this.vx,
+        this.vz,
+        this.kind === "crawler" ? MOVER_LOW : MOVER,
+      );
     ctx.collision.resolve(p, TUNE.bodyRadius);
     p.y = ctx.terrain.heightAt(p.x, p.z);
 
@@ -868,7 +998,37 @@ export class Zombie implements Damageable {
 
     // ---- animation selection
     this.pickAnim(want);
+    this.unflinch();
     this.mixer.update(dt);
+    this.flinch(dt);
+  }
+
+  /** Lean the spine with the last hit, on top of the animation. */
+  private flinch(dt: number): void {
+    const { fx, fz, fvx, fvz } = this;
+    if (Math.abs(fx) + Math.abs(fz) + Math.abs(fvx) + Math.abs(fvz) < 0.02)
+      return;
+    const h = Math.min(dt, 0.033);
+    this.fvx += (-140 * fx - 15 * fvx) * h;
+    this.fvz += (-140 * fz - 15 * fvz) * h;
+    this.fx += this.fvx * h;
+    this.fz += this.fvz * h;
+    const ang = Math.min(0.9, Math.hypot(this.fx, this.fz));
+    if (ang < 1e-3) return;
+    this.flinching = true;
+    for (const f of this.flinchBones) {
+      f.base.copy(f.bone.quaternion);
+      f.bone.parent!.getWorldQuaternion(_pq).invert();
+      _axis.set(this.fx, 0, this.fz).normalize().applyQuaternion(_pq);
+      _fq.setFromAxisAngle(_axis, ang * f.share);
+      f.bone.quaternion.premultiply(_fq);
+    }
+  }
+
+  private unflinch(): void {
+    if (!this.flinching) return;
+    this.flinching = false;
+    for (const f of this.flinchBones) f.bone.quaternion.copy(f.base);
   }
 
   private beginAttack(): void {
@@ -961,6 +1121,10 @@ export class Zombie implements Damageable {
   private updateCorpse(dt: number): void {
     const p = this.root.position;
     this.corpseT += dt;
+    if (this.doll) {
+      this.updateLimp();
+      return;
+    }
     // slide to a stop
     const kd = Math.exp(-5 * dt);
     this.kbx *= kd;
@@ -973,6 +1137,39 @@ export class Zombie implements Damageable {
     p.y = gy - (sinkT > 0 ? Math.min(1, sinkT / TUNE.corpseSink) * 0.7 : 0);
     if (this.distToCam < 45 || this.corpseT < 2.5) this.mixer.update(dt);
     if (sinkT > TUNE.corpseSink) this.release();
+  }
+
+  private updateLimp(): void {
+    const doll = this.doll!;
+    const p = this.root.position;
+    const ter = this.sh.ctx.terrain;
+    const sinkT = this.corpseT - TUNE.corpseLife;
+    if (sinkT > 0) {
+      // the ground takes it: the pose is final, only the root moves
+      if (doll.bodies.length) doll.freeze();
+      p.y = ter.heightAt(p.x, p.z) - Math.min(1, sinkT / TUNE.corpseSink) * 0.7;
+      if (sinkT > TUNE.corpseSink) this.release();
+      return;
+    }
+    if (doll.asleep) {
+      if (!this.stained) {
+        this.stained = true;
+        doll.position(_v);
+        const wet = ter.waterAt(_v.x, _v.z) !== null;
+        if (!wet)
+          this.sh.fx.stain(
+            _v.x,
+            ter.heightAt(_v.x, _v.z),
+            _v.z,
+            0.5 + Math.random() * 0.35,
+          );
+      }
+      return;
+    }
+    doll.position(_v);
+    p.set(_v.x, ter.heightAt(_v.x, _v.z), _v.z);
+    this.root.updateMatrixWorld(true);
+    doll.apply();
   }
 
   /** Set shadow casting by camera distance (called by the system). */

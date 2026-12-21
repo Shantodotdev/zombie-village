@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type RAPIER from "@dimforge/rapier3d-compat";
 import type { Damageable, GameContext, System } from "../core/types";
 import { BOW, KNIFE } from "../core/config";
 import { playerStatus as ps, weaponStatus as ws } from "../player/status";
@@ -38,7 +39,23 @@ interface ArrowInst {
   stuckTo: Damageable | null;
   age: number;
   life: number;
+  /** Tumbling after a glancing hit. */
+  body: RAPIER.RigidBody | null;
+  /** Stuck in a movable object: pose relative to its body. */
+  prop: {
+    body: RAPIER.RigidBody;
+    p: THREE.Vector3;
+    q: THREE.Quaternion;
+  } | null;
+  /** Shaft vibration after sticking (s since impact, strength). */
+  hum: number;
+  humAmp: number;
+  /** Rest orientation while it hums. */
+  rest: THREE.Quaternion;
 }
+
+/** Surfaces an arrow cannot bite into. */
+const HARD = /stone|rock|boulder|chimney|fire_pit|roofTile|glass/i;
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
 const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
@@ -332,12 +349,19 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
       stuckTo: null,
       age: 0,
       life: 0,
+      body: null,
+      prop: null,
+      hum: 99,
+      humAmp: 0,
+      rest: new THREE.Quaternion(),
     });
     trimArrows();
   }
 
   function removeArrow(a: ArrowInst) {
     a.mesh.removeFromParent();
+    if (a.body) ctx.physics?.remove(a.body);
+    a.body = null;
     const i = arrows.indexOf(a);
     if (i >= 0) arrows.splice(i, 1);
   }
@@ -355,14 +379,66 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     point: THREE.Vector3,
     dir: THREE.Vector3,
     kind: "wood" | "ground",
+    speed: number,
   ) {
     a.flying = false;
     a.pickable = true;
-    a.mesh.position.copy(point).addScaledVector(dir, 0.07);
+    // a hard shot buries itself deeper; earth gives way more than timber
+    const f = clamp01(speed / BOW.maxSpeed);
+    const depth = kind === "ground" ? 0.06 + 0.16 * f : 0.03 + 0.07 * f;
+    a.mesh.position.copy(point).addScaledVector(dir, depth);
     a.mesh.quaternion.setFromUnitVectors(NEG_Z, dir);
-    // tiny wobble so stuck arrows are not perfectly aligned
     a.mesh.rotateX((Math.random() - 0.5) * 0.04);
+    a.mesh.rotateZ(Math.random() * 6.28);
+    hum(a, f * (kind === "ground" ? 0.5 : 1));
     sfx.impact(kind, volumeAt(point));
+  }
+
+  /** The shaft quivers for a moment after it sticks. */
+  function hum(a: ArrowInst, strength: number) {
+    a.rest.copy(a.mesh.quaternion);
+    a.hum = 0;
+    a.humAmp = 0.055 * strength;
+  }
+
+  /** Glance off: from here on the arrow is an ordinary tumbling stick. */
+  function bounceArrow(
+    a: ArrowInst,
+    point: THREE.Vector3,
+    dir: THREE.Vector3,
+    normal: THREE.Vector3,
+    hard: boolean,
+  ) {
+    const phys = ctx.physics;
+    if (!phys) return false;
+    const speed = a.vel.length();
+    const vn = a.vel.dot(normal);
+    const out = a.vel.clone().addScaledVector(normal, -vn);
+    out.multiplyScalar(hard ? 0.45 : 0.6);
+    out.addScaledVector(normal, -vn * (hard ? 0.22 : 0.3));
+    // splintered energy: nothing leaves faster than a throw
+    if (out.length() > 16) out.setLength(16);
+    v1.crossVectors(dir, normal).normalize();
+    const spin = v1
+      .multiplyScalar(-Math.min(26, speed * 0.55))
+      .add(
+        v2
+          .set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+          .multiplyScalar(6),
+      );
+    a.mesh.position.copy(point).addScaledVector(normal, 0.03);
+    a.body = phys.looseArrow(
+      a.mesh.position,
+      a.mesh.quaternion,
+      ARROW_LEN,
+      out,
+      spin,
+    );
+    a.flying = false;
+    a.pickable = true;
+    a.vel.set(0, 0, 0);
+    sfx.impact(hard ? "stone" : "wood", volumeAt(point));
+    return true;
   }
 
   function volumeAt(p: THREE.Vector3) {
@@ -374,6 +450,8 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     a.mesh.updateWorldMatrix(true, false);
     a.mesh.getWorldPosition(v1);
     a.stuckTo = null;
+    a.mesh.removeFromParent();
+    a.mesh.scale.setScalar(1);
     scene.add(a.mesh);
     // lie on the ground beside the body
     const ang = Math.random() * Math.PI * 2;
@@ -392,13 +470,17 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
 
   interface Cand {
     t: number;
-    kind: "zombie" | "solid" | "ground";
+    kind: "zombie" | "solid" | "ground" | "prop";
     d?: Damageable;
+    /** Bone the arrow went into. */
+    bone?: THREE.Object3D | null;
+    normal?: THREE.Vector3;
+    hard?: boolean;
+    body?: RAPIER.RigidBody;
     point: THREE.Vector3;
     head?: boolean;
   }
   const cZ: Cand = { t: 0, kind: "zombie", point: new THREE.Vector3() };
-  const cS: Cand = { t: 0, kind: "solid", point: new THREE.Vector3() };
 
   /** Test a segment against one damageable. Returns true and fills `cZ` if hit. */
   function hitDamageable(
@@ -422,6 +504,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     d.headPosition(headV);
     let best = Infinity;
     let hp: THREE.Vector3 | null = null;
+    let bone: THREE.Object3D | null = null;
 
     raycaster.set(p0, dir);
     raycaster.near = 0;
@@ -429,6 +512,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     const hits = raycaster.intersectObjects(d.hitMeshes, true);
     if (hits.length) {
       best = hits[0].distance;
+      bone = hits[0].object.parent;
       hp = tmpHit.copy(hits[0].point);
     }
     // fallback capsule from the feet to the head
@@ -446,6 +530,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     if (!hp) return false;
     cZ.t = best;
     cZ.d = d;
+    cZ.bone = bone;
     cZ.point.copy(hp);
     cZ.head = hp.distanceTo(headV) <= d.headRadius * 1.25;
     return true;
@@ -456,8 +541,32 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
       const a = arrows[i];
       a.age += dt;
       if (!a.flying) {
-        if (a.stuckTo) {
-          if (!a.stuckTo.alive || !ctx.damageables.has(a.stuckTo)) dropArrow(a);
+        if (a.stuckTo) followBody(a);
+        else if (a.body) {
+          const t = a.body.translation();
+          const r = a.body.rotation();
+          a.mesh.position.set(t.x, t.y, t.z);
+          a.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+          if (a.body.isSleeping() || t.y < -40) {
+            // at rest: it is scenery again
+            ctx.physics?.remove(a.body);
+            a.body = null;
+          }
+        } else if (a.prop) {
+          const t = a.prop.body.translation();
+          const r = a.prop.body.rotation();
+          propQ.set(r.x, r.y, r.z, r.w);
+          a.mesh.position.copy(a.prop.p).applyQuaternion(propQ);
+          a.mesh.position.x += t.x;
+          a.mesh.position.y += t.y;
+          a.mesh.position.z += t.z;
+          a.mesh.quaternion.copy(propQ).multiply(a.prop.q);
+        }
+        if (a.hum < 0.5) {
+          a.hum += dt;
+          const w = Math.sin(a.hum * 150) * a.humAmp * Math.exp(-a.hum * 9);
+          if (!a.prop) a.mesh.quaternion.copy(a.rest);
+          a.mesh.rotateX(w);
         }
         continue;
       }
@@ -470,7 +579,8 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
       for (let s = 0; s < steps && !done; s++) {
         A0.copy(pos);
         a.vel.y -= GRAVITY * h;
-        a.vel.multiplyScalar(Math.exp(-0.05 * h));
+        // air drag grows with the square of the speed
+        a.vel.multiplyScalar(1 / (1 + 0.0016 * a.vel.length() * h));
         AS.copy(a.vel).multiplyScalar(h);
         const len = AS.length();
         if (len < 1e-6) break;
@@ -491,6 +601,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
               d: cZ.d,
               point: cZ.point.clone(),
               head: cZ.head,
+              bone: cZ.bone,
             };
           }
         }
@@ -498,10 +609,24 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
         // static world
         const sh = solids.raycast(p0, dirV, len, nowT);
         if (sh && (!best || sh.dist < best.t)) {
-          cS.t = sh.dist;
-          cS.point.copy(sh.point);
-          best = { t: sh.dist, kind: "solid", point: sh.point.clone() };
+          best = {
+            t: sh.dist,
+            kind: "solid",
+            point: sh.point,
+            normal: sh.normal,
+            hard: isHard(sh.object),
+          };
         }
+        // loose objects
+        const ph = ctx.physics?.rayProp(p0, dirV, len);
+        if (ph && (!best || ph.dist < best.t))
+          best = {
+            t: ph.dist,
+            kind: "prop",
+            point: ph.point,
+            normal: ph.normal,
+            body: ph.body,
+          };
         // ground
         const g0 = p0.y - heightAt(p0.x, p0.z);
         const g1 = p1.y - heightAt(p1.x, p1.z);
@@ -524,11 +649,15 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
         }
       }
       if (a.flying && !done) {
-        // orientation follows velocity
+        // the fletching steers the shaft along the path; it leaves the bow
+        // fishtailing a little and spins about its axis
         a.mesh.quaternion.setFromUnitVectors(
           NEG_Z,
           dirV.copy(a.vel).normalize(),
         );
+        const wag = 0.035 * Math.exp(-a.life * 7);
+        a.mesh.rotateY(Math.sin(a.life * 95) * wag);
+        a.mesh.rotateZ(a.life * 28);
         if (
           a.life > 10 ||
           Math.abs(pos.x) > 260 ||
@@ -541,6 +670,29 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     }
   }
 
+  const hardCache = new WeakMap<THREE.Object3D, boolean>();
+  function isHard(o: THREE.Object3D): boolean {
+    let h = hardCache.get(o);
+    if (h === undefined) {
+      const mat = (o as THREE.Mesh).material;
+      const names = [o.name, ...[mat].flat().map((m) => m?.name ?? "")];
+      h = names.some((n) => HARD.test(n));
+      hardCache.set(o, h);
+    }
+    return h;
+  }
+
+  const propQ = new THREE.Quaternion();
+  /** An arrow in a body: it moves with the limb; the fallen can be searched. */
+  function followBody(a: ArrowInst) {
+    const d = a.stuckTo!;
+    if (d.alive && ctx.damageables.has(d)) return;
+    const r = d.root;
+    const sunk = r.position.y < heightAt(r.position.x, r.position.z) - 0.04;
+    if (!r.visible || !r.parent || sunk) dropArrow(a);
+    else a.pickable = true;
+  }
+
   function resolveHit(a: ArrowInst, hit: Cand, dir: THREE.Vector3) {
     const speed = a.vel.length();
     if (hit.kind === "zombie" && hit.d) {
@@ -549,21 +701,64 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
       let dmg = BOW.damage * (0.35 + 0.65 * f);
       if (hit.head) dmg *= BOW.headshotMultiplier;
       const dirCopy = dir.clone();
-      const killed = d.takeHit(dmg, hit.point.clone(), dirCopy, !!hit.head);
-      sfx.impact("flesh", volumeAt(hit.point));
       a.flying = false;
       a.vel.set(0, 0, 0);
-      a.mesh.position.copy(hit.point).addScaledVector(dir, 0.09);
+      a.mesh.position.copy(hit.point).addScaledVector(dir, 0.09 + 0.09 * f);
       a.mesh.quaternion.setFromUnitVectors(NEG_Z, dir);
       a.mesh.updateMatrixWorld(true);
       a.stuckTo = d;
       a.pickable = false;
-      d.root.attach(a.mesh);
-      void killed;
-    } else {
-      a.vel.set(0, 0, 0);
-      stickArrow(a, hit.point, dir, hit.kind === "ground" ? "ground" : "wood");
+      // into the limb itself, before the blow moves it
+      const holder = hit.bone ?? d.root;
+      holder.updateWorldMatrix(true, false);
+      holder.attach(a.mesh);
+      d.takeHit(dmg, hit.point.clone(), dirCopy, !!hit.head);
+      sfx.impact("flesh", volumeAt(hit.point));
+      return;
     }
+    const n = hit.normal;
+    const square = n ? Math.abs(dir.dot(n)) : 1; // 1 = head on, 0 = grazing
+    if (hit.kind === "prop" && hit.body) {
+      const body = hit.body;
+      // far more shove than a real 25 g arrow has, so that it reads on screen
+      const j = Math.min(body.mass() * 1.6, 3 + speed * 0.32);
+      body.applyImpulseAtPoint(
+        { x: dir.x * j, y: dir.y * j, z: dir.z * j },
+        hit.point,
+        true,
+      );
+      if (n && square < 0.24 && bounceArrow(a, hit.point, dir, n, false))
+        return;
+      a.vel.set(0, 0, 0);
+      stickArrow(a, hit.point, dir, "wood", speed);
+      const t = body.translation();
+      const r = body.rotation();
+      propQ.set(r.x, r.y, r.z, r.w).invert();
+      a.prop = {
+        body,
+        p: a.mesh.position
+          .clone()
+          .sub(v1.set(t.x, t.y, t.z))
+          .applyQuaternion(propQ),
+        q: propQ.clone().multiply(a.mesh.quaternion),
+      };
+      return;
+    }
+    if (
+      hit.kind === "solid" &&
+      n &&
+      (hit.hard || square < 0.2) &&
+      bounceArrow(a, hit.point, dir, n, !!hit.hard)
+    )
+      return;
+    a.vel.set(0, 0, 0);
+    stickArrow(
+      a,
+      hit.point,
+      dir,
+      hit.kind === "ground" ? "ground" : "wood",
+      speed,
+    );
   }
 
   // ---------------------------------------------------------- pickups
@@ -596,7 +791,8 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     for (let i = arrows.length - 1; i >= 0; i--) {
       const a = arrows[i];
       if (!a.pickable || a.flying) continue;
-      const ap = a.mesh.position;
+      // an arrow in a body hangs below its bone
+      const ap = a.stuckTo ? a.mesh.getWorldPosition(v4) : a.mesh.position;
       const dx = ap.x - px;
       const dz = ap.z - pz;
       const dy = ap.y - py;
@@ -819,7 +1015,8 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
 
     // left fist round the grip
     handP.copy(gripAt).applyQuaternion(q).add(bowRoot.position);
-    elbowP.set(-0.36, -0.52, -0.22);
+    // elbow under and behind the hand, on the line back to the left shoulder
+    elbowP.set(-0.34 + 0.2 * e, -0.56 + 0.22 * e, -0.16 - 0.16 * e);
     placeArm(arms.grip, handP, axisP, elbowP);
     const sw = switchOffset("bow");
     arms.grip.mesh.visible = bowRoot.visible;
@@ -838,8 +1035,9 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     else nockP.copy(releaseP);
     away.set(0.1, -0.34, 0.02);
     handP.copy(nockP).addScaledVector(away, gone);
-    elbowP.set(0.4, -0.6, -0.22);
-    elbowP.y += sw * -0.4;
+    // the drawing forearm runs straight back in line with the arrow, so the
+    // archer looks along the back of the hand
+    elbowP.set(0.12, -0.03 - 0.25 * gone, 0.38).add(handP);
     placeArm(arms.draw, handP, axisP, elbowP);
     arms.draw.mesh.visible = bowRoot.visible && gone < 0.98;
 
@@ -917,7 +1115,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
   const stabKeys: Key[] = [
     { t: 0, p: [0, 0, 0], r: [0, 0, 0] },
     { t: 0.38, p: [0.03, 0.03, 0.12], r: [0.25, -0.1, 0.2] },
-    { t: 0.6, p: [-0.12, 0.05, -0.34], r: [-0.55, 0.25, -0.1] },
+    { t: 0.6, p: [-0.07, 0.03, -0.2], r: [-0.42, 0.1, 0] },
     { t: 1, p: [0, 0, 0], r: [0, 0, 0] },
   ];
   const kPose = { p: [0, 0, 0], r: [0, 0, 0] };
@@ -985,7 +1183,20 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
         bestPoint.copy(hitPt);
       }
     }
-    if (!bestD) return;
+    if (!bestD) {
+      const ph = ctx.physics?.rayProp(cp, lookDir, KNIFE.range);
+      if (ph) {
+        const j = Math.min(ph.body.mass() * 2.2, knifeHeavy ? 30 : 17);
+        ph.body.applyImpulseAtPoint(
+          { x: lookDir.x * j, y: lookDir.y * j + j * 0.15, z: lookDir.z * j },
+          ph.point,
+          true,
+        );
+        sfx.impact("wood", 0.7);
+        kick = 0.5;
+      }
+      return;
+    }
     const d = bestD as Damageable;
     d.root.getWorldPosition(rootV);
     d.headPosition(headV);
@@ -1038,9 +1249,9 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     let px = 0.2;
     let py = -0.22;
     let pz = -0.46;
-    let rx = 0.95;
-    let ry = 0.4;
-    let rz = 0.1;
+    let rx = 1.05;
+    let ry = 0.32;
+    let rz = 0.05;
     kSway.x +=
       (clamp(-ps.lookDX * 0.0006, -0.05, 0.05) - kSway.x) *
       Math.min(1, dt * 10);
@@ -1079,7 +1290,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     // the fist turns round the blade axis so the forearm stays low and right
     qInv.setFromEuler(kEuler.set(rx, ry, rz));
     axisP.set(0, 0, -1).applyQuaternion(qInv);
-    elbowP.set(0.38 + (px - 0.2) * 0.4, -0.66 + (py + 0.22) * 0.4, -0.3);
+    elbowP.set(0.4 + (px - 0.2) * 0.4, -0.44 + (py + 0.22) * 0.4, -0.12);
     handP.set(px, py, pz);
     placeArm(arms.knife, handP, axisP, elbowP);
   }

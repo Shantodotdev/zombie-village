@@ -21,7 +21,7 @@ export interface Arms {
 const ELBOW = {
   grip: new THREE.Vector3(0.002, 0, 0.357),
   draw: new THREE.Vector3(0.03, 0, 0.391),
-  knife: new THREE.Vector3(-0.013, 0, 0.355),
+  knife: new THREE.Vector3(-0.013, 0, 0.304),
 };
 
 export async function loadArms(ctx: GameContext): Promise<Arms> {

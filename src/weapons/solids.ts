@@ -4,6 +4,8 @@ import type { GameContext } from "../core/types";
 export interface SolidHit {
   dist: number;
   point: THREE.Vector3;
+  /** Surface normal, facing the ray. */
+  normal: THREE.Vector3;
   object: THREE.Object3D;
 }
 
@@ -28,6 +30,7 @@ export class SolidIndex {
   private ray = new THREE.Ray();
   private tmp = new THREE.Vector3();
   private box = new THREE.Box3();
+  private mat = new THREE.Matrix4();
 
   constructor(private ctx: GameContext) {
     this.raycaster.layers.enableAll();
@@ -116,10 +119,24 @@ export class SolidIndex {
       }
       const hits = this.raycaster.intersectObject(this.meshes[idx], false);
       if (hits.length && (!best || hits[0].distance < best.dist)) {
+        const h = hits[0];
+        const mesh = this.meshes[idx];
+        const normal = new THREE.Vector3();
+        if (h.face) {
+          normal.copy(h.face.normal);
+          const im = mesh as unknown as THREE.InstancedMesh;
+          if (im.isInstancedMesh && h.instanceId !== undefined) {
+            im.getMatrixAt(h.instanceId, this.mat);
+            normal.transformDirection(this.mat);
+          }
+          normal.transformDirection(mesh.matrixWorld);
+          if (normal.dot(dir) > 0) normal.negate();
+        } else normal.copy(dir).negate();
         best = {
-          dist: hits[0].distance,
-          point: hits[0].point.clone(),
-          object: this.meshes[idx],
+          dist: h.distance,
+          point: h.point.clone(),
+          normal,
+          object: mesh,
         };
       }
     };

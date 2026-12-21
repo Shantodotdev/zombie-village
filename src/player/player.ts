@@ -11,6 +11,8 @@ const MOUSE_BASE = 0.0022;
 const STAMINA_DRAIN = 22;
 const STAMINA_REGEN = 15;
 const STEP_LEN = { walk: 0.78, sprint: 1.05, crouch: 0.6 };
+/** Leaning into loose objects: a barrel gives way slowly, a bucket flies. */
+const MOVER = { mass: 60, radius: PLAYER.radius, height: 1.5 };
 /** Deepest the feet go below a water surface; past this the player floats. */
 const MAX_WADE = 1.15;
 
@@ -280,6 +282,11 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     tmpP.z = position.z + vel.z * dt;
     const ox = tmpP.x;
     const oz = tmpP.z;
+    if (ctx.physics?.shove(tmpP, feetY, vel.x, vel.z, MOVER)) {
+      // wading through clutter is slow
+      vel.x *= Math.max(0, 1 - 3 * dt);
+      vel.z *= Math.max(0, 1 - 3 * dt);
+    }
     ctx.collision.resolve(tmpP, PLAYER.radius);
     if (Math.abs(tmpP.x - ox) > 1e-5 || Math.abs(tmpP.z - oz) > 1e-5) {
       // slide: keep the velocity component along the surface

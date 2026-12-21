@@ -8,6 +8,8 @@ export interface CircleCollider {
   x: number;
   z: number;
   r: number;
+  /** Height above the ground (m), used by the 3D physics only. */
+  top: number;
 }
 
 export interface BoxCollider {
@@ -20,6 +22,8 @@ export interface BoxCollider {
   hz: number;
   /** Rotation around Y in radians */
   rot: number;
+  /** Height above the ground (m), used by the 3D physics only. */
+  top: number;
 }
 
 export type Collider = CircleCollider | BoxCollider;
@@ -33,16 +37,35 @@ export class CollisionWorld {
   /** Half-size of the walkable square, centred at the origin. */
   constructor(public readonly bound: number) {}
 
-  addCircle(x: number, z: number, r: number): void {
-    this.insert({ kind: "circle", x, z, r }, r);
+  addCircle(x: number, z: number, r: number, top = 3): Collider {
+    return this.insert({ kind: "circle", x, z, r, top }, r);
   }
 
   /** hx/hz are half sizes; rot is the object's rotation.y */
-  addBox(x: number, z: number, hx: number, hz: number, rot: number): void {
-    this.insert({ kind: "box", x, z, hx, hz, rot }, Math.hypot(hx, hz));
+  addBox(
+    x: number,
+    z: number,
+    hx: number,
+    hz: number,
+    rot: number,
+    top = 3,
+  ): Collider {
+    return this.insert(
+      { kind: "box", x, z, hx, hz, rot, top },
+      Math.hypot(hx, hz),
+    );
   }
 
-  private insert(c: Collider, radius: number): void {
+  remove(c: Collider): void {
+    const i = this.all.indexOf(c);
+    if (i >= 0) this.all.splice(i, 1);
+    for (const arr of this.grid.values()) {
+      const k = arr.indexOf(c);
+      if (k >= 0) arr.splice(k, 1);
+    }
+  }
+
+  private insert(c: Collider, radius: number): Collider {
     this.all.push(c);
     const x0 = Math.floor((c.x - radius) / CELL);
     const x1 = Math.floor((c.x + radius) / CELL);
@@ -55,6 +78,7 @@ export class CollisionWorld {
         if (!arr) this.grid.set(k, (arr = []));
         arr.push(c);
       }
+    return c;
   }
 
   /**

@@ -3,6 +3,7 @@ import type { GameContext } from "../core/types";
 import { clone as SkeletonUtilsClone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { grimeMaterial, TINTS } from "./materials";
 import { TUNE } from "./tuning";
+import { buildRagdollRig, type RagdollRig } from "../physics/ragdoll";
 
 export type ClipKey =
   | "idle"
@@ -41,6 +42,8 @@ export interface Template {
   segments: ProxySeg[];
   boundCenter: Map<string, THREE.Vector3>;
   boundRadius: number;
+  /** Null when the skeleton has no ragdoll (old characters): death clips are used. */
+  ragdoll: RagdollRig | null;
   height: number;
   /** "mixamo" or "cc0" - informational. */
   origin: string;
@@ -146,6 +149,7 @@ function buildTemplate(
   box.setFromObject(source, true);
   const height = box.max.y - box.min.y;
 
+  const ragdoll = buildRagdollRig(source);
   const find = makeBoneFinder(source);
   const head = find("head");
   const hips = find("hips");
@@ -276,6 +280,7 @@ function buildTemplate(
     segments,
     boundCenter,
     boundRadius,
+    ragdoll,
     height,
     origin,
   };

@@ -252,7 +252,7 @@ export const sfx = {
       attack: 0.1,
     });
   },
-  impact(kind: "flesh" | "wood" | "ground", vol: number) {
+  impact(kind: "flesh" | "wood" | "ground" | "stone", vol: number) {
     if (kind === "flesh") {
       tone({
         type: "sine",
@@ -273,6 +273,16 @@ export const sfx = {
       });
       noise({ freq: 1500, q: 1.5, dur: 0.05, gain: 0.25 * vol });
       tone({ type: "triangle", freq: 180, dur: 0.3, gain: 0.05 * vol });
+    } else if (kind === "stone") {
+      tone({
+        type: "triangle",
+        freq: 2100,
+        freqEnd: 1500,
+        dur: 0.09,
+        gain: 0.16 * vol,
+      });
+      noise({ freq: 3800, q: 2, dur: 0.04, gain: 0.3 * vol });
+      noise({ freq: 900, q: 1, dur: 0.05, gain: 0.12 * vol });
     } else {
       noise({ type: "lowpass", freq: 450, dur: 0.14, gain: 0.3 * vol });
       tone({
