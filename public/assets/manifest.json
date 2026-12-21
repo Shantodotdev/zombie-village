@@ -563,10 +563,10 @@
     "id": "cow",
     "file": "models/cow.glb",
     "category": "animal",
-    "tris": 2130,
-    "height": 1.52,
+    "tris": 15640,
+    "height": 1.45,
     "footprintRadius": 0.45,
-    "footprint": [0.76, 2.65],
+    "footprint": [0.73, 2.75],
     "animations": [
       "Idle",
       "Idle2",
@@ -578,9 +578,9 @@
       "Headbutt",
       "Kick"
     ],
-    "bytes": 942608,
-    "orientation": "Skinned mesh (1 skeleton, 29 joints). Faces +Z, feet on y=0, body centred at the origin, scaled to real size (about 1.5 m tall including horns, shoulder about 1.35 m, 2.65 m long). Animation clips are in-place loops: use THREE.AnimationMixer. Stylised flat-colour low-poly (no textures, 7 flat materials).",
+    "bytes": 2664700,
+    "orientation": "Skinned mesh (1 skeleton, 29 joints). Faces +Z, feet on y=0, about 1.45 m tall and 2.75 m nose to tail. Animation clips are in-place loops: use THREE.AnimationMixer. Realistic dairy cow with 2k diffuse/normal/ARM textures (Holstein); textures/cow/diff_b.jpg is a Jersey coat for the same UVs.",
     "license": "CC0-1.0",
-    "source": "https://poly.pizza/m/26zM1outCr (Quaternius, 'Cow', Animated Animal Pack)"
+    "source": "Mesh and textures: tools/assets/realistic_cow.py (own work). Skeleton and clips: https://poly.pizza/m/26zM1outCr (Quaternius, 'Cow', Animated Animal Pack)"
   }
 ]

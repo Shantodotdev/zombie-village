@@ -6,7 +6,7 @@ import { PASTURE } from "../world/layout";
 /** Cows grazing in the fenced pasture: idle, graze, and amble to new spots. */
 
 const COUNT = 7;
-const HEIGHT = 1.55; // top of the back/head, metres
+const HEIGHT = 1.5; // highest point of the rest pose (poll/hips), metres
 const MARGIN = 4; // keep away from the fence
 const WALK_SPEED = 0.9;
 const RADIUS = 0.9;
@@ -45,23 +45,22 @@ export async function createCows(ctx: GameContext): Promise<System> {
   const scale = HEIGHT / Math.max(size.y, 1e-4);
   const minY = box.min.y * scale;
 
-  src.traverse((o) => {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) return;
-    const mats = Array.isArray(m.material) ? m.material : [m.material];
-    for (const mat of mats) {
-      const s = mat as THREE.MeshStandardMaterial;
-      if (s.isMeshStandardMaterial) {
-        s.roughness = 0.88;
-        s.metalness = 0;
-        s.emissive.setRGB(0, 0, 0);
-        // the stylised palette is very saturated: pull it toward a real brown/white hide
-        const hsl = { h: 0, s: 0, l: 0 };
-        s.color.getHSL(hsl);
-        s.color.setHSL(hsl.h, hsl.s * 0.55, hsl.l * 0.8);
-      }
-    }
-  });
+  // second coat (fawn Jersey) on the same mesh, so the herd isn't all clones
+  let jersey: THREE.Material | undefined;
+  try {
+    const map = await ctx.assets.texture("textures/cow/diff_b.jpg", true);
+    map.flipY = false; // glTF UV convention
+    map.needsUpdate = true;
+    src.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || jersey) return;
+      const mat = (m.material as THREE.MeshStandardMaterial).clone();
+      mat.map = map;
+      jersey = mat;
+    });
+  } catch (err) {
+    console.warn("[cows] jersey texture missing", err);
+  }
 
   const clip = (name: string) => gltf.animations.find((a) => a.name === name);
   const cows: Cow[] = [];
@@ -80,6 +79,7 @@ export async function createCows(ctx: GameContext): Promise<System> {
     inner.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {
+        if (jersey && i % 3 === 1) m.material = jersey;
         m.castShadow = true;
         m.receiveShadow = true;
         m.frustumCulled = false; // skinned bounds are unreliable; only a handful of cows
