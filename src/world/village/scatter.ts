@@ -383,9 +383,17 @@ async function loadBillboard(
       roughness: 1,
       metalness: 0,
       // up-facing normals catch the full sky light; darken so far trees match the 3D ones
-      color: 0x8a8f86,
-      envMapIntensity: 0.35,
+      color: new THREE.Color(1.9, 1.95, 1.25),
+      envMapIntensity: 0.5,
     });
+    // both sides of the card keep the up-facing normal (three flips it on back faces -> near-black trees)
+    mat.customProgramCacheKey = () => "tree-billboard";
+    mat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace(
+        "#include <normal_fragment_begin>",
+        "#include <normal_fragment_begin>\nnormal = normalize(vNormal);",
+      );
+    };
     return { geometry: geo, material: mat };
   } catch {
     return null;
@@ -434,6 +442,17 @@ export async function buildScatter(
       }
       const bb = l0.fallback ? null : await loadBillboard(ctx, t.id, l0);
       if (!bb && !l0.fallback) report[t.id] += " (no billboard)";
+      for (const p of [...l0.parts, ...l1.parts])
+        if (!l0.fallback)
+          for (const mm of [
+            p.material,
+          ].flat() as THREE.MeshStandardMaterial[]) {
+            // leaves and bark are matte: no blue sky sheen
+            mm.roughness = 1;
+            mm.roughnessMap = null;
+            mm.envMapIntensity = 0.3;
+            mm.color.setRGB(1.12, 1.08, 0.8);
+          }
       for (const p of [...l0.parts, ...l1.parts])
         applySway(p.material, 1, Math.max(4, l0.height));
       trees.push({ type: t, lod0: l0, lod1: l1, bb });

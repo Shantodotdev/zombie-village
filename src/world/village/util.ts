@@ -41,6 +41,7 @@ export class MeshBuilder {
   m = new THREE.Matrix4();
   color = new THREE.Color(1, 1, 1);
   tile = 2;
+  private longGrain = false;
   private stack: THREE.Matrix4[] = [];
 
   push(m: THREE.Matrix4): this {
@@ -85,7 +86,11 @@ export class MeshBuilder {
   }
 
   private poly(P: V3[], n: V3): void {
-    const e1 = new V().subVectors(P[1], P[0]).normalize();
+    const e1 = new V().subVectors(P[1], P[0]);
+    const e2 = new V().subVectors(P[P.length - 1], P[0]);
+    // beams, posts and boards: wood grain (texture v) runs along the long side
+    if (this.longGrain && e1.lengthSq() > e2.lengthSq()) e1.crossVectors(e1, n);
+    e1.normalize();
     const v = new V().crossVectors(n, e1);
     const ids: number[] = [];
     for (const p of P) {
@@ -143,12 +148,19 @@ export class MeshBuilder {
     for (const p of c0) ref.add(p);
     for (const p of c1) ref.add(p);
     ref.multiplyScalar(1 / 8);
+    const dims = [
+      c0[0].distanceTo(c0[1]),
+      c0[1].distanceTo(c0[2]),
+      c0[0].distanceTo(c1[0]),
+    ].sort((a, b) => b - a);
+    this.longGrain = dims[0] > dims[1] * 4;
     for (let i = 0; i < 4; i++) {
       const j = (i + 1) % 4;
       this.quad(c0[i], c0[j], c1[j], c1[i], ref);
     }
     this.quad(c0[0], c0[1], c0[2], c0[3], ref);
     this.quad(c1[0], c1[1], c1[2], c1[3], ref);
+    this.longGrain = false;
   }
 
   box(
@@ -390,6 +402,14 @@ export async function loadMats(ctx: GameContext): Promise<Mats> {
     loadMat(ctx, "bark_brown_02", 0x4a3b2d, ns),
   ]);
   for (const m of [roofTile, thatch]) m.side = THREE.FrontSide;
+  // The scans are dark and strongly tinted; rebalance them (values > 1 are fine in linear light)
+  plaster.color.setRGB(1.75, 1.72, 1.85);
+  plasterStone.color.setRGB(5.2, 4.7, 4.0);
+  timber.color.setRGB(4.6, 4.1, 3.6);
+  roofTile.color.setRGB(0.62, 0.86, 1.15);
+  thatch.color.setRGB(1.9, 1.62, 1.2);
+  planks.color.setRGB(1.7, 1.65, 1.55);
+  door.color.setRGB(1.9, 1.9, 1.8);
   const plain = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.92,
@@ -498,7 +518,7 @@ const MODEL_CFG: Record<string, { h?: number; ground?: boolean }> = {
   wicker_basket_01: { h: 0.4, ground: true },
   hatchet: { h: 0.4 },
   tree_stump_01: { h: 0.55, ground: true },
-  dead_tree_trunk: { h: 4, ground: true },
+  dead_tree_trunk: { h: 0.3, ground: true },
   boulder_01: { h: 1.4, ground: true },
   rock_moss_set_01: { h: 0.9, ground: true },
   stone_01: { h: 0.5, ground: true },

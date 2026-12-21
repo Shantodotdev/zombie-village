@@ -142,14 +142,19 @@ acc.alb = mix(acc.alb, acc.alb * vec3(1.12, 1.0, 0.8), sB.r * 0.6);
 
 if (wFor > 0.003) {
   TxL t = fetchLayer(4.0, 4.0, wp, wdx, wdy);
+  // leaf litter with grass and moss creeping in, not bare gravel
+  t.alb *= vec3(0.98, 0.96, 0.70);
+  t.alb = mix(t.alb, acc.alb * vec3(0.82, 0.95, 0.7), 0.35 + 0.45 * smoothstep(0.35, 0.65, nMd + (nHi - 0.5) * 0.6));
   acc.alb = mix(acc.alb, t.alb, wFor); acc.nor = mix(acc.nor, t.nor, wFor); acc.arm = mix(acc.arm, t.arm, wFor);
 }
 if (wCrp > 0.003) {
   TxL t = fetchLayer(5.0, 3.0, wp, wdx, wdy);
+  t.alb *= vec3(1.55, 1.75, 1.7);
   acc.alb = mix(acc.alb, t.alb, wCrp); acc.nor = mix(acc.nor, t.nor, wCrp); acc.arm = mix(acc.arm, t.arm, wCrp);
 }
 if (wMud > 0.003) {
   TxL t = fetchLayer(3.0, 3.0, wp, wdx, wdy);
+  t.alb *= vec3(0.62, 0.78, 0.60); // wet, brown rather than red
   acc.alb = mix(acc.alb, t.alb, wMud); acc.nor = mix(acc.nor, t.nor, wMud); acc.arm = mix(acc.arm, t.arm, wMud);
 }
 if (wDirt > 0.003) {
@@ -157,7 +162,7 @@ if (wDirt > 0.003) {
   // warm, earthy village dirt: tint the grey gravel and blend in packed mud
   TxL m2 = fetchLayer(3.0, 3.4, wp + 17.0, wdx, wdy);
   float earth = 0.35 + 0.4 * smoothstep(0.3, 0.7, nMd + (nHi - 0.5) * 0.5);
-  t.alb = mix(t.alb * vec3(1.1, 0.93, 0.74), m2.alb * vec3(1.05, 0.95, 0.82), earth);
+  t.alb = mix(t.alb * vec3(1.1, 0.93, 0.74), m2.alb * vec3(0.95, 1.12, 0.92), earth);
   t.nor = mix(t.nor, m2.nor, earth * 0.6);
   acc.alb = mix(acc.alb, t.alb, wDirt); acc.nor = mix(acc.nor, t.nor, wDirt); acc.arm = mix(acc.arm, t.arm, wDirt);
 }

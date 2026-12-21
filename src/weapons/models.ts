@@ -359,7 +359,10 @@ export async function loadLongModel(
     const lenI = ord[0];
     const midI = ord[1];
     let bZ = axisOf(a.size, lenI); // model axis that becomes +Z (tail/handle side)
-    const tipOverride = parseDir(entry?.tip);
+    // our arrow.glb flies toward -Z, the knife blade points +Y (see manifest.json)
+    const tipOverride = parseDir(
+      entry?.tip ?? (mode === "arrow" ? "-z" : "+y"),
+    );
     if (tipOverride) bZ = tipOverride.clone().negate();
     else {
       const shift = a.centroid.getComponent(lenI) - a.center.getComponent(lenI);

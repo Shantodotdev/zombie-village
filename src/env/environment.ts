@@ -57,10 +57,10 @@ const FOG_NIGHT = C(0.018, 0.028, 0.055);
 const SUN_DAY = C(1.0, 0.95, 0.85);
 const SUN_GOLD = C(1.0, 0.58, 0.3);
 const MOON_COL = C(0.55, 0.68, 1.0);
-const HEMI_SKY_DAY = C(0.42, 0.6, 0.95);
+const HEMI_SKY_DAY = C(0.68, 0.74, 0.82);
 const HEMI_SKY_GOLD = C(0.6, 0.45, 0.55);
 const HEMI_SKY_NIGHT = C(0.11, 0.15, 0.3);
-const HEMI_GND_DAY = C(0.2, 0.17, 0.1);
+const HEMI_GND_DAY = C(0.3, 0.27, 0.17);
 const HEMI_GND_GOLD = C(0.22, 0.12, 0.07);
 const HEMI_GND_NIGHT = C(0.03, 0.04, 0.07);
 

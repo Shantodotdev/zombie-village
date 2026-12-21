@@ -575,7 +575,7 @@ export async function buildHouses(
   if (hayBales.length) {
     const strawMat = mats.thatch.clone();
     strawMat.vertexColors = false;
-    strawMat.color.set(0xe8cf7a);
+    strawMat.color.setRGB(2.9, 2.3, 1.05);
     const geo = new THREE.CylinderGeometry(0.43, 0.43, 1.2, 14, 1);
     geo.rotateZ(Math.PI / 2);
     const im = new THREE.InstancedMesh(geo, strawMat, hayBales.length);

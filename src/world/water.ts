@@ -5,6 +5,7 @@ import { POND } from "./layout";
 import { getGround, pondPoint, pondQ } from "./ground/ground";
 import { GROUND_GLSL, chunksPresent } from "./ground/glsl";
 import { valueNoise } from "./ground/noise";
+import { createPondReflection } from "./reflection";
 
 /**
  * Pond: a single transparent plane whose shader derives depth from the terrain height texture
@@ -28,7 +29,11 @@ const WATER_FRAG_COMMON = /* glsl */ `
 ${GROUND_GLSL}
 uniform float uTime;
 uniform float uWaterY;
+uniform sampler2D uRefl;
+uniform mat4 uReflM;
+uniform float uReflK;
 varying vec3 vWPos;
+vec3 wWaveN;
 vec2 waveGrad(vec2 p, vec2 d, float k, float w, float amp) {
   return d * (k * amp * cos(dot(p, d) * k + uTime * w));
 }
@@ -59,6 +64,7 @@ const WATER_NORMAL = /* glsl */ `
   float b0 = texture2D(uNoise, u2).a;
   g += vec2(texture2D(uNoise, u2 + vec2(e, 0.0)).a - b0, texture2D(uNoise, u2 + vec2(0.0, e)).a - b0) / e * 0.55 * 0.004;
   vec3 nW = normalize(vec3(-g.x, 1.0, -g.y));
+  wWaveN = nW;
   normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
 }
 `;
@@ -68,6 +74,16 @@ const WATER_OPAQUE = /* glsl */ `
   float nv = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
   float fr = pow(1.0 - nv, 4.0);
   diffuseColor.a = mix(diffuseColor.a, 1.0, fr * 0.85 * wShore);
+  // planar mirror, bent by the ripples; Schlick Fresnel for water (F0 = 0.02)
+  if (uReflK > 0.0) {
+    vec4 rp = uReflM * vec4(vWPos, 1.0);
+    vec2 ruv = rp.xy / rp.w + wWaveN.xz * vec2(1.6, 3.4) / (4.0 + rp.w);
+    vec3 refl = texture2D(uRefl, clamp(ruv, 0.002, 0.998)).rgb;
+    float F = 0.03 + 0.97 * pow(1.0 - nv, 4.0);
+    F = min(F, 0.85) * uReflK;
+    outgoingLight = outgoingLight * (1.0 - F) + refl * F * 0.92;
+    diffuseColor.a = max(diffuseColor.a, F * wShore);
+  }
 }
 #include <opaque_fragment>
 `;
@@ -135,10 +151,10 @@ function leafGeometry() {
   const col: number[] = [];
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
-    const w = 0.028 * (1 - Math.pow(t, 1.4) * 0.97);
+    const w = 0.013 * (1 - Math.pow(t, 1.4) * 0.97);
     const z = 0.14 * t * t;
     pos.push(-w, t, z, w, t, z);
-    const c = [0.05 + 0.15 * t, 0.075 + 0.19 * t, 0.02 + 0.04 * t];
+    const c = [0.05 + 0.08 * t, 0.07 + 0.09 * t, 0.022 + 0.025 * t];
     col.push(...c, ...c);
   }
   const idx: number[] = [];
@@ -198,11 +214,20 @@ export async function createWater(ctx: GameContext): Promise<System> {
   const objs: THREE.Object3D[] = [];
 
   /* ---------- surface ---------- */
+  const mirror = createPondReflection(
+    ctx,
+    ground.waterY,
+    POND,
+    Math.max(POND.rx, POND.rz) + 2,
+  );
   const uniforms = {
     uTime: { value: 0 },
     uWaterY: { value: ground.waterY },
     uHeight: { value: ground.heightTex },
     uNoise: { value: ground.noiseTex },
+    uRefl: { value: mirror.texture },
+    uReflM: { value: mirror.matrix },
+    uReflK: mirror.strength,
   };
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -246,6 +271,7 @@ export async function createWater(ctx: GameContext): Promise<System> {
   const geo = new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2);
   const water = new THREE.Mesh(geo, mat);
   water.position.set(POND.x, ground.waterY, POND.z);
+  water.name = "pond";
   water.renderOrder = 2;
   water.frustumCulled = false;
   ctx.scene.add(water);
@@ -348,6 +374,7 @@ export async function createWater(ctx: GameContext): Promise<System> {
     });
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.name = "reeds";
     im.receiveShadow = true;
     im.frustumCulled = false;
     ctx.scene.add(im);
@@ -404,12 +431,14 @@ export async function createWater(ctx: GameContext): Promise<System> {
   }
   makeInstanced(padGeo, padMat, padMats, padCols);
 
-  const dayEm = new THREE.Color(0.035, 0.05, 0.06);
+  const dayEm = new THREE.Color(0.012, 0.018, 0.014);
   const nightEm = new THREE.Color(0.002, 0.003, 0.007);
   return {
     update(_dt, time) {
       uniforms.uTime.value = time;
       const nf = ctx.time ? ctx.time.nightFactor : 0;
+      // the sky env map is only the fallback when the mirror is off
+      mat.envMapIntensity = 0.4 * (1 - mirror.strength.value);
       mat.emissive.copy(dayEm).lerp(nightEm, nf);
     },
     dispose() {
