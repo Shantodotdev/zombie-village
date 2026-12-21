@@ -7,28 +7,52 @@ import { Sky } from "three/examples/jsm/objects/Sky.js";
  */
 export function patchSkyForFog(sky: Sky, fogColor: THREE.Color): void {
   const m = sky.material;
-  const marker = "gl_FragColor = vec4( texColor, 1.0 );";
-  if (!m.fragmentShader.includes(marker)) return; // shader changed upstream: leave untouched
-  m.fragmentShader = m.fragmentShader
-    .replace(
-      "uniform float pixelAngle;",
-      "uniform float pixelAngle;\nuniform vec3 uFogColor;\nuniform float uHorizonMix;\nuniform float uSkyGain;",
-    )
-    .replace(
-      marker,
-      `texColor *= uSkyGain;
-			// highlight shoulder keeps cloud structure (the sun disc is far above it)
+  let src = m.fragmentShader;
+  let ok = true;
+  const swap = (from: string | RegExp, to: string) => {
+    const next = src.replace(from, to);
+    if (next === src) ok = false;
+    src = next;
+  };
+  swap(
+    "uniform float pixelAngle;",
+    "uniform float pixelAngle;\nuniform vec3 uFogColor;\nuniform float uHorizonMix;\nuniform float uSkyGain;\nuniform vec3 uCloudLit;\nuniform vec3 uCloudShade;\nuniform vec3 uZenith;",
+  );
+  // the sun disc is added at the end so it can be capped (it blew bloom into a white blob)
+  swap(
+    "vec3 texColor = skyInscatter + L0 * 0.04 + sundiscColor;",
+    "vec3 texColor = skyInscatter + L0 * 0.04;\n\t\t\tfloat cloudA = 0.0;\n\t\t\tfloat cloudL = 0.0;",
+  );
+  // keep the cloud shape and self-shadowing, but colour it ourselves
+  swap(
+    "texColor = mix( texColor, aerialCloud, alpha );",
+    `cloudA = smoothstep( 0.02, 0.9, alpha );
+									cloudL = exp( -tau * 0.4 ) * mix( 1.0, 0.55, smoothstep( 0.4, 3.5, optDepth ) );
+									cloudL += 0.5 * pow( max( cosTheta, 0.0 ), 8.0 ) * ( 1.0 - smoothstep( 0.2, 2.5, optDepth ) );`,
+  );
+  swap(
+    "gl_FragColor = vec4( texColor, 1.0 );",
+    `texColor *= uSkyGain;
+			// highlight shoulder for the glow around the sun
 			float skyL = dot( texColor, vec3( 0.2126, 0.7152, 0.0722 ) );
-			if ( skyL > 0.5 && skyL < 20.0 ) texColor *= ( 0.5 + ( skyL - 0.5 ) / ( 1.0 + ( skyL - 0.5 ) * 2.0 ) ) / skyL;
+			if ( skyL > 0.5 ) texColor *= ( 0.5 + ( skyL - 0.5 ) / ( 1.0 + ( skyL - 0.5 ) * 1.4 ) ) / skyL;
 			// deeper, cleaner blue towards the zenith
-			texColor *= mix( vec3( 1.0 ), vec3( 0.55, 0.74, 0.98 ), smoothstep( 0.02, 0.5, direction.y ) );
-			float hz = 1.0 - smoothstep( 0.0, 0.2, direction.y );
+			texColor *= mix( vec3( 1.0 ), uZenith, smoothstep( 0.02, 0.6, direction.y ) );
+			texColor += min( sundiscColor * 0.6, vec3( 14.0 ) ) * ( 1.0 - cloudA );
+			vec3 cloudCol = mix( uCloudShade, uCloudLit, clamp( cloudL, 0.0, 1.0 ) );
+			texColor = mix( texColor, cloudCol, cloudA * ( 0.55 + 0.45 * smoothstep( 0.02, 0.2, direction.y ) ) );
+			float hz = 1.0 - smoothstep( 0.0, 0.16, direction.y );
 			texColor = mix( texColor, uFogColor, hz * uHorizonMix );
 			gl_FragColor = vec4( texColor, 1.0 );`,
-    );
+  );
+  if (!ok) return; // shader changed upstream: leave untouched
+  m.fragmentShader = src;
   m.uniforms.uFogColor = { value: fogColor };
   m.uniforms.uHorizonMix = { value: 0.92 };
   m.uniforms.uSkyGain = { value: 0.6 };
+  m.uniforms.uCloudLit = { value: new THREE.Color(1.5, 1.45, 1.35) };
+  m.uniforms.uZenith = { value: new THREE.Color(0.68, 0.8, 0.97) };
+  m.uniforms.uCloudShade = { value: new THREE.Color(0.42, 0.48, 0.62) };
   m.needsUpdate = true;
 }
 

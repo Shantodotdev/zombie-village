@@ -14,6 +14,9 @@ interface Placement {
   holder: Collider | null;
 }
 
+/** Half footprint of the picnic table with its benches. */
+const TABLE: [number, number] = [1.05, 1.45];
+
 /** Collects placements per model id and builds one InstancedMesh per part. */
 export class StaticProps {
   private map = new Map<string, Placement[]>();
@@ -34,6 +37,8 @@ export class StaticProps {
       y?: number;
       /** collider radius (0 = none) */
       r?: number;
+      /** box collider (half sizes) instead of a round one */
+      box?: [number, number];
       /** collider height, for the physics */
       top?: number;
       tilt?: number;
@@ -58,7 +63,9 @@ export class StaticProps {
     if (opts.cast === false) this.nocast.add(id);
     const holder =
       opts.r && opts.r > 0
-        ? this.ctx.collision.addCircle(x, z, opts.r, opts.top ?? 0.8)
+        ? opts.box
+          ? this.ctx.collision.addBox(x, z, ...opts.box, rot, opts.top ?? 0.8)
+          : this.ctx.collision.addCircle(x, z, opts.r, opts.top ?? 0.8)
         : null;
     arr.push({ m, scale, holder });
   }
@@ -289,8 +296,16 @@ export async function buildProps(
     r: 0.95,
     top: 0.3,
   });
-  props.add("wooden_picnic_table", 4.8, 2.4, 0.45, 1, { r: 1.0 });
-  props.add("wooden_picnic_table", -5.5, 3.6, -0.5, 1, { r: 1.0 });
+  props.add("wooden_picnic_table", 4.8, 2.4, 0.45, 1, {
+    r: 1,
+    box: TABLE,
+    top: 0.74,
+  });
+  props.add("wooden_picnic_table", -5.5, 3.6, -0.5, 1, {
+    r: 1,
+    box: TABLE,
+    top: 0.74,
+  });
   props.add("wicker_basket_01", 3.2, 3.6, 0.8, 1, { r: 0.25 });
   props.add("wicker_basket_01", -4.0, 2.2, 2, 1.1, { r: 0.25 });
   props.add("wooden_barrel_02", -8.4, -2.6, 0.3, 1, { r: 0.8 });

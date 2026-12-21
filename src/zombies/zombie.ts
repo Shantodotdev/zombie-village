@@ -7,6 +7,7 @@ import type { ZombieFx } from "./fx";
 import type { ZombieAudio } from "./audio";
 import type { NavField } from "./navfield";
 import { TUNE } from "./tuning";
+import { sfx } from "../player/audio";
 import type { Ragdoll } from "../physics/ragdoll";
 
 export const S = {
@@ -450,15 +451,22 @@ export class Zombie implements Damageable {
     }
     this.root.updateMatrixWorld(true);
     const doll = phys.ragdoll(this.tpl.ragdoll, this.root.scale.x);
-    doll.start(this.root, {
-      x: this.vx + this.kbx * 0.5,
-      y: 0,
-      z: this.vz + this.kbz * 0.5,
-    });
+    // an arrow is light, but this is what a hit should feel like: most of it
+    // carries the whole body along, the rest jerks the part that was struck
+    const j = !dir ? 0 : headshot ? 55 : Math.min(85, 40 + amount * 0.4);
+    const carry = (0.75 * j) / 75;
+    doll.start(
+      this.root,
+      {
+        x: this.vx * 0.5 + this.kbx * 0.4,
+        y: 0,
+        z: this.vz * 0.5 + this.kbz * 0.4,
+      },
+      dir ? { x: dir.x * carry, y: 0, z: dir.z * carry } : { x: 0, y: 0, z: 0 },
+    );
     if (dir && point) {
-      // an arrow is light, but this is what a hit should feel like
-      const j = headshot ? 13 : Math.min(48, 22 + amount * 0.22);
-      doll.hit(point, { x: dir.x * j, y: dir.y * j + j * 0.12, z: dir.z * j });
+      const k = headshot ? 9 : j * 0.25;
+      doll.hit(point, { x: dir.x * k, y: dir.y * k, z: dir.z * k });
     }
     this.doll = doll;
     return true;
@@ -1166,6 +1174,9 @@ export class Zombie implements Damageable {
       }
       return;
     }
+    const thud = doll.thud();
+    if (thud > 0)
+      sfx.impact("ground", Math.min(1, thud / 4) / (1 + this.distToCam * 0.09));
     doll.position(_v);
     p.set(_v.x, ter.heightAt(_v.x, _v.z), _v.z);
     this.root.updateMatrixWorld(true);

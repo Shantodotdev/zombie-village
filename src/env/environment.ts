@@ -15,15 +15,15 @@ export interface EnvironmentSystem extends System {
 /** Tuning knobs (linear-light colours). Edit here to change the look. */
 export const ENV_TUNING = {
   /** Tone-mapping exposure: day, golden hour, night. */
-  exposureDay: 0.55,
+  exposureDay: 0.58,
   exposureGold: 0.55,
   exposureNight: 2.7,
   /** Sun / moon light intensity (three physical units). */
-  sunIntensity: 4.5,
+  sunIntensity: 5.4,
   moonIntensity: 0.6,
   /** FogExp2 density: clear day, golden hour, night. */
-  fogDay: 0.0016,
-  fogGold: 0.0024,
+  fogDay: 0.0027,
+  fogGold: 0.0036,
   fogNight: 0.0075,
   /** Bloom strength / threshold (threshold is pre-exposure HDR). */
   bloomStrengthDay: 0.05,
@@ -32,18 +32,25 @@ export const ENV_TUNING = {
   bloomThresholdNight: 1.0,
   bloomRadius: 0.6,
   /** Image-based light and hemisphere ambient. */
-  envIntensityDay: 0.6, // matches the visible sky gain (uSkyGain) so reflections are not brighter than the sky
+  envIntensityDay: 0.45, // matches the visible sky gain (uSkyGain) so reflections are not brighter than the sky
   envIntensityNight: 0.12,
-  hemiDay: 0.9,
+  hemiDay: 0.75,
   hemiNight: 2.9,
-  hemiTwilight: 2.2,
+  hemiTwilight: 3.0,
   /** Film grain and vignette. */
   grainNight: 0.1,
   grainDay: 0.02,
-  vignetteDay: 0.2,
+  vignetteDay: 0.14,
   vignetteNight: 0.38,
   /** Shadow frustum half-size in metres (covers 2*size). */
-  shadowHalfExtent: 60,
+  shadowHalfExtent: 72,
+  /** How far ahead of the camera the frustum is centred, as a fraction of its half-size. */
+  shadowLookAhead: 0.55,
+  /** Aerial perspective starts this many metres from the camera. */
+  fogStart: 28,
+  /** Ambient occlusion opacity, day and night. */
+  aoDay: 1.0,
+  aoNight: 0.55,
 };
 
 const T = ENV_TUNING;
@@ -51,17 +58,27 @@ const T = ENV_TUNING;
 // colour keyframes, linear
 const C = (r: number, g: number, b: number) =>
   new THREE.Color().setRGB(r, g, b);
-const FOG_DAY = C(0.42, 0.57, 0.74);
+const FOG_DAY = C(0.55, 0.62, 0.76);
 const FOG_GOLD = C(0.78, 0.5, 0.32);
 const FOG_TWI = C(0.12, 0.1, 0.17);
 const FOG_NIGHT = C(0.018, 0.028, 0.055);
-const SUN_DAY = C(1.0, 0.95, 0.85);
+const SUN_DAY = C(1.0, 0.91, 0.76);
 const SUN_GOLD = C(1.0, 0.58, 0.3);
 const MOON_COL = C(0.55, 0.68, 1.0);
-const HEMI_SKY_DAY = C(0.68, 0.74, 0.82);
+const HEMI_SKY_DAY = C(0.6, 0.68, 0.86);
 const HEMI_SKY_GOLD = C(0.6, 0.45, 0.55);
 const HEMI_SKY_NIGHT = C(0.11, 0.15, 0.3);
-const HEMI_GND_DAY = C(0.3, 0.27, 0.17);
+const HEMI_GND_DAY = C(0.32, 0.25, 0.15);
+// clouds: sunlit side and shaded base (linear HDR)
+const CLOUD_LIT_DAY = C(1.55, 1.48, 1.38);
+const CLOUD_LIT_GOLD = C(1.5, 0.82, 0.46);
+const CLOUD_SHADE_DAY = C(0.48, 0.55, 0.7);
+const CLOUD_SHADE_GOLD = C(0.3, 0.22, 0.32);
+const ZENITH_DAY = C(0.68, 0.8, 0.97);
+const ZENITH_GOLD = C(0.92, 0.94, 1.0);
+const CLOUD_DARK = C(0.02, 0.028, 0.05);
+const SHAFT_DAY = C(0.09, 0.075, 0.05);
+const SHAFT_GOLD = C(0.3, 0.14, 0.05);
 const HEMI_GND_GOLD = C(0.22, 0.12, 0.07);
 const HEMI_GND_NIGHT = C(0.03, 0.04, 0.07);
 
@@ -81,6 +98,12 @@ export async function createEnvironment(
   renderer.toneMappingExposure = T.exposureDay;
 
   // ---- fog / background ---------------------------------------------------------------
+  // clear air nearby: the exponential fog only starts some way out (all materials)
+  THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace(
+    "float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );",
+    `float fogD = max( vFogDepth - ${T.fogStart.toFixed(1)}, 0.0 );
+		float fogFactor = 1.0 - exp( - fogDensity * fogDensity * fogD * fogD );`,
+  );
   const fogColor = FOG_DAY.clone();
   const fog = new THREE.FogExp2(fogColor, T.fogDay);
   fog.color = fogColor; // FogExp2 copies its colour argument; share the live one instead
@@ -98,7 +121,9 @@ export async function createEnvironment(
   su.mieCoefficient.value = 0.0035;
   su.mieDirectionalG.value = 0.85;
   su.cloudCoverage.value = 0.34;
-  su.cloudDensity.value = 0.3;
+  su.cloudDensity.value = 0.5;
+  su.cloudScale.value = 0.00026;
+  su.cloudSpeed.value = 0.000035;
   su.cloudElevation.value = 0.55;
   scene.add(sky);
 
@@ -116,11 +141,12 @@ export async function createEnvironment(
   sh.camera.right = half;
   sh.camera.top = half;
   sh.camera.bottom = -half;
-  sh.camera.near = 1;
-  sh.camera.far = SHADOW_DIST * 2.2;
+  sh.camera.near = 20;
+  sh.camera.far = SHADOW_DIST + 150;
   sh.camera.updateProjectionMatrix();
-  sh.bias = -0.0004;
+  sh.bias = -0.00012;
   sh.normalBias = 0.05;
+  sh.radius = 1.6;
   scene.add(light, light.target);
 
   const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, T.hemiDay);
@@ -273,7 +299,29 @@ export async function createEnvironment(
     du.uMoonVis.value = smoothstep(-0.02, 0.06, moonY) * nightSky;
     du.uTime.value = elapsed;
 
+    // clouds and sky
+    if (su.uZenith) {
+      (su.uZenith.value as THREE.Color)
+        .copy(ZENITH_DAY)
+        .lerp(ZENITH_GOLD, gold);
+    }
+    const set = su.uCloudLit?.value as THREE.Color | undefined;
+    set
+      ?.copy(CLOUD_LIT_DAY)
+      .lerp(CLOUD_LIT_GOLD, gold)
+      .lerp(CLOUD_DARK, nightSky);
+    (su.uCloudShade?.value as THREE.Color | undefined)
+      ?.copy(CLOUD_SHADE_DAY)
+      .lerp(CLOUD_SHADE_GOLD, gold)
+      .lerp(CLOUD_DARK, nightSky);
+
     if (post) {
+      post.ao.strength = lerp(T.aoDay, T.aoNight, nightSky);
+      post.ao.sunDir.copy(t.sunDir);
+      post.ao.shaftColor
+        .copy(SHAFT_DAY)
+        .lerp(SHAFT_GOLD, gold)
+        .multiplyScalar(smoothstep(-0.02, 0.08, sunY));
       post.bloom.strength = lerp(
         T.bloomStrengthDay,
         T.bloomStrengthNight,
@@ -299,7 +347,9 @@ export async function createEnvironment(
     fwd.y = 0;
     if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
     else fwd.normalize();
-    center.copy(camPos).addScaledVector(fwd, T.shadowHalfExtent * 0.3);
+    center
+      .copy(camPos)
+      .addScaledVector(fwd, T.shadowHalfExtent * T.shadowLookAhead);
 
     sf.copy(lightDir).negate(); // shadow camera forward
     sr.crossVectors(sf, UP).normalize(); // right

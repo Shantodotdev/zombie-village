@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
 import type { Quality } from "../core/types";
+import { SceneAoPass } from "./sceneAo";
 
 const GradeShader = {
   name: "GradeShader",
@@ -43,13 +43,16 @@ const GradeShader = {
       vec3 c = tex.rgb;
       float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
       // saturation: slightly rich by day, drained at night
-      c = mix( vec3( l ), c, mix( 1.14, 0.78, uNight ) );
+      c = mix( vec3( l ), c, mix( 1.1, 0.78, uNight ) );
       // gentle filmic contrast around middle grey (cuts the flat, hazy look)
       c = 0.18 * pow( max( c, 0.0 ) / 0.18, vec3( mix( 1.12, 1.04, uNight ) ) );
       // warm day / golden hour grade, teal-blue night grade
-      vec3 dayTint = mix( vec3( 1.03, 1.0, 0.95 ), vec3( 1.09, 0.98, 0.85 ), uGold );
+      vec3 dayTint = mix( vec3( 1.05, 1.0, 0.91 ), vec3( 1.1, 0.98, 0.84 ), uGold );
       vec3 nightTint = vec3( 0.88, 0.97, 1.1 );
       c *= mix( dayTint, nightTint, uNight );
+      // golden hour: cool the shadows, warm the lit side
+      float sl = smoothstep( 0.02, 0.45, l );
+      c *= mix( vec3( 1.0 ), mix( vec3( 0.9, 0.96, 1.12 ), vec3( 1.06, 1.0, 0.92 ), sl ), uGold );
       // vignette
       vec2 q = vUv - 0.5;
       float v = length( q ) * 1.4142;
@@ -67,6 +70,7 @@ export interface PostChain {
   setSize(w: number, h: number): void;
   bloom: UnrealBloomPass;
   grade: ShaderPass;
+  ao: SceneAoPass;
   dispose(): void;
 }
 
@@ -81,15 +85,19 @@ export function createPost(
   const w = Math.max(1, Math.floor(size.x * pr));
   const h = Math.max(1, Math.floor(size.y * pr));
 
+  // the scene is multisampled inside SceneAoPass; the post chain itself is not
   const rt = new THREE.WebGLRenderTarget(w, h, {
     type: THREE.HalfFloatType,
-    samples: quality.shadowMapSize <= 1024 ? 2 : 4,
+    depthBuffer: false,
   });
   const composer = new EffectComposer(renderer, rt);
   composer.setPixelRatio(pr);
   composer.setSize(size.x, size.y);
 
-  composer.addPass(new RenderPass(scene, camera));
+  const low = quality.shadowMapSize <= 1024;
+  const useAo = !low && !new URLSearchParams(location.search).has("noao");
+  const ao = new SceneAoPass(scene, camera, w, h, low ? 2 : 4, useAo);
+  composer.addPass(ao);
 
   const bloom = new UnrealBloomPass(
     new THREE.Vector2(size.x, size.y),
@@ -115,6 +123,10 @@ export function createPost(
     },
     bloom,
     grade,
-    dispose: () => composer.dispose(),
+    ao,
+    dispose: () => {
+      ao.dispose();
+      composer.dispose();
+    },
   };
 }

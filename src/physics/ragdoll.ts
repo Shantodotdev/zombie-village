@@ -14,30 +14,32 @@ interface PartSpec {
   parent: string | null;
   /** kg */
   mass: number;
+  /** Friction. Dead feet must slide away, or the body ends up propped on them. */
+  grip: number;
 }
 
 const PARTS: PartSpec[] = [
-  { bone: "pelvis", parent: null, mass: 13 },
-  { bone: "spine_02", parent: "pelvis", mass: 24 },
-  { bone: "neck_01", parent: "spine_02", mass: 5 },
-  { bone: "upperarm_l", parent: "spine_02", mass: 2.2 },
-  { bone: "lowerarm_l", parent: "upperarm_l", mass: 1.8 },
-  { bone: "upperarm_r", parent: "spine_02", mass: 2.2 },
-  { bone: "lowerarm_r", parent: "upperarm_r", mass: 1.8 },
-  { bone: "thigh_l", parent: "pelvis", mass: 8 },
-  { bone: "calf_l", parent: "thigh_l", mass: 5 },
-  { bone: "thigh_r", parent: "pelvis", mass: 8 },
-  { bone: "calf_r", parent: "thigh_r", mass: 5 },
+  { bone: "pelvis", parent: null, mass: 13, grip: 0.6 },
+  { bone: "spine_02", parent: "pelvis", mass: 24, grip: 0.7 },
+  { bone: "neck_01", parent: "spine_02", mass: 5, grip: 0.5 },
+  { bone: "upperarm_l", parent: "spine_02", mass: 2.2, grip: 0.4 },
+  { bone: "lowerarm_l", parent: "upperarm_l", mass: 1.8, grip: 0.35 },
+  { bone: "upperarm_r", parent: "spine_02", mass: 2.2, grip: 0.4 },
+  { bone: "lowerarm_r", parent: "upperarm_r", mass: 1.8, grip: 0.35 },
+  { bone: "thigh_l", parent: "pelvis", mass: 8, grip: 0.3 },
+  { bone: "calf_l", parent: "thigh_l", mass: 5, grip: 0.1 },
+  { bone: "thigh_r", parent: "pelvis", mass: 8, grip: 0.3 },
+  { bone: "calf_r", parent: "thigh_r", mass: 5, grip: 0.1 },
 ];
 
 /** Ball joints: how far they may bend from the bind pose (rad) before being pushed back. */
 const CONE: Record<string, number> = {
-  spine_02: 0.55,
+  spine_02: 0.42,
   neck_01: 0.7,
   upperarm_l: 1.35,
   upperarm_r: 1.35,
-  thigh_l: 1.15,
-  thigh_r: 1.15,
+  thigh_l: 0.8,
+  thigh_r: 0.8,
 };
 
 interface Shape {
@@ -217,6 +219,9 @@ function rotVec(q: THREE.Quaternion, out: THREE.Vector3): THREE.Vector3 {
   return out.set(q.x, q.y, q.z).multiplyScalar((s * ang) / l);
 }
 
+/** Angular damping of a limp body, and what the tensed body adds at the moment of death. */
+const CALM = 1.4;
+const STIFF = 5;
 /** How long the dying muscles still hold the pose (s). */
 const GO_LIMP = 0.55;
 
@@ -226,6 +231,8 @@ export class Ragdoll {
   private bones: THREE.Object3D[] = [];
   /** Relative joint rotations at the moment of death. */
   private pose: THREE.Quaternion[] = [];
+  private knees: RAPIER.RevoluteImpulseJoint[] = [];
+  private folded = false;
   private age = 0;
   private still = 0;
   private gone = false;
@@ -240,9 +247,10 @@ export class Ragdoll {
 
   /**
    * Take over a posed character. `root` must have current world matrices.
-   * `vel` = common velocity in m/s.
+   * `vel` = common velocity in m/s; `topple` = extra velocity at chest height,
+   * less at the feet, so the body goes over instead of sliding.
    */
-  start(root: THREE.Object3D, vel: Vec): void {
+  start(root: THREE.Object3D, vel: Vec, topple: Vec): void {
     const { R, world, rig, scale } = this;
     const qs: THREE.Quaternion[] = [];
     for (const p of rig.parts) {
@@ -253,13 +261,14 @@ export class Ragdoll {
       // the root may be turned and scaled; bind rotations are for an unturned root
       const q = _qa.multiply(_qb.copy(p.bind).invert()).normalize().clone();
       qs.push(q);
+      const lift = Math.min(1.6, Math.max(0.1, (_v.y - root.position.y) * 1.1));
       const body = world.createRigidBody(
         R.RigidBodyDesc.dynamic()
           .setTranslation(_v.x, _v.y, _v.z)
           .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-          .setLinvel(vel.x, vel.y, vel.z)
+          .setLinvel(vel.x + topple.x * lift, vel.y, vel.z + topple.z * lift)
           .setLinearDamping(0.12)
-          .setAngularDamping(1.6)
+          .setAngularDamping(CALM + STIFF)
           .setAdditionalSolverIterations(4)
           .setCcdEnabled(p.bone === "neck_01"),
       );
@@ -281,7 +290,8 @@ export class Ragdoll {
             .setTranslation(s.at.x * scale, s.at.y * scale, s.at.z * scale)
             .setRotation({ x: s.rot.x, y: s.rot.y, z: s.rot.z, w: s.rot.w })
             .setMass(p.mass / p.shapes.length)
-            .setFriction(0.85)
+            .setFriction(p.grip)
+            .setFrictionCombineRule(R.CoefficientCombineRule.Min)
             .setRestitution(0.02)
             .setCollisionGroups(torso ? GROUP.torso : GROUP.limb),
           body,
@@ -311,6 +321,11 @@ export class Ragdoll {
         ) as RAPIER.RevoluteImpulseJoint;
         j.setLimits(0, 2.3);
         j.setContactsEnabled(false);
+        // the knees give way: without this a dead leg stands like a stilt
+        if (p.bone.startsWith("calf")) {
+          j.configureMotorPosition(0.7 + Math.random() * 0.8, 45, 5);
+          this.knees.push(j);
+        }
       } else {
         const j = world.createImpulseJoint(
           R.JointData.spherical(an, zero),
@@ -357,6 +372,23 @@ export class Ragdoll {
   muscles(dt: number): void {
     this.age += dt;
     const tone = Math.max(0, 1 - this.age / GO_LIMP);
+    // still propped up on stiff legs: fold them
+    if (!this.folded && this.age > 0.75) {
+      this.folded = true;
+      const hip = this.bodies[0]!.translation().y;
+      const foot = Math.min(
+        this.bodies[8]!.worldCom().y,
+        this.bodies[10]!.worldCom().y,
+      );
+      if (hip - foot > 0.25)
+        for (const k of this.knees) k.configureMotorPosition(1.9, 160, 12);
+    }
+    if (this.knees.length && this.age > 1.7) {
+      for (const k of this.knees) k.configureMotorPosition(0.35, 1.5, 2);
+      this.knees = [];
+    }
+    if (this.age < GO_LIMP + 0.1)
+      for (const b of this.bodies) b.setAngularDamping(CALM + STIFF * tone);
     this.rig.parts.forEach((p, i) => {
       if (p.parentIndex < 0) return;
       const a = this.bodies[p.parentIndex]!;
@@ -371,13 +403,13 @@ export class Ragdoll {
         rotVec(rel, _v);
         const ang = _v.length();
         const over = ang - p.cone;
-        if (over > 0) _w.addScaledVector(_v, (-Math.min(over, 0.6) * 60) / ang);
+        if (over > 0) _w.addScaledVector(_v, (-Math.min(over, 0.6) * 90) / ang);
       }
       if (tone > 0) {
         // rotation that brings the joint back to the pose at death
         _qb.copy(this.pose[i]!).multiply(rel.invert());
         rotVec(_qb, _v);
-        _w.addScaledVector(_v, tone * tone * 28);
+        _w.addScaledVector(_v, tone * tone * 22);
       }
       if (_w.lengthSq() < 1e-6) return;
       // heavier parts take more torque; light ones would jitter
@@ -401,6 +433,21 @@ export class Ragdoll {
       this.asleep = true;
       for (const b of this.bodies) b.sleep();
     }
+  }
+
+  private fall = 0;
+  private landed = false;
+  /** Speed (m/s) at which the trunk struck the ground, once; otherwise 0. */
+  thud(): number {
+    if (this.landed || !this.bodies.length) return 0;
+    const v = -this.bodies[1]!.linvel().y;
+    if (v > this.fall) {
+      this.fall = v;
+      return 0;
+    }
+    if (this.fall < 1.2 || v > this.fall * 0.5) return 0;
+    this.landed = true;
+    return this.fall;
   }
 
   /** Centre of the hips. */
