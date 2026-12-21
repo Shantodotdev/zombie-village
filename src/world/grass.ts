@@ -98,17 +98,20 @@ void grassBlade(out vec3 P, out vec3 N) {
   vec2 warp = (texture2D(uNoise, wxz * 0.13).rg - 0.5) * 1.6;
   vec2 tc = floor((wxz + warp) / 0.55);
   uint tSeed = pcg(uint(int(tc.x) + 100000) * 2246822519u ^ uint(int(tc.y) + 100000) * 3266489917u);
-  wxz = mix(wxz, (tc + vec2(R(tSeed, 1u), R(tSeed, 2u))) * 0.55 - warp, 0.28);
+  wxz = mix(wxz, (tc + vec2(R(tSeed, 1u), R(tSeed, 2u))) * 0.55 - warp, 0.14);
   float tuft = R(tSeed, 3u);
 
   float gh = groundH(wxz);
   float nLo = texture2D(uNoise, wxz * 0.0035).r;
   float nMd = texture2D(uNoise, wxz * 0.011 + 0.37).g;
+  float nPa = texture2D(uNoise, wxz * 0.038 + 0.71).b;
   float meadow = smoothstep(0.35, 0.75, nMd);
   float r5 = R(seed, 5u);
-  float h = mix(0.13, 0.46, 0.6 * r5 * r5 + 0.4 * R(seed, 6u));
-  h *= (0.85 + 0.55 * meadow) * (0.65 + 0.7 * tuft) * mix(1.0, 0.7, sB.r) * scale;
-  float dry = clamp(R(seed, 7u) * R(seed, 7u) * 0.7 + (1.0 - nLo) * 0.35 + sB.r * 0.25, 0.0, 1.0);
+  // straw patches: dry stalks stand a little taller and thinner
+  float straw = smoothstep(0.55, 0.78, nPa * 0.7 + (1.0 - nLo) * 0.3 + sB.r * 0.12);
+  float h = mix(0.11, 0.46, 0.6 * r5 * r5 + 0.4 * R(seed, 6u));
+  h *= (0.75 + 0.7 * meadow) * (0.65 + 0.7 * tuft) * mix(1.0, 0.7, sB.r) * scale;
+  float dry = clamp(straw * (0.35 + 0.75 * R(seed, 7u)) + step(0.9, R(seed, 15u)) * 0.8, 0.0, 1.0);
 
   float side = position.x;
   float t = position.y;
@@ -132,15 +135,15 @@ void grassBlade(out vec3 P, out vec3 N) {
   N = normalize(vec3(0.0, 1.0, 0.0) + bn * 0.35 + vec3(Tv.x, 0.0, Tv.y) * side * 0.25);
 
   float r12 = R(seed, 13u);
-  vec3 baseF = mix(vec3(0.050, 0.100, 0.022), vec3(0.085, 0.140, 0.030), r12);
-  vec3 tipF = mix(vec3(0.125, 0.230, 0.055), vec3(0.235, 0.295, 0.085), r12);
-  tipF = mix(tipF, vec3(0.27, 0.27, 0.09), smoothstep(0.62, 1.0, tuft) * 0.6);
-  tipF = mix(tipF, vec3(0.085, 0.19, 0.06), smoothstep(0.35, 0.0, tuft) * 0.7);
-  vec3 baseD = vec3(0.10, 0.085, 0.03);
-  vec3 tipD = vec3(0.32, 0.28, 0.11);
+  vec3 baseF = mix(vec3(0.045, 0.072, 0.014), vec3(0.070, 0.100, 0.018), r12);
+  vec3 tipF = mix(vec3(0.135, 0.215, 0.040), vec3(0.255, 0.300, 0.062), r12);
+  tipF = mix(tipF, vec3(0.29, 0.25, 0.060), smoothstep(0.62, 1.0, tuft) * 0.6);
+  tipF = mix(tipF, vec3(0.085, 0.170, 0.038), smoothstep(0.38, 0.0, tuft) * 0.8);
+  vec3 baseD = vec3(0.085, 0.058, 0.016);
+  vec3 tipD = vec3(0.44, 0.31, 0.100);
   vec3 bC = mix(baseF, baseD, dry);
   vec3 tC = mix(tipF, tipD, dry);
-  vGCol = mix(bC * 0.8, tC, pow(t, 0.75)) * (0.9 + 0.2 * R(seed, 14u));
+  vGCol = mix(bC * 1.35, tC, pow(t, 0.8)) * (0.85 + 0.3 * R(seed, 14u));
   vT = t;
 }
 `;
@@ -255,7 +258,8 @@ export async function createGrass(ctx: GameContext): Promise<System> {
     own: Record<string, THREE.IUniform>,
     flower: boolean,
   ) => {
-    const m = new THREE.MeshStandardMaterial({
+    const m = new THREE.MeshPhysicalMaterial({
+      specularIntensity: 0.15,
       color: 0xffffff,
       roughness: 0.95,
       metalness: 0,

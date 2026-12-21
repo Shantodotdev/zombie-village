@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { GameContext, System } from "../core/types";
-import { MAP_HALF } from "./layout";
+import { MAP_HALF, PATHS } from "./layout";
 import { chunksPresent } from "./ground/glsl";
 import {
   buildGround,
@@ -8,6 +8,7 @@ import {
   FURROW_AMP,
   FURROW_PERIOD,
   GRID,
+  WATER_Y,
 } from "./ground/ground";
 import { pondQ } from "./ground/ground";
 
@@ -62,7 +63,15 @@ async function buildArrays(ctx: GameContext) {
   };
 }
 
+/** Path segments wide enough to carry cart ruts, as (ax, az, bx, bz). */
+const RUTS = PATHS.filter((p) => p.width >= 2.5).flatMap((p) =>
+  p.pts
+    .slice(1)
+    .map((b, i) => new THREE.Vector4(p.pts[i][0], p.pts[i][1], b[0], b[1])),
+);
+
 const FRAG_COMMON = /* glsl */ `
+uniform vec4 uRuts[${RUTS.length}];
 uniform sampler2DArray uDiff;
 uniform sampler2DArray uNor;
 uniform sampler2DArray uArm;
@@ -137,12 +146,16 @@ if (sparseMix < 0.98) {
 // pull the sward colour towards the blades so the soil does not show as brown between them
 {
   float gl = clamp(dot(acc.alb, vec3(0.2126, 0.7152, 0.0722)) / 0.09, 0.55, 1.5);
-  vec3 sward = mix(vec3(0.068, 0.118, 0.030), vec3(0.135, 0.145, 0.048), smoothstep(0.4, 0.75, nLo + (nHi - 0.5) * 0.5));
+  vec3 sward = mix(vec3(0.052, 0.082, 0.014), vec3(0.125, 0.115, 0.030), smoothstep(0.4, 0.75, nLo + (nHi - 0.5) * 0.5));
   acc.alb = mix(acc.alb, sward * gl, 0.72);
 }
 // large-scale tint variation: lush / dry patches
-vec3 tint = mix(vec3(0.80, 0.90, 0.66), vec3(1.15, 1.08, 0.86), smoothstep(0.2, 0.8, nLo * 0.6 + nMd * 0.4));
+vec3 tint = mix(vec3(0.82, 0.90, 0.66), vec3(1.18, 1.06, 0.80), smoothstep(0.2, 0.8, nLo * 0.6 + nMd * 0.4));
 acc.alb *= tint;
+// straw patches (same noise as the dry blades in grass.ts)
+float nPa = texture2D(uNoise, wp * 0.038 + 0.71).b;
+float straw = smoothstep(0.55, 0.78, nPa * 0.7 + (1.0 - nLo) * 0.3 + sB.r * 0.12);
+acc.alb = mix(acc.alb, vec3(0.17, 0.122, 0.042) * clamp(dot(acc.alb, vec3(3.0, 7.0, 1.0)), 0.6, 1.4), straw * 0.6);
 // pasture is worn and a touch drier
 acc.alb = mix(acc.alb, acc.alb * vec3(1.12, 1.0, 0.8), sB.r * 0.6);
 
@@ -156,33 +169,76 @@ if (wFor > 0.003) {
 if (wCrp > 0.003) {
   TxL t = fetchLayer(5.0, 3.0, wp, wdx, wdy);
   // neutral earthy brown, matte
-  t.alb = mix(vec3(dot(t.alb, vec3(0.2126, 0.7152, 0.0722))), t.alb, 0.1) * vec3(2.4, 1.72, 1.02);
+  t.alb = mix(vec3(dot(t.alb, vec3(0.2126, 0.7152, 0.0722))), t.alb, 0.1) * vec3(2.6, 1.62, 0.82);
   t.arm.g = max(t.arm.g, 0.92);
   acc.alb = mix(acc.alb, t.alb, wCrp); acc.nor = mix(acc.nor, t.nor, wCrp); acc.arm = mix(acc.arm, t.arm, wCrp);
 }
-if (wMud > 0.003) {
-  TxL t = fetchLayer(3.0, 3.0, wp, wdx, wdy);
-  t.alb = mix(vec3(dot(t.alb, vec3(0.2126, 0.7152, 0.0722))), t.alb, 0.55) * vec3(0.78, 0.74, 0.60); // wet, brown rather than red
-  acc.alb = mix(acc.alb, t.alb, wMud); acc.nor = mix(acc.nor, t.nor, wMud); acc.arm = mix(acc.arm, t.arm, wMud);
-}
-if (wDirt > 0.003) {
-  TxL t = fetchLayer(2.0, 2.6, wp, wdx, wdy);
-  // warm, earthy village dirt: tint the grey gravel and blend in packed mud
-  TxL m2 = fetchLayer(3.0, 3.4, wp + 17.0, wdx, wdy);
-  float earth = 0.35 + 0.4 * smoothstep(0.3, 0.7, nMd + (nHi - 0.5) * 0.5);
-  t.alb = mix(t.alb * vec3(1.1, 0.93, 0.74), m2.alb * vec3(0.95, 1.12, 0.92), earth);
-  t.alb = mix(vec3(dot(t.alb, vec3(0.2126, 0.7152, 0.0722))), t.alb, 0.75) * vec3(1.42, 1.14, 0.80);
-  t.nor = mix(t.nor, m2.nor, earth * 0.6);
-  t.alb = mix(t.alb, vec3(dot(t.alb, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.42, 0.98, 0.62), 0.55);
-  t.arm.g = max(t.arm.g, 0.9);
-  acc.alb = mix(acc.alb, t.alb, wDirt); acc.nor = mix(acc.nor, t.nor, wDirt); acc.arm = mix(acc.arm, t.arm, wDirt);
+// earth layers: only the textures' detail is used, over a warm brown ramp (no purple, little repeat)
+float wet = 0.0;
+if (wMud > 0.003 || wDirt > 0.003) {
+  const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
+  TxL st = fetchLayer(2.0, 2.3, wp, wdx, wdy);
+  const mat2 Rm = mat2(0.6, 0.8, -0.8, 0.6);
+  TxL md = fetchLayer(3.0, 3.7, Rm * wp + 17.0, Rm * wdx, Rm * wdy);
+  float stA = dot(textureLod(uDiff, vec3(0.5, 0.5, 2.0), 12.0).rgb, LUM);
+  float mdA = dot(textureLod(uDiff, vec3(0.5, 0.5, 3.0), 12.0).rgb, LUM);
+  float grit = clamp(dot(st.alb, LUM) / stA, 0.35, 2.0);
+  float clod = clamp(dot(md.alb, LUM) / mdA, 0.35, 2.0);
+  float patchy = smoothstep(0.35, 0.65, nMd * 0.5 + nHi * 0.5);
+  float detail = mix(mix(1.0, clod, 0.6), mix(1.0, grit, 0.75), patchy);
+  vec3 enor = normalize(mix(md.nor, st.nor, patchy));
+  float blot = texture2D(uNoise, wp * 0.047 + 0.2).r;
+
+  if (wMud > 0.003) {
+    // wet and dark at the waterline, drying to packed earth further out
+    wet = 1.0 - smoothstep(${(WATER_Y + 0.02).toFixed(3)}, ${(WATER_Y + 0.17).toFixed(3)}, vWPos.y + (nHi - 0.5) * 0.14);
+    vec3 shore = mix(vec3(0.175, 0.122, 0.062), vec3(0.120, 0.098, 0.046), blot) * detail;
+    // mossy green-brown creeping in from the meadow side
+    shore = mix(shore, acc.alb * 0.75, smoothstep(0.55, 0.8, nHi * 0.6 + nDt * 0.4) * (1.0 - wet) * 0.7);
+    shore *= mix(1.0, 0.68, wet);
+    acc.alb = mix(acc.alb, shore, wMud);
+    acc.nor = mix(acc.nor, normalize(mix(enor, vec3(0.0, 0.0, 1.0), wet * 0.75)), wMud);
+    acc.arm = mix(acc.arm, vec3(1.0, mix(0.92, 0.62, wet), 0.0), wMud);
+  }
+  if (wDirt > 0.003) {
+    vec3 earth = mix(vec3(0.165, 0.098, 0.042), vec3(0.295, 0.182, 0.080), smoothstep(0.25, 0.75, blot + (nHi - 0.5) * 0.4));
+    earth *= detail;
+    // cart ruts and the worn crown between them
+    float rut = 0.0;
+    float crown = 0.0;
+    for (int i = 0; i < ${RUTS.length}; i++) {
+      vec4 s = uRuts[i];
+      vec2 pa = wp - s.xy;
+      vec2 ba = s.zw - s.xy;
+      float t = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+      float d = length(pa - ba * t) + (nHi - 0.5) * 0.3;
+      float q = (d - 0.72) / 0.2;
+      rut = max(rut, exp(-q * q));
+      crown = max(crown, 1.0 - smoothstep(0.1, 0.5, d));
+    }
+    rut *= 0.6 + 0.4 * smoothstep(0.3, 0.7, nMd);
+    earth *= 1.0 - 0.34 * rut;
+    // grass stubble holding on between the ruts, outside the village square
+    float stub = crown * smoothstep(10.0, 14.0, length(wp)) * smoothstep(0.45, 0.7, nDt * 0.5 + nHi * 0.5);
+    earth = mix(earth, vec3(0.085, 0.090, 0.022) * detail, stub * 0.8);
+    // scattered small stones
+    vec2 pc = floor(wp * 9.0);
+    float ph = fract(sin(dot(pc, vec2(127.1, 311.7))) * 43758.5453);
+    vec2 pf = fract(wp * 9.0) - 0.5 - (vec2(ph, fract(ph * 37.0)) - 0.5) * 0.5;
+    float stone = step(0.9, ph) * (1.0 - smoothstep(0.12, 0.26, length(pf))) * (1.0 - smoothstep(0.012, 0.05, length(wdx)));
+    earth = mix(earth, vec3(0.20, 0.17, 0.125) * (0.6 + fract(ph * 91.0)), stone);
+    acc.alb = mix(acc.alb, earth, wDirt);
+    vec3 dn = normalize(mix(enor, vec3(0.0, 0.0, 1.0), rut * 0.6));
+    acc.nor = mix(acc.nor, dn, wDirt);
+    acc.arm = mix(acc.arm, vec3(st.arm.r, 0.95 - 0.1 * rut, 0.0), wDirt);
+  }
 }
 // furrow shading (rows along x; matches FURROW_* in ground.ts)
 float furW = sB.b;
 float furPh = wp.y * ${((Math.PI * 2) / FURROW_PERIOD).toFixed(5)};
 float furDz = ${(FURROW_AMP * ((Math.PI * 2) / FURROW_PERIOD)).toFixed(5)} * cos(furPh) * furW;
 float tAO = mix(1.0, acc.arm.r, 0.85) * (1.0 - furW * 0.22 * (0.5 - 0.5 * sin(furPh)) );
-float tRough = clamp(acc.arm.g, 0.35, 1.0);
+float tRough = clamp(acc.arm.g, 0.3, 1.0);
 diffuseColor.rgb *= acc.alb * mix(1.0, acc.arm.r, 0.5) * (1.0 - furW * 0.15 * (0.5 - 0.5 * sin(furPh)));
 `;
 
@@ -202,7 +258,9 @@ export async function createTerrain(ctx: GameContext): Promise<System> {
   const ground = buildGround();
   const arrays = await buildArrays(ctx);
 
-  const material = new THREE.MeshStandardMaterial({
+  const material = new THREE.MeshPhysicalMaterial({
+    // damp soil and grass: little sheen, so nothing frosts over at grazing angles
+    specularIntensity: 0.3,
     color: 0xffffff,
     roughness: 1,
     metalness: 0,
@@ -230,6 +288,7 @@ export async function createTerrain(ctx: GameContext): Promise<System> {
       uSplatA: { value: ground.splatA },
       uSplatB: { value: ground.splatB },
       uNoise: { value: ground.noiseTex },
+      uRuts: { value: RUTS },
     });
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vWPos;")

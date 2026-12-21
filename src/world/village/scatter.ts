@@ -13,6 +13,14 @@ import {
   POND,
   SQUARE,
 } from "../layout";
+import { pondPoint, pondQ } from "../ground/ground";
+import {
+  bakeImpostor,
+  buildFoliage,
+  foliageMaterial,
+  thickenCrown,
+  type Impostor,
+} from "../trees";
 import { fallbackTree } from "./fallback";
 import {
   applySway,
@@ -20,7 +28,6 @@ import {
   hash2,
   loadModelFile,
   mulberry32,
-  resolveModelPath,
   windTime,
   type Mats,
   type Model,
@@ -33,16 +40,16 @@ import {
 /* ------------------------------------------------------------------ */
 export const SCATTER = {
   /** full-detail trees closer than this (m) */
-  treeLod0: 55,
-  /** max number of full-detail trees per type */
-  treeLod0Cap: 14,
-  /** total triangle budgets for full-detail / LOD1 trees (all types together) */
-  lod0TriBudget: 700000,
-  lod1TriBudget: 500000,
-  /** LOD1 trees up to this distance, billboards beyond */
-  treeLod1: 135,
+  treeLod0: 48,
+  /** reduced meshes up to here, baked impostor cards beyond */
+  treeLod1: 100,
   villageTrees: 150,
   forestTrees: 1000,
+  /** impostor-only trees and bushes that close the horizon */
+  backdropTrees: 1700,
+  backdropBushes: 1800,
+  forestBushes: 1100,
+  pebbles: 2600,
   shrubCullDist: 95,
   rockCullDist: 150,
   coverRadius: 40,
@@ -73,6 +80,7 @@ interface Level {
 export class LodField {
   n = 0;
   mats = new Float32Array(0);
+  private cols: Float32Array | null = null;
   private xs = new Float32Array(0);
   private zs = new Float32Array(0);
   private levels: Level[] = [];
@@ -115,7 +123,17 @@ export class LodField {
     }
   }
 
-  setInstances(list: THREE.Matrix4[]): void {
+  setInstances(list: THREE.Matrix4[], colors?: THREE.Color[]): void {
+    if (colors) {
+      this.cols = new Float32Array(this.capacity * 3);
+      colors.forEach((c, i) => c.toArray(this.cols!, i * 3));
+      for (const l of this.levels)
+        for (const m of l.meshes)
+          m.instanceColor = new THREE.InstancedBufferAttribute(
+            new Float32Array(this.capacity * 3).fill(1),
+            3,
+          );
+    }
     this.n = Math.min(list.length, this.capacity);
     const p = new V3();
     for (let i = 0; i < this.n; i++) {
@@ -168,13 +186,20 @@ export class LodField {
       if (l < 0) continue;
       const c = cnt[l]++;
       const src = this.mats.subarray(i * 16, i * 16 + 16);
-      for (const m of this.levels[l].meshes)
+      for (const m of this.levels[l].meshes) {
         (m.instanceMatrix.array as Float32Array).set(src, c * 16);
+        if (this.cols)
+          (m.instanceColor!.array as Float32Array).set(
+            this.cols.subarray(i * 3, i * 3 + 3),
+            c * 3,
+          );
+      }
     }
     for (let l = 0; l < L; l++)
       for (const m of this.levels[l].meshes) {
         m.count = cnt[l];
         m.instanceMatrix.needsUpdate = true;
+        if (m.instanceColor) m.instanceColor.needsUpdate = true;
       }
   }
 }
@@ -320,89 +345,140 @@ function placeMatrix(
 /* Trees                                                               */
 /* ------------------------------------------------------------------ */
 
-interface TreeType {
-  id: string;
-  weight: number;
-  /** trunk collider radius at scale 1 */
-  trunkR: number;
-}
-
-const TREE_TYPES: TreeType[] = [
-  { id: "island_tree_01", weight: 3, trunkR: 0.5 },
-  { id: "island_tree_02", weight: 3, trunkR: 0.5 },
-  { id: "island_tree_03", weight: 3, trunkR: 0.5 },
-  { id: "tree_small_02", weight: 2, trunkR: 0.3 },
+/**
+ * Layout slots: the slot draws the random numbers and sets the trunk collider, so
+ * positions and navigation stay as they were. Which species grows there is separate.
+ */
+const SLOTS = [
+  { weight: 3, trunkR: 0.5 },
+  { weight: 3, trunkR: 0.5 },
+  { weight: 3, trunkR: 0.5 },
+  { weight: 2, trunkR: 0.3 },
 ];
 
-async function loadBillboard(
-  ctx: GameContext,
-  id: string,
-  model: Model,
-): Promise<ModelPart | null> {
-  try {
-    const path = await resolveModelPath(id, "_billboard");
-    const tex = await ctx.assets.texture(path, true, 1);
-    const img = tex.image as { width: number; height: number } | undefined;
-    const aspect = img && img.height ? img.width / img.height : 0.8;
-    const H = model.height;
-    const W = H * aspect;
-    const geos: THREE.BufferGeometry[] = [];
-    for (let k = 0; k < 2; k++) {
-      const g = new THREE.PlaneGeometry(W, H);
-      g.translate(0, H / 2, 0);
-      g.rotateY((k * Math.PI) / 2);
-      geos.push(g);
-    }
-    const pos: number[] = [];
-    const uv: number[] = [];
-    const idx: number[] = [];
-    let base = 0;
-    for (const g of geos) {
-      const p = g.getAttribute("position");
-      const u = g.getAttribute("uv");
-      for (let i = 0; i < p.count; i++) {
-        pos.push(p.getX(i), p.getY(i), p.getZ(i));
-        uv.push(u.getX(i), u.getY(i));
-      }
-      const ix = g.index!;
-      for (let i = 0; i < ix.count; i++) idx.push(base + ix.getX(i));
-      base += p.count;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-    const nrm: number[] = [];
-    for (let i = 0; i < pos.length / 3; i++) nrm.push(0, 1, 0);
-    geo.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
-    geo.setIndex(idx);
-    geo.computeBoundingSphere();
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex,
-      alphaTest: 0.5,
-      side: THREE.DoubleSide,
-      roughness: 1,
-      metalness: 0,
-      // up-facing normals catch the full sky light; darken so far trees match the 3D ones
-      color: new THREE.Color(1.2, 1.32, 0.82),
-      envMapIntensity: 0.5,
-    });
-    // both sides of the card keep the up-facing normal (three flips it on back faces -> near-black trees)
-    mat.customProgramCacheKey = () => "tree-billboard";
-    mat.onBeforeCompile = (sh) => {
-      sh.fragmentShader = sh.fragmentShader.replace(
-        "#include <normal_fragment_begin>",
-        "#include <normal_fragment_begin>\nnormal = normalize(vNormal);",
-      );
-    };
-    return { geometry: geo, material: mat };
-  } catch {
-    return null;
-  }
+interface Kind {
+  name: string;
+  lod0: ModelPart[];
+  lod1: ModelPart[];
+  far: Impostor;
+  cap0: number;
+  cap1: number;
 }
 
 export interface ScatterOut {
   update(dt: number, time: number): void;
   report: Record<string, string>;
+}
+
+/** Natural tint variation per plant: deeper, yellower or bluer greens. */
+function leafTint(r: Rng, far: boolean): THREE.Color {
+  const l = 0.78 + r() * 0.4;
+  const warm = r();
+  const k = far ? 0.92 : 1;
+  return new THREE.Color(
+    l * k * (0.86 + 0.34 * warm),
+    l * k * (0.96 + 0.1 * warm),
+    l * k * (1.06 - 0.3 * warm),
+  );
+}
+
+async function buildKinds(
+  ctx: GameContext,
+  mats: Mats,
+  report: Record<string, string>,
+): Promise<{ kinds: Kind[]; bush: Kind }> {
+  const scans = await Promise.all(
+    ["island_tree_01", "island_tree_02"].map(async (id) => ({
+      id,
+      l0: await loadModelFile(ctx, id),
+      l1: await loadModelFile(ctx, id, "_lod1"),
+    })),
+  );
+  const isLeaf = (p: ModelPart) =>
+    /leaves/i.test((p.material as THREE.Material).name);
+  const leafPart = scans[0].l0?.parts.find(isLeaf);
+  const atlas = leafPart
+    ? ((leafPart.material as THREE.MeshStandardMaterial).map
+        ?.image as CanvasImageSource)
+    : null;
+  const fol = await buildFoliage(ctx, atlas);
+  const sway = (parts: ModelPart[], h: number) => {
+    for (const p of parts) {
+      const m = p.material as THREE.Material;
+      applySway(m, 0.8, h);
+      const kindKey = m.name === "card_leaves" ? "card" : "solid";
+      // scanned leaves carry their own name but share the card shader
+      const key = `${/leaves/i.test(m.name) ? "card" : kindKey}-sway${h}`;
+      m.customProgramCacheKey = () => key;
+    }
+  };
+  const kind = (
+    name: string,
+    lod0: Model,
+    lod1: Model,
+    cap0: number,
+    cap1: number,
+  ): Kind => {
+    const far = bakeImpostor(ctx.renderer, lod0);
+    report[name] = "ok";
+    return { name, lod0: lod0.parts, lod1: lod1.parts, far, cap0, cap1 };
+  };
+
+  const oaks: Kind[] = [];
+  for (const sc of scans) {
+    let l0 = sc.l0;
+    let l1 = sc.l1 ?? sc.l0;
+    if (!l0 || !l1) {
+      report[sc.id] = "FALLBACK";
+      l0 = fallbackTree(mats, oaks.length, 0);
+      l1 = fallbackTree(mats, oaks.length, 1);
+    } else {
+      for (const p of [...l0.parts, ...l1.parts]) {
+        const mm = p.material as THREE.MeshStandardMaterial;
+        // leaves and bark are matte: no blue sky sheen
+        mm.roughness = 1;
+        mm.roughnessMap = null;
+        mm.envMapIntensity = 0.3;
+        if (isLeaf(p)) {
+          p.material = foliageMaterial(
+            mm.map!,
+            new THREE.Color(0.95, 0.9, 0.62),
+            false,
+          );
+          (p.material as THREE.Material).name = mm.name;
+        }
+        // the scanned bark is very pale: without this trunks read as white ghosts
+        else mm.color.setRGB(0.46, 0.37, 0.27);
+      }
+      const leaves = l0.parts.find(isLeaf);
+      if (leaves) {
+        const near = thickenCrown(leaves.geometry, 300, 0.55, fol.oakLeaves);
+        const mid = thickenCrown(leaves.geometry, 120, 0.8, fol.oakLeaves);
+        l0 = { ...l0, parts: [...l0.parts, near] };
+        l1 = { ...l1, parts: [...l1.parts, mid] };
+      }
+    }
+    sway([...l0.parts, ...l1.parts], Math.round(Math.max(4, l0.height)));
+    oaks.push(kind(sc.id, l0, l1, 7, 30));
+  }
+  const proc = (
+    name: string,
+    sp: { lod0: Model; lod1: Model },
+    cap0: number,
+    cap1: number,
+  ) => {
+    sway([...sp.lod0.parts, ...sp.lod1.parts], Math.round(sp.lod0.height));
+    return kind(name, sp.lod0, sp.lod1, cap0, cap1);
+  };
+  return {
+    kinds: [
+      ...oaks,
+      proc("beech", fol.beech, 24, 110),
+      proc("birch", fol.birch, 16, 90),
+      proc("spruce", fol.spruce, 20, 110),
+    ],
+    bush: proc("bush", fol.bush, 30, 140),
+  };
 }
 
 export async function buildScatter(
@@ -416,74 +492,52 @@ export async function buildScatter(
   const solid = ctx.solidMeshes;
   const camera = ctx.camera;
 
-  /* ---------- load tree models ---------- */
-  interface TreeLoaded {
-    type: TreeType;
-    lod0: Model;
-    lod1: Model;
-    bb: ModelPart | null;
-  }
-  const trees: TreeLoaded[] = [];
-  await Promise.all(
-    TREE_TYPES.map(async (t, vi) => {
-      let l0 = await loadModelFile(ctx, t.id);
-      let l1 = await loadModelFile(ctx, t.id, "_lod1");
-      report[t.id] = l0 ? "model" : "FALLBACK";
-      if (!l0) {
-        l0 = fallbackTree(mats, vi, 0);
-        for (const p of l0.parts)
-          p.material = (p.material as THREE.Material).clone();
-        l1 = fallbackTree(mats, vi, 1);
-        for (const p of l1.parts)
-          p.material = (p.material as THREE.Material).clone();
-      } else if (!l1) {
-        l1 = l0;
-        report[t.id] += " (no lod1)";
-      }
-      const bb = l0.fallback ? null : await loadBillboard(ctx, t.id, l0);
-      if (!bb && !l0.fallback) report[t.id] += " (no billboard)";
-      for (const p of [...l0.parts, ...l1.parts])
-        if (!l0.fallback)
-          for (const mm of [
-            p.material,
-          ].flat() as THREE.MeshStandardMaterial[]) {
-            // leaves and bark are matte: no blue sky sheen
-            mm.roughness = 1;
-            mm.roughnessMap = null;
-            mm.envMapIntensity = 0.3;
-            mm.color.setRGB(1.12, 1.08, 0.8);
-            // the scanned bark is very pale: without this trunks read as white ghosts
-            if (!/leaves/i.test(mm.name)) mm.color.setRGB(0.7, 0.6, 0.47);
-          }
-      for (const p of [...l0.parts, ...l1.parts])
-        applySway(p.material, 1, Math.max(4, l0.height));
-      trees.push({ type: t, lod0: l0, lod1: l1, bb });
-    }),
-  );
-  trees.sort((a, b) => TREE_TYPES.indexOf(a.type) - TREE_TYPES.indexOf(b.type));
+  const { kinds, bush } = await buildKinds(ctx, mats, report);
+  const [OAK_A, OAK_B, BEECH, BIRCH, SPRUCE] = [0, 1, 2, 3, 4];
+  // separate stream: looks must not disturb the layout stream
+  const look = mulberry32(4242);
 
   /* ---------- tree placement ---------- */
-  const perType: THREE.Matrix4[][] = trees.map(() => []);
-  const totalW = trees.reduce((s, t) => s + t.type.weight, 0);
-  const pickType = () => {
+  const perKind: THREE.Matrix4[][] = kinds.map(() => []);
+  const tints: THREE.Color[][] = kinds.map(() => []);
+  const bushes: THREE.Matrix4[] = [];
+  const bushTints: THREE.Color[] = [];
+  const totalW = SLOTS.reduce((s, t) => s + t.weight, 0);
+  const pickSlot = () => {
     let r = rng() * totalW;
-    for (let i = 0; i < trees.length; i++) {
-      r -= trees[i].type.weight;
+    for (let i = 0; i < SLOTS.length; i++) {
+      r -= SLOTS[i].weight;
       if (r <= 0) return i;
     }
     return 0;
   };
+  const speciesAt = (x: number, z: number, slot: number, h: number) => {
+    if (Math.abs(x) < PLAY_HALF + 3 && Math.abs(z) < PLAY_HALF + 3) {
+      if (slot === 3) return BIRCH;
+      return h < 0.2 ? OAK_A : h < 0.36 ? OAK_B : BEECH;
+    }
+    // forest: species gather in stands
+    const stand = hash2(Math.floor(x / 34), Math.floor(z / 34), 71);
+    if (h < 0.55) return stand < 0.42 ? SPRUCE : stand < 0.78 ? BEECH : BIRCH;
+    return h < 0.66 ? OAK_A : h < 0.8 ? SPRUCE : h < 0.92 ? BEECH : BIRCH;
+  };
   const spacing = new Spacing(8);
   const addTree = (x: number, z: number): void => {
-    const ti = pickType();
-    const t = trees[ti];
-    // source trees are only 2.6-5 m tall; real village trees are ~8-14 m
+    const slot = pickSlot();
     const s = (0.85 + rng() * 0.45) * 2.4;
     const y = ctx.terrain.heightAt(x, z) - 0.12;
-    perType[ti].push(placeMatrix(x, y, z, rng() * 6.283, s, 0.06, rng));
+    const m = placeMatrix(x, y, z, rng() * 6.283, s, 0.06, rng);
+    const k = speciesAt(x, z, slot, look());
+    // scans are 3-5 m and use the layout scale; procedural species are authored in metres
+    if (k !== OAK_A && k !== OAK_B) {
+      const f = (0.8 + look() * 0.55) / s;
+      m.scale(new V3(f, f * (0.9 + look() * 0.25), f));
+    }
+    perKind[k].push(m);
+    tints[k].push(leafTint(look, false));
     spacing.add(x, z);
     if (Math.abs(x) < PLAY_HALF + 3 && Math.abs(z) < PLAY_HALF + 3)
-      ctx.collision.addCircle(x, z, t.type.trunkR * s);
+      ctx.collision.addCircle(x, z, SLOTS[slot].trunkR * s);
   };
   // village zone: sparse groves
   let placed = 0;
@@ -520,60 +574,199 @@ export async function buildScatter(
   }
   report.forestTrees = String(fp);
 
-  const triCount = (m: Model): number =>
-    m.parts.reduce(
-      (a, p) =>
-        a +
-        (p.geometry.index
-          ? p.geometry.index.count
-          : p.geometry.getAttribute("position").count) /
-          3,
-      0,
-    );
-  trees.forEach((t, i) => {
-    const total = perType[i].length;
+  kinds.forEach((k, i) => {
+    const total = perKind[i].length;
     if (!total) return;
-    const t0 = Math.max(1, triCount(t.lod0));
-    const t1 = Math.max(1, triCount(t.lod1));
-    // keep the tree triangle budget bounded whatever the assets weigh
-    const cap0 = Math.max(
-      2,
-      Math.min(SCATTER.treeLod0Cap, Math.floor(SCATTER.lod0TriBudget / 4 / t0)),
+    report[k.name] = `x${total}`;
+    const f = new LodField(
+      [
+        {
+          max: SCATTER.treeLod0,
+          cap: k.cap0,
+          parts: k.lod0,
+          cast: true,
+          solid: true,
+        },
+        {
+          max: SCATTER.treeLod1,
+          cap: k.cap1,
+          parts: k.lod1,
+          cast: false,
+          solid: true,
+        },
+        { max: 1e5, cap: 1e9, parts: [k.far.part], cast: false },
+      ],
+      total,
+      group,
+      solid,
+      "tree_" + k.name,
     );
-    const cap1 = Math.max(
-      8,
-      Math.min(400, Math.floor(SCATTER.lod1TriBudget / 4 / t1)),
-    );
-    report[t.type.id] +=
-      ` tris ${Math.round(t0)}/${Math.round(t1)} caps ${cap0}/${cap1}`;
-    const defs: LevelDef[] = [
-      {
-        max: SCATTER.treeLod0,
-        cap: cap0,
-        parts: t.lod0.parts,
-        cast: true,
-        solid: true,
-      },
-      {
-        max: SCATTER.treeLod1,
-        cap: cap1,
-        parts: t.lod1.parts,
-        cast: false,
-        solid: true,
-      },
-    ];
-    if (t.bb) defs.push({ max: 1e5, cap: 1e9, parts: [t.bb], cast: false });
-    else {
-      // no billboard yet: very cheap procedural silhouette for the far forest
-      const far = fallbackTree(mats, TREE_TYPES.indexOf(t.type), 1);
-      for (const p of far.parts)
-        p.material = (p.material as THREE.Material).clone();
-      defs.push({ max: 1e5, cap: 1e9, parts: far.parts, cast: false });
-    }
-    const f = new LodField(defs, total, group, solid, "tree_" + t.type.id);
-    f.setInstances(perType[i]);
+    f.setInstances(perKind[i], tints[i]);
     fields.push(f);
   });
+
+  /* ---------- understorey and backdrop (close the gaps under the canopy) ---------- */
+  const back = mulberry32(9001);
+  const addBush = (x: number, z: number, s: number) => {
+    if (ctx.terrain.waterAt(x, z) !== null) return;
+    bushes.push(
+      placeMatrix(
+        x,
+        ctx.terrain.heightAt(x, z) - 0.15,
+        z,
+        back() * 6.283,
+        s,
+        0.08,
+        back,
+      ),
+    );
+    bushTints.push(leafTint(back, false));
+  };
+  for (let a = 0; a < 40000 && bushes.length < SCATTER.forestBushes; a++) {
+    const x = (back() - 0.5) * 2 * (MAP_HALF - 3);
+    const z = (back() - 0.5) * 2 * (MAP_HALF - 3);
+    if (Math.max(Math.abs(x), Math.abs(z)) < FOREST_INNER - 14) continue;
+    if (blocked(ctx, x, z, 3, 8, 4)) continue;
+    addBush(x, z, 0.6 + back() * 0.9);
+  }
+  {
+    const f = new LodField(
+      [
+        { max: 40, cap: bush.cap0, parts: bush.lod0, cast: false },
+        { max: 75, cap: bush.cap1, parts: bush.lod1, cast: false },
+        { max: 1e5, cap: 1e9, parts: [bush.far.part], cast: false },
+      ],
+      bushes.length,
+      group,
+      solid,
+      "bush",
+    );
+    f.setInstances(bushes, bushTints);
+    fields.push(f);
+  }
+  const ring = (
+    k: Kind,
+    count: number,
+    from: number,
+    scale: () => number,
+    name: string,
+  ) => {
+    const im = new THREE.InstancedMesh(
+      k.far.part.geometry,
+      k.far.part.material,
+      count,
+    );
+    let n = 0;
+    for (let a = 0; a < count * 12 && n < count; a++) {
+      const x = (back() - 0.5) * 2 * (MAP_HALF - 1);
+      const z = (back() - 0.5) * 2 * (MAP_HALF - 1);
+      if (Math.max(Math.abs(x), Math.abs(z)) < from) continue;
+      if (blocked(ctx, x, z, 3, 8, 4)) continue;
+      im.setMatrixAt(
+        n,
+        placeMatrix(x, ctx.terrain.heightAt(x, z) - 0.3, z, 0, scale()),
+      );
+      im.setColorAt(n, leafTint(back, true));
+      n++;
+    }
+    im.count = n;
+    im.frustumCulled = false;
+    im.name = name;
+    group.add(im);
+  };
+  // behind the walkable area only, so nothing here can be walked through
+  const outer = PLAY_HALF + 3;
+  // two silhouettes are enough at this range and keep the draw calls down
+  for (const [i, share] of [
+    [BEECH, 0.55],
+    [SPRUCE, 0.45],
+  ])
+    ring(
+      kinds[i],
+      Math.round(SCATTER.backdropTrees * share),
+      outer,
+      () => 0.8 + back() * 0.7,
+      "backdrop_" + kinds[i].name,
+    );
+  ring(
+    bush,
+    SCATTER.backdropBushes,
+    PLAY_HALF - 6,
+    () => 1 + back() * 1.3,
+    "backdrop_bush",
+  );
+
+  /* ---------- pebbles along path edges, the square and the shore ---------- */
+  {
+    const geo = new THREE.IcosahedronGeometry(1, 0);
+    geo.scale(1, 0.5, 0.8);
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 1,
+      specularIntensity: 0.15,
+      flatShading: true,
+    });
+    const list: THREE.Matrix4[] = [];
+    const cols: THREE.Color[] = [];
+    const add = (x: number, z: number) => {
+      if (ctx.terrain.waterAt(x, z) !== null || nearHouse(x, z, 0)) return;
+      const s = 0.018 + back() ** 3 * 0.075;
+      list.push(
+        placeMatrix(
+          x,
+          ctx.terrain.heightAt(x, z) + s * 0.12,
+          z,
+          back() * 6.283,
+          s,
+          0.5,
+          back,
+        ),
+      );
+      const v = 0.11 + back() * 0.17;
+      cols.push(new THREE.Color(v * 1.2, v, v * 0.72));
+    };
+    for (let a = 0; a < 20000 && list.length < SCATTER.pebbles * 0.65; a++) {
+      const seg = PATH_SEGS[Math.floor(back() * PATH_SEGS.length)];
+      const t = back();
+      const dx = seg.bx - seg.ax;
+      const dz = seg.bz - seg.az;
+      const len = Math.hypot(dx, dz);
+      const off =
+        (back() < 0.5 ? -1 : 1) * (seg.hw + (back() - 0.6) * (back() * 1.4));
+      const x = seg.ax + dx * t - (dz / len) * off;
+      const z = seg.az + dz * t + (dx / len) * off;
+      if (Math.max(Math.abs(x), Math.abs(z)) < 90) add(x, z);
+    }
+    for (let i = 0; i < SCATTER.pebbles * 0.2; i++) {
+      const a = back() * Math.PI * 2;
+      const r = SQUARE.r + 1 - back() ** 2 * 7;
+      add(SQUARE.x + Math.cos(a) * r, SQUARE.z + Math.sin(a) * r);
+    }
+    for (let i = 0; i < SCATTER.pebbles * 0.25; i++) {
+      const p = pondPoint(back() * Math.PI * 2, 0.95 + back() * 0.4, {
+        x: 0,
+        z: 0,
+      });
+      add(p.x, p.z);
+    }
+    const f = new LodField(
+      [
+        {
+          max: 34,
+          cap: 1e9,
+          parts: [{ geometry: geo, material: mat }],
+          cast: false,
+        },
+      ],
+      list.length,
+      group,
+      solid,
+      "pebble",
+    );
+    f.setInstances(list, cols);
+    fields.push(f);
+  }
 
   /* ---------- shrubs ---------- */
   const shrubIds = ["shrub_01", "shrub_02", "shrub_03", "shrub_04"];
@@ -715,14 +908,19 @@ export async function buildScatter(
     },
   ];
   for (const rd of rockDefs) {
-    const m = await getModel(ctx, rd.id, mats);
+    // the mossy rock set was processed into one file per rock
+    const file = rd.id === "rock_moss_set_01" ? "rock_moss_01" : rd.id;
+    const m = await getModel(ctx, file, mats);
     if (!m) {
       report[rd.id] = "MISSING";
       continue;
     }
     report[rd.id] = m.fallback ? "FALLBACK" : "model";
     const list: THREE.Matrix4[] = [];
-    const place = (x: number, z: number, s: number) => {
+    // the per-rock files are not normalised: bring them to shin height
+    const fit = rd.id === "rock_moss_set_01" ? Math.min(1, 0.45 / m.height) : 1;
+    const place = (x: number, z: number, size: number) => {
+      const s = size * fit;
       list.push(
         placeMatrix(
           x,
@@ -831,6 +1029,8 @@ const CELL = 16;
 
 interface CoverType {
   id: string;
+  /** only grows as a ragged fringe along paths, the square and the shore */
+  edge?: boolean;
   density: number;
   cap: number;
   scale: [number, number];
@@ -850,12 +1050,29 @@ async function buildCover(
     { id: "dandelion_01", density: 0.028, cap: 600, scale: [0.8, 1.3] },
     { id: "celandine_01", density: 0.02, cap: 500, scale: [0.8, 1.3] },
     { id: "nettle_plant", density: 0.012, cap: 300, scale: [0.8, 1.3] },
+    {
+      id: "grass_medium_02b",
+      density: 1.6,
+      cap: 2000,
+      scale: [0.5, 1.2],
+      edge: true,
+    },
   ];
   const types: CoverType[] = [];
   for (const d of defs) {
     const model = await loadModelFile(ctx, d.id);
     report[d.id] = model ? "model" : "MISSING (skipped)";
     if (!model) continue;
+    // warmer and lighter than the scans, lit as soft foliage so no blade turns black
+    for (const p of model.parts) {
+      const src = p.material as THREE.MeshStandardMaterial;
+      if (src.map)
+        p.material = foliageMaterial(
+          src.map,
+          new THREE.Color(1.7, 1.55, 0.8),
+          false,
+        );
+    }
     const mesh: THREE.InstancedMesh[] = [];
     for (const p of model.parts) {
       const im = new THREE.InstancedMesh(p.geometry, p.material, d.cap);
@@ -891,11 +1108,22 @@ async function buildCover(
         if (Math.abs(x) > PLAY_HALF + 15 || Math.abs(z) > PLAY_HALF + 15)
           continue;
         if (ctx.terrain.waterAt(x, z) !== null) continue;
-        if (distPath(x, z) < 0.4) continue;
-        if (Math.hypot(x, z) < SQUARE.r * 0.9) continue;
+        if (t.edge) {
+          const dp = distPath(x, z);
+          const ds = Math.hypot(x - SQUARE.x, z - SQUARE.z) - SQUARE.r;
+          const q = pondQ(x, z);
+          const fringe =
+            (dp > -0.25 && dp < 0.7 && ds > 0.3) ||
+            (ds > 0.2 && ds < 1.8 && dp > -0.1) ||
+            (q > 1.2 && q < 1.5 && dp > 0);
+          if (!fringe) continue;
+        } else {
+          if (distPath(x, z) < 0.4) continue;
+          if (Math.hypot(x, z) < SQUARE.r * 0.9) continue;
+          if (inPondArea(x, z, 0.5)) continue;
+        }
         if (nearHouse(x, z, -0.5)) continue;
         if (inRect(x, z, CROP_FIELD, 0)) continue;
-        if (inPondArea(x, z, 0.5)) continue;
         const s = t.scale[0] + r() * (t.scale[1] - t.scale[0]);
         const q = new THREE.Quaternion().setFromAxisAngle(
           new V3(0, 1, 0),
