@@ -15,11 +15,11 @@ export interface EnvironmentSystem extends System {
 /** Tuning knobs (linear-light colours). Edit here to change the look. */
 export const ENV_TUNING = {
   /** Tone-mapping exposure: day, golden hour, night. */
-  exposureDay: 1.0,
-  exposureGold: 0.92,
+  exposureDay: 0.55,
+  exposureGold: 0.55,
   exposureNight: 2.1,
   /** Sun / moon light intensity (three physical units). */
-  sunIntensity: 3.4,
+  sunIntensity: 4.5,
   moonIntensity: 1.25,
   /** FogExp2 density: clear day, golden hour, night. */
   fogDay: 0.0016,
@@ -82,6 +82,7 @@ export async function createEnvironment(
   // ---- fog / background ---------------------------------------------------------------
   const fogColor = FOG_DAY.clone();
   const fog = new THREE.FogExp2(fogColor, T.fogDay);
+  fog.color = fogColor; // FogExp2 copies its colour argument; share the live one instead
   scene.fog = fog;
   scene.background = fogColor; // never visible through the sky box, but avoids black flashes
 
