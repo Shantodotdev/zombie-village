@@ -54,6 +54,11 @@ export async function createCows(ctx: GameContext): Promise<System> {
       if (s.isMeshStandardMaterial) {
         s.roughness = 0.88;
         s.metalness = 0;
+        s.emissive.setRGB(0, 0, 0);
+        // the stylised palette is very saturated: pull it toward a real brown/white hide
+        const hsl = { h: 0, s: 0, l: 0 };
+        s.color.getHSL(hsl);
+        s.color.setHSL(hsl.h, hsl.s * 0.55, hsl.l * 0.8);
       }
     }
   });

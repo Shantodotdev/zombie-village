@@ -382,6 +382,9 @@ async function loadBillboard(
       side: THREE.DoubleSide,
       roughness: 1,
       metalness: 0,
+      // up-facing normals catch the full sky light; darken so far trees match the 3D ones
+      color: 0x8a8f86,
+      envMapIntensity: 0.35,
     });
     return { geometry: geo, material: mat };
   } catch {
