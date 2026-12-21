@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import type { GameContext } from "../../core/types";
 import { GARDENS, PASTURE } from "../layout";
-import { hash2, MeshBuilder, mulberry32, toMesh, type Mats } from "./util";
+import { houseMats } from "./houseMats";
+import { HouseMesh } from "./houseMesh";
+import { hash2, mulberry32, type Mats } from "./util";
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
@@ -24,11 +26,14 @@ interface RunOpts {
   gapSeg?: number;
 }
 
+const TONES = [0x615446, 0x564939, 0x6b5e4e, 0x4d4134, 0x736755];
+const pickTone = (r: () => number) => TONES[Math.floor(r() * 4.999)];
+
 class FenceBuilder {
   posts = new Map<string, Post>();
   constructor(
     private ctx: GameContext,
-    private b: MeshBuilder,
+    private b: HouseMesh,
   ) {}
 
   key(x: number, z: number): string {
@@ -61,25 +66,26 @@ class FenceBuilder {
     const r = mulberry32(
       Math.floor(hash2(Math.round(p.x * 7), Math.round(p.z * 7), 3) * 1e9),
     );
-    b.setColor(0x9b8d7a, 0.18, r);
-    const hw = p.w / 2;
-    const cs = Math.cos(p.rot);
-    const sn = Math.sin(p.rot);
-    const ring = (y: number, ox: number, oz: number, s: number) =>
-      [
-        [-1, -1],
-        [1, -1],
-        [1, 1],
-        [-1, 1],
-      ].map(([a, c]) => {
-        const lx = a * hw * s;
-        const lz = c * hw * s;
-        return V(p.x + ox + lx * cs + lz * sn, y, p.z + oz - lx * sn + lz * cs);
-      });
-    const bot = p.y - 0.4;
-    const top = p.y + p.h;
-    b.prism(ring(bot, 0, 0, 1.1), ring(top - 0.08, p.lx, p.lz, 1));
-    b.prism(ring(top - 0.08, p.lx, p.lz, 1), ring(top, p.lx, p.lz, 0.72));
+    // cleft oak post, weathered silver, its top cut to shed the rain
+    b.tint(pickTone(r), 0.12, r);
+    b.ax = [2, 0.15 + r() * 0.5, 0];
+    const dir = V(Math.cos(p.rot), 0, -Math.sin(p.rot));
+    const o = { up: dir, rng: r, chamfer: p.w * 0.2, foot: p.y - 0.05 };
+    const neck = p.y + p.h - 0.09;
+    b.beam(
+      V(p.x - p.lx * 0.3, p.y - 0.4, p.z - p.lz * 0.3),
+      V(p.x + p.lx, neck, p.z + p.lz),
+      p.w,
+      p.w,
+      { ...o, wob: p.w * 0.12, seg: 2, caps: false },
+    );
+    b.beam(
+      V(p.x + p.lx, neck - 0.01, p.z + p.lz),
+      V(p.x + p.lx * 1.3, p.y + p.h, p.z + p.lz * 1.3),
+      p.w * 1.01,
+      p.w * 1.01,
+      { ...o, taper: 0.55 },
+    );
   }
 
   run(ax: number, az: number, bx: number, bz: number, o: RunOpts): void {
@@ -106,8 +112,9 @@ class FenceBuilder {
       const nx = (-dz / l) * side;
       const nz = (dx / l) * side;
       for (const rh of o.rails) {
-        b.setColor(0x95866f, 0.2, rr);
-        const sag = (rr() - 0.5) * 0.04;
+        b.tint(pickTone(rr), 0.14, rr);
+        b.ax = [2, 0.15 + rr() * 0.5, 0];
+        const sag = (rr() - 0.5) * 0.06;
         b.beam(
           V(
             A.x + nx + A.lx * (rh / A.h),
@@ -119,8 +126,16 @@ class FenceBuilder {
             B.y + rh + sag,
             B.z + nz + B.lz * (rh / B.h),
           ),
-          0.075,
-          0.13,
+          0.055 + rr() * 0.03,
+          0.1 + rr() * 0.045,
+          {
+            rng: rr,
+            wob: 0.03,
+            seg: 2,
+            taper: 0.75 + rr() * 0.5,
+            chamfer: 0.02,
+            foot: Math.min(A.y, B.y),
+          },
         );
       }
       this.ctx.collision.addBox(
@@ -132,6 +147,7 @@ class FenceBuilder {
         1.15,
       );
     }
+    b.endPart();
   }
 }
 
@@ -141,13 +157,13 @@ export async function buildFences(
 ): Promise<THREE.Group> {
   const group = new THREE.Group();
   group.name = "fences";
+  const wood = houseMats(mats).timber;
   const { x0, x1, z0, z1, gateZ, gateWidth } = PASTURE;
   const gz0 = gateZ - gateWidth / 2;
   const gz1 = gateZ + gateWidth / 2;
 
   // ---- pasture ----
-  const pb = new MeshBuilder();
-  pb.tile = 1.4;
+  const pb = new HouseMesh();
   const fb = new FenceBuilder(ctx, pb);
   const opts: RunOpts = { postH: 1.25, rails: [0.4, 0.78, 1.12], spacing: 2.5 };
   // gate posts first (heavier)
@@ -159,19 +175,21 @@ export async function buildFences(
   fb.run(x1, z1, x1, z0, opts);
   fb.run(x1, z0, x0, z0, opts);
   for (const p of fb.posts.values()) fb.emitPost(p);
-  // gate-post cap stones and hinges
-  pb.setColor(0x4a4540);
-  for (const g of [gpA, gpB]) pb.box(g.x, g.y + 1.62, g.z, 0.34, 0.08, 0.34);
-  const pm = toMesh(pb, mats.planks);
+  // weathered caps on the gate posts
+  pb.tint(0x5b4d3e);
+  pb.ax = [2, 0.6, 0];
+  for (const g of [gpA, gpB])
+    pb.bar(g.x + g.lx, g.y + 1.62, g.z + g.lz, 0.36, 0.06, 0.34);
+  const pm = pb.mesh(wood);
   if (pm) {
+    pm.castShadow = pm.receiveShadow = true;
     pm.name = "fence_pasture";
     group.add(pm);
     ctx.solidMeshes.push(pm);
   }
 
   // ---- open gate (hinged on the south gate post, swung into the pasture) ----
-  const gb = new MeshBuilder();
-  gb.tile = 1.4;
+  const gb = new HouseMesh();
   const hx = x0 + 0.05;
   const hz = gz1 - 0.15;
   const ang = -0.3; // swing angle: leaf points mostly east, slightly north
@@ -184,19 +202,25 @@ export async function buildFences(
   const ey = ctx.terrain.heightAt(ex, ez);
   const gr = mulberry32(31);
   for (const rh of [0.2, 0.55, 0.9, 1.25]) {
-    gb.setColor(0xa08a68, 0.12, gr);
-    gb.beam(V(hx, hy + rh, hz), V(ex, ey + rh, ez), 0.07, 0.14);
+    gb.tint(0x75644f, 0.12, gr);
+    gb.ax = [1, 0.6, 0];
+    gb.beam(V(hx, hy + rh, hz), V(ex, ey + rh, ez), 0.05, 0.12, {
+      rng: gr,
+      wob: 0.01,
+    });
   }
   for (const t of [0.02, 0.5, 0.98]) {
     const sx = hx + dxg * glen * t;
     const sz = hz + dzg * glen * t;
     const sy = ctx.terrain.heightAt(sx, sz);
-    gb.setColor(0x9a8462, 0.1, gr);
-    gb.beam(V(sx, sy + 0.1, sz), V(sx, sy + 1.33, sz), 0.1, 0.12);
+    gb.tint(0x75644f, 0.1, gr);
+    gb.ax = [1, 0.6, 0];
+    gb.beam(V(sx, sy + 0.1, sz), V(sx, sy + 1.33, sz), 0.09, 0.1, { rng: gr });
   }
-  gb.beam(V(hx, hy + 0.2, hz), V(ex, ey + 1.25, ez), 0.07, 0.1);
-  const gm = toMesh(gb, mats.door);
+  gb.beam(V(hx, hy + 0.2, hz), V(ex, ey + 1.25, ez), 0.05, 0.1, { rng: gr });
+  const gm = gb.mesh(wood);
   if (gm) {
+    gm.castShadow = gm.receiveShadow = true;
     gm.name = "fence_gate";
     group.add(gm);
     ctx.solidMeshes.push(gm);
@@ -211,8 +235,7 @@ export async function buildFences(
   );
 
   // ---- gardens ----
-  const gdb = new MeshBuilder();
-  gdb.tile = 1.4;
+  const gdb = new HouseMesh();
   const fg = new FenceBuilder(ctx, gdb);
   const go: RunOpts = { postH: 0.95, rails: [0.35, 0.75], spacing: 2.2 };
   for (const g of GARDENS) {
@@ -239,8 +262,9 @@ export async function buildFences(
     });
   }
   for (const p of fg.posts.values()) fg.emitPost(p);
-  const gdm = toMesh(gdb, mats.planks);
+  const gdm = gdb.mesh(wood);
   if (gdm) {
+    gdm.castShadow = gdm.receiveShadow = true;
     gdm.name = "fence_gardens";
     group.add(gdm);
     ctx.solidMeshes.push(gdm);

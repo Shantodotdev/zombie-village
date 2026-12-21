@@ -790,8 +790,8 @@ body {
   inset: -4rem -7rem -2.6rem;
   background: radial-gradient(
     ellipse closest-side,
-    rgba(5, 4, 3, 0.3),
-    rgba(5, 4, 3, 0.14) 50%,
+    rgba(5, 4, 3, 0.17),
+    rgba(5, 4, 3, 0.07) 50%,
     transparent
   );
 }
