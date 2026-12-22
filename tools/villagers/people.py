@@ -64,4 +64,15 @@ PEOPLE = {
         hair="tousled", beard=None, brow=0.9,
         look=dict(skin=(206, 158, 128), tan=0.45, red=0.8, wrinkle=0.0, freckle=0.35, iris=(86, 66, 44), hair=(58, 42, 32), grey=0.0, beardgrey=0,
                   lips=(178, 102, 90), shadow=0.04, shirt=(124, 122, 92), trousers=(98, 82, 64), boots=(88, 62, 42), hands=0.7)),
+    "iris": dict(  # flower gatherer and lamplighter, about 25; built by iris.py, painted by iris_paint.py
+        own=True, seed=71, gender=0.0, age=0.47, muscle=0.44, weight=0.42, height=0.555, prop=1.0, race=dict(asian=0.12, caucasian=0.88, african=0.0), cup=0.45,
+        targets={**both("eyes/eye-scale-incr", 0.60), "nose/nose-scale-horiz-decr": 0.32, "nose/nose-volume-decr": 0.25, "nose/nose-point-up": 0.2, "nose/nose-point-width-decr": 0.12, "nose/nose-width1-decr": 0.2, "nose/nose-hump-decr": 0.35,
+                 "nose/nose-scale-depth-decr": 0.35, "nose/nose-scale-vert-decr": 0.15, "nose/nose-flaring-decr": 0.3, "mouth/mouth-lowerlip-volume-incr": 0.12, "mouth/mouth-upperlip-volume-incr": 0.15, "mouth/mouth-cupidsbow-incr": 0.2,
+                 "chin/chin-width-decr": 0.55, "chin/chin-jaw-drop-decr": 0.45, "chin/chin-triangle": 0.42, "chin/chin-height-decr": 0.1, "head/head-oval": 0.95, "head/head-scale-horiz-decr": 0.75, "head/head-scale-vert-decr": 0.1, **both("cheek/cheek-bones-incr", 0.3), **both("cheek/cheek-volume-decr", 0.22),
+                 "eyebrows/eyebrows-trans-backward": 0.45, "forehead/forehead-nubian-incr": 0.15, "neck/neck-scale-horiz-decr": 0.35, "neck/neck-scale-depth-decr": 0.2, **both("ears/ear-scale-decr", 0.3), **both("ears/ear-wing-decr", 0.4),
+                 X + "mouth-corner-puller": 0.42, "mouth/mouth-angles-up": 0.28, X + "mouth-open": -0.12, X + "eye-left-closure": 0.02, X + "eye-right-closure": 0.035, "asym/asym-brown-1-l": 0.12, "asym/asym-mouth-1-r": 0.12, "asym/asym-jaw-1-l": 0.1,
+                 "torso/torso-scale-horiz-decr": 0.35, **both("hands/hand-scale-decr", 0.4)},
+        shirt=dict(sleeve=1.62, roll=False, puff=0.017), vest="bodice", trousers=False, skirt=0.10, boots=0.10, belt=True, collar=False, hair="braid", beard=None, brow=0.7,
+        look=dict(skin=(222, 178, 154), tan=0.2, red=0.9, wrinkle=0.0, freckle=0.62, iris=(104, 106, 78), hair=(92, 52, 35), grey=0.0, beardgrey=0, lips=(188, 92, 88), shadow=0,
+                  shirt=(218, 208, 186), vest=(110, 118, 96), skirt=(94, 106, 118), shawl=(172, 112, 106), boots=(88, 58, 38), stocking=(196, 186, 166), hands=0.25)),
 }

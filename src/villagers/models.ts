@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { GameContext } from "../core/types";
 import { buildRagdollRig, type RagdollRig } from "../physics/ragdoll";
+import { irisLook, irisTools } from "./iris";
 import type { Act, Tool } from "./roster";
 
 export interface Body {
@@ -25,6 +26,10 @@ const FALLBACK: Partial<Record<Act, Act>> = {
   pet: "idle",
   hit: "idle",
   run: "walk",
+  pick: "work",
+  bind: "sit",
+  lay: "cower",
+  light: "wave",
 };
 
 /** Measured per person: ground speed of the walk and run clips, and how a tool sits in hand_r. */
@@ -48,6 +53,12 @@ const FIT: Record<
     run: 4.05,
     grip: [-0.0262, 0.0806, 0.0185],
     turn: [0.2192, -0.2674, -0.6341, 0.6916],
+  },
+  iris: {
+    walk: 1.29,
+    run: 3.94,
+    grip: [-0.0255, 0.0762, 0.0191],
+    turn: [0.2135, -0.2636, -0.6362, 0.693],
   },
   marta: {
     walk: 1.23,
@@ -124,10 +135,16 @@ export async function loadBody(ctx: GameContext, id: string): Promise<Body> {
     side: THREE.DoubleSide,
     envMapIntensity: 0.6,
   });
+  const hair = id === "iris" ? await irisLook(ctx, skin, cloth) : cloth;
   const source = clone(gl.scene);
   source.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (m.isMesh) m.material = m.name.includes("cloth") ? cloth : skin;
+    if (m.isMesh)
+      m.material = m.name.includes("cloth")
+        ? cloth
+        : m.name.includes("hair")
+          ? hair
+          : skin;
   });
   return finish(source, gl.animations, FIT[id]);
 }
@@ -176,6 +193,11 @@ export async function loadTools(
     }
   } catch (err) {
     console.warn("[villagers] no tools", err);
+  }
+  try {
+    Object.assign(out, await irisTools(ctx));
+  } catch (err) {
+    console.warn("[villagers] Owalis has nothing to carry", err);
   }
   return out;
 }

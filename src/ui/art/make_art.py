@@ -494,7 +494,7 @@ def air():
 # ------------------------------------------------------------------ the villagers
 @art
 def folk():
-    """Six busts told apart by what they carry; rows: bone, tallow (still out), blood (attacked)."""
+    """Seven busts told apart by what they carry; rows: bone, tallow (still out), blood (attacked)."""
     S = 320
 
     def bust(extra=None, cutter=None, head=(112, 78, 208, 200)):
@@ -539,6 +539,34 @@ def folk():
             d.line((x, 226, x, 262), fill=255, width=7)
             d.polygon([(x - 25, 262), (x + 25, 262), (x + 19, 312), (x - 19, 312)], fill=255)
 
+    def lamplighter(d):
+        # loose hair, a plait over the shoulder, a wreath of flowers, a lantern on its pole
+        d.ellipse((106, 60, 214, 198), fill=255)
+        for i, (x, y) in enumerate(((116, 178), (108, 202), (113, 226), (107, 250), (111, 272))):
+            r = 17 - i * 1.6
+            d.ellipse((x - r, y - r, x + r, y + r), fill=255)
+        for i in range(7):
+            t = math.radians(-160 + i * 23.4)
+            x, y, r = 160 + 62 * math.cos(t), 104 + 50 * math.sin(t), 14 if i % 2 else 17
+            for k in range(5):
+                q = t + k * math.tau / 5
+                d.ellipse((x + math.cos(q) * r * 0.7 - r * 0.55, y + math.sin(q) * r * 0.7 - r * 0.55, x + math.cos(q) * r * 0.7 + r * 0.55, y + math.sin(q) * r * 0.7 + r * 0.55), fill=255)
+        d.arc((254, 128, 294, 172), 180, 360, fill=255, width=8)
+        d.polygon([(250, 166), (274, 146), (298, 166)], fill=255)
+        d.rectangle((252, 164, 296, 226), fill=255)
+        d.rectangle((246, 222, 302, 236), fill=255)
+        d.line((274, 232, 274, 316), fill=255, width=13)
+
+    def wreathed(c):
+        c.arc((108, 62, 212, 180), 196, 344, fill=255, width=8)
+        for i in range(7):
+            t = math.radians(-160 + i * 23.4)
+            x, y = 160 + 62 * math.cos(t), 104 + 50 * math.sin(t)
+            c.ellipse((x - 5, y - 5, x + 5, y + 5), fill=255)
+        for y in (194, 218, 242, 264):
+            c.line((92, y - 5, 110, y + 4, 127, y - 5), fill=255, width=6)
+        c.ellipse((263, 178, 285, 214), fill=255)
+
     def line(*pts, w=9):
         return lambda c: c.line(pts, fill=255, width=w)
 
@@ -549,6 +577,7 @@ def folk():
         bust(cowherd, line((94, 126), (160, 119), (252, 127))),
         bust(woodcutter, line((104, 146), (134, 160), (160, 152), (186, 160), (216, 146))),
         bust(carrier, line((74, 236), (160, 222), (246, 236))),
+        bust(lamplighter, wreathed),
     ]
     rows = []
     for color, dark in (
@@ -557,7 +586,7 @@ def folk():
         (np.array([1.0, 0.36, 0.24], np.float32), np.array([0.72, 0.10, 0.06], np.float32)),
     ):
         rows.append(np.concatenate([printed(m, 601 + i, 1.5, color=color, dark=dark, halo=9, halo_a=0.9, rough=0.35, chips=0.28) for i, m in enumerate(figs)], 1))
-    save(np.concatenate(rows, 0), OUT + "folk.webp", (672, 336), 90)
+    save(np.concatenate(rows, 0), OUT + "folk.webp", (784, 336), 90)
     im, d = canvas(S, 150)
     d.line((16, 134, 160, 24), fill=255, width=17)
     d.line((160, 24, 304, 134), fill=255, width=17)

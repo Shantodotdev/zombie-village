@@ -1,6 +1,6 @@
 # Village of the Dead
 
-A first-person survival game in the browser. Six villagers live here. By day they work; at night the dead come for them. How many are still alive at dawn is your score.
+A first-person survival game in the browser. Seven villagers live here. By day they work; at night the dead come for them. How many are still alive at dawn is your score.
 
 ## Start
 
@@ -21,7 +21,7 @@ Double-click `play.sh` (or run it in a terminal). It starts the game and opens i
 
 ## A day and a night
 
-- The day lasts 3 minutes. Collect arrows, learn the paths, visit Tomas (arrows) and Marta (treats wounds). Each helps once by day and once by night.
+- The day lasts 3 minutes. Collect arrows, learn the paths, visit Tomas (arrows) and Marta (treats wounds). Each helps once by day and once by night. Owalis, who gathers flowers and tends the lamps, gives you a flower charm once a day; it slowly mends your wounds until dawn.
 - The evening bell sends everyone home. One person always stays out too long: find them, press E, and walk them back.
 - The night lasts 8 minutes. The dead attack homes that have people in them. Pull them away with an arrow, clear the doorstep, then mend the door with E. Once a door breaks, whoever is inside has only seconds.
 - The fire in the square lights five arrows at a time. Burning zombies set others alight. Water puts them out.

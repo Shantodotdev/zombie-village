@@ -1,3 +1,4 @@
+import type { Body as Solid } from "../core/crowd";
 import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { GameContext } from "../core/types";
@@ -7,6 +8,7 @@ import type { Ragdoll } from "../physics/ragdoll";
 import type { Prey } from "../zombies/prey";
 import { sfx } from "../player/audio";
 import { fitTool, type Body } from "./models";
+import { carry } from "./iris";
 import type { Act, Person, Spot, Tool } from "./roster";
 
 export const LIFE = {
@@ -44,10 +46,25 @@ export interface World {
   threat(x: number, z: number, r: number): THREE.Vector3 | null;
   /** Nearest home that still has a door, the own one first. */
   refuge(v: Villager): HouseDoor | null;
+  /** Late in the day: time to be near the square. */
+  late: boolean;
+  /** Where flowers are laid today instead of at `s`. */
+  mourn(s: Spot): Spot;
+  /** Something has been laid down there. */
+  leave(s: Spot): void;
+  /** That spot's lamp has been seen to. */
+  tended(s: Spot): void;
   died(v: Villager): void;
 }
 
+/** Down on one knee: getting there and up again takes a moment. */
+const KNEELING = new Set<string | null>(["pick", "lay"]);
+
+/** Too busy to wave: these only look up. */
+const BUSY_HANDS = new Set<Act>(["pick", "lay", "bind", "light"]);
+
 const _way = { x: 0, z: 0 };
+const _dir = { x: 0, z: 0 };
 const _v = new THREE.Vector3();
 const _axis = new THREE.Vector3();
 const _pq = new THREE.Quaternion();
@@ -79,8 +96,13 @@ export class Villager implements Prey {
 
   private model: THREE.Object3D;
   private mixer: THREE.AnimationMixer;
-  private actions = new Map<Act, THREE.AnimationAction>();
-  private cur: Act | null = null;
+  private actions = new Map<string, THREE.AnimationAction>();
+  /** The clip that is playing. */
+  private cur: string | null = null;
+  private holding: Tool | null = null;
+  private hung: ((t: number, moving: number, kneeling: boolean) => void)[] = [];
+  /** What is left of the evening round, null when there is none. */
+  duty: Spot[] | null = null;
   private action: THREE.AnimationAction | null = null;
   private meshes: THREE.Mesh[] = [];
   private tools: Partial<Record<Tool, THREE.Object3D>> = {};
@@ -102,6 +124,7 @@ export class Villager implements Prey {
   private lx = 0;
   private lz = 0;
   private doll: Ragdoll | null = null;
+  private solid: Solid;
 
   constructor(
     readonly who: Person,
@@ -145,16 +168,38 @@ export class Villager implements Prey {
       const index = m.morphTargetDictionary?.blink;
       if (index !== undefined && m.morphTargetInfluences)
         this.lids.push({ influences: m.morphTargetInfluences, index });
+      const smile = m.morphTargetDictionary?.smile;
+      if (smile !== undefined && m.morphTargetInfluences)
+        this.lips.push({ influences: m.morphTargetInfluences, index: smile });
     }
     this.root.visible = false;
     w.ctx.scene.add(this.root);
+    this.solid = w.ctx.crowd.add({
+      kind: "person",
+      at: this.position,
+      radius: LIFE.radius,
+      half: 0,
+      yaw: () => this.yaw,
+      firm: () =>
+        !this.exposed || this.state === "exit"
+          ? 0
+          : this.state === "busy"
+            ? Infinity // keeps its place at work
+            : 1,
+    });
   }
 
   attach(tool: Tool, mesh: THREE.Object3D): void {
     const hand = this.model.getObjectByName("hand_r");
     if (!hand) return;
-    fitTool(this.who.id, mesh);
-    hand.add(mesh);
+    if (tool === "basket" || tool === "wreath" || tool === "lantern") {
+      const hang = carry(this.root, this.model, tool, mesh);
+      if (!hang) return;
+      this.hung.push(hang);
+    } else {
+      fitTool(this.who.id, mesh);
+      hand.add(mesh);
+    }
     mesh.visible = false;
     mesh.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) this.meshes.push(o as THREE.Mesh);
@@ -251,6 +296,7 @@ export class Villager implements Prey {
     this.health = LIFE.health;
     this.door = this.own;
     this.spot = null;
+    this.duty = null;
     this.strays = false;
     this.gift = true;
     this.seated = 0;
@@ -283,6 +329,7 @@ export class Villager implements Prey {
   }
 
   goTo(s: Spot): void {
+    if (s.act === "lay" && s.tool !== "lantern") s = this.w.mourn(s);
     if (s.act === "pet") {
       // the cows roam: set out for the nearest one, roughly (few different routes to keep)
       let bd = 70;
@@ -302,7 +349,22 @@ export class Villager implements Prey {
     this.stuckN = 0;
   }
 
+  /** The bell rings: one more round before going in. */
+  goRound(): void {
+    if (this.state === "exit") return;
+    this.duty = [...(this.who.evening ?? [])];
+    this.onward();
+  }
+
+  private onward(): void {
+    if (!this.duty) return this.goTo(this.pick());
+    const s = this.duty.shift();
+    if (s) this.goTo(s);
+    else this.goHome();
+  }
+
   goHome(run = false): void {
+    this.duty = null;
     if (!this.exposed || this.state === "exit") return;
     const d = this.w.refuge(this);
     if (!d) return;
@@ -353,32 +415,38 @@ export class Villager implements Prey {
   /* -------------------------------------------------------- animation */
 
   private play(act: Act, speed = 1, fade = 0.3): void {
-    if (this.cur === act) {
+    // walking with something on the arm looks different, for those who have such a clip
+    const laden = `${act}_${this.holding}`;
+    const name = this.body.clips.has(laden as Act) ? laden : act;
+    if (this.cur === name) {
       if (this.action) this.action.timeScale = speed;
       return;
     }
-    const clip = this.body.clips.get(act) ?? this.body.clips.get("idle");
+    const clip =
+      this.body.clips.get(name as Act) ?? this.body.clips.get("idle");
     if (!clip) return;
-    let a = this.actions.get(act);
-    if (!a) this.actions.set(act, (a = this.mixer.clipAction(clip)));
-    const once = act === "wave" || act === "hit";
+    let a = this.actions.get(name);
+    if (!a) this.actions.set(name, (a = this.mixer.clipAction(clip)));
+    const once = act === "wave" || act === "hit" || act === "light";
     a.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
     a.clampWhenFinished = once;
     const prev = this.action;
     if (prev !== a) {
       a.reset();
       a.setEffectiveWeight(1);
-      if (!once && act !== "walk" && act !== "run")
+      if (KNEELING.has(act) || KNEELING.has(this.cur)) fade = 0.7;
+      if (!once && act !== "walk" && act !== "run" && !KNEELING.has(act))
         a.time = Math.random() * clip.duration;
       if (prev) a.crossFadeFrom(prev, fade, false);
       a.play();
     }
     a.timeScale = speed;
-    this.cur = act;
+    this.cur = name;
     this.action = a;
   }
 
   private showTool(t: Tool | null): void {
+    this.holding = t;
     for (const k of Object.keys(this.tools) as Tool[])
       this.tools[k]!.visible = k === t;
   }
@@ -427,8 +495,11 @@ export class Villager implements Prey {
       dx += (ax / d) * f - (az / d) * f * 0.7;
       dz += (az / d) * f + (ax / d) * f * 0.7;
     };
-    for (const o of this.w.people)
-      if (o !== this && o.exposed) room(o.position.x, o.position.z, 0.9, 1.2);
+    _dir.x = dx;
+    _dir.z = dz;
+    ctx.crowd.steer(this.solid, _dir, this.cow?.position);
+    dx = _dir.x;
+    dz = _dir.z;
     const P = ctx.player.position;
     room(P.x, P.z, 1, 1.4);
     const l2 = Math.hypot(dx, dz) || 1;
@@ -477,6 +548,7 @@ export class Villager implements Prey {
     this.seated = 0;
     this.t = 0;
     this.greeting = 0;
+    this.done = false;
     this.stay = this.spot!.stay * (0.8 + Math.random() * 0.5);
   }
 
@@ -540,8 +612,11 @@ export class Villager implements Prey {
       case "walk": {
         const s = this.spot!;
         const f = ctx.nav?.flowTo(s.x, s.z);
-        this.showTool(s.tool ?? null);
-        if (this.walk(dt, f, s.x, s.z, this.who.walk, 0.35)) this.arrive();
+        // on her way she has the basket on her arm, whatever she is about to do
+        this.showTool(s.tool === "wreath" ? "basket" : (s.tool ?? null));
+        const v = this.duty ? 1.75 : this.who.walk;
+        if (this.walk(dt, f, s.x, s.z, v, 0.35)) this.arrive();
+        this.greet();
         break;
       }
       case "busy":
@@ -609,6 +684,10 @@ export class Villager implements Prey {
       this.mixer.update(this.skip);
       this.root.updateMatrixWorld(true);
       this.look(this.skip);
+      if (this.hung.length) {
+        const sp = Math.min(1, Math.hypot(this.vx, this.vz) / 1.5);
+        for (const f of this.hung) f(this.w.now, sp, this.cur === "lay");
+      }
       this.skip = 0;
     }
     const cast = this.distToCam < 38;
@@ -620,6 +699,8 @@ export class Villager implements Prey {
   private pick(): Spot {
     const d = this.who.day;
     if (this.strays && this.pastNoon) return this.who.far;
+    // whoever has a round to make stays near the square towards evening
+    if (this.who.evening && this.w.late) return d[0]!;
     return d[this.next++ % d.length]!;
   }
   /** Set by the manager in the afternoon. */
@@ -643,8 +724,10 @@ export class Villager implements Prey {
       p.z = THREE.MathUtils.lerp(s.z, s.seat.z, k);
       p.y = terrain.heightAt(p.x, p.z);
       this.yaw = turn(this.yaw, s.yaw, dt * 4);
-      this.play(leaving || this.seated < 0.35 ? "walk" : "sit", 1, 0.5);
-      if (leaving && this.seated <= 0) this.goTo(this.pick());
+      this.showTool(leaving || this.seated < 0.6 ? null : (s.tool ?? null));
+      this.play(leaving || this.seated < 0.35 ? "walk" : s.act, 1, 0.5);
+      if (!leaving) this.greet();
+      if (leaving && this.seated <= 0) this.onward();
       return;
     }
     if (s.act === "pet" && this.tendCow(dt)) {
@@ -654,7 +737,8 @@ export class Villager implements Prey {
     }
     const near = p.distanceTo(player.position) < 4.5;
     const calm = s.act === "idle" || s.act === "idle2";
-    if (near && !this.greeted) {
+    this.greet();
+    if (near && !this.greeted && !BUSY_HANDS.has(s.act)) {
       this.greeted = true;
       this.greeting = 2.2;
     }
@@ -669,7 +753,36 @@ export class Villager implements Prey {
       this.play(s.act);
       this.toolSound(s.act);
     }
-    if (this.t > this.stay && !(this.strays && s.where)) this.goTo(this.pick());
+    if (s.act === "light" && this.t > 1.1 && !this.done) {
+      this.done = true;
+      this.w.tended(s);
+    }
+    if (this.t > this.stay && !(this.strays && s.where)) {
+      if (s.act === "lay") this.w.leave(s);
+      this.onward();
+    }
+  }
+  /** The lamp has been lit. */
+  private done = false;
+
+  /** A friendly word, once a day, from those who have one. */
+  private greet(): void {
+    const lines = this.who.lines;
+    if (!lines || this.spoke || this.w.night || this.duty) return;
+    if (this.position.distanceTo(this.w.ctx.player.position) > 4) return;
+    this.spoke = true;
+    this.w.ctx.events.emit("notice", {
+      title: this.who.name,
+      text: lines[this.line++ % lines.length]!,
+      tone: "info",
+    });
+  }
+  private spoke = false;
+  private line = Math.floor(Math.random() * 6);
+
+  /** A new day: she greets the player again. */
+  wake(): void {
+    this.spoke = this.greeted = false;
   }
 
   /** Walk up to the flank of the nearest cow and stroke it. False if none is within reach. */
@@ -759,7 +872,10 @@ export class Villager implements Prey {
     let want = 0;
     if (
       this.distToCam < 7 &&
-      (s === "busy" || s === "wait" || s === "follow") &&
+      (s === "busy" ||
+        s === "wait" ||
+        s === "follow" ||
+        (s === "walk" && this.lips.length > 0)) &&
       this.cur !== "chop" &&
       this.cur !== "hoe" &&
       this.cur !== "cower"
@@ -779,12 +895,64 @@ export class Villager implements Prey {
         n.bone.updateMatrixWorld(true);
         n.turned = true;
       }
+    if (this.lips.length) this.lookUp(dt, want !== 0);
     this.blinkT -= dt;
     if (this.blinkT < 0) this.blinkT = 2 + Math.random() * 4;
     const shut =
       this.blinkT < 0.16 ? Math.sin((this.blinkT / 0.16) * Math.PI) : 0;
     for (const m of this.lids) m.influences[m.index] = shut;
   }
+
+  /** Lifts the face from the work in hand towards the player, with a smile. */
+  private lookUp(dt: number, seen: boolean): void {
+    const C = this.w.ctx.camera.position;
+    const head = this.neck[1];
+    if (!head) return;
+    const near = seen && this.distToCam < 5.5;
+    const glad = near && !this.w.night && this.w.now - this.hurtAt > 20;
+    this.joy += ((glad ? 1 : 0) - this.joy) * Math.min(1, dt * 2.2);
+    for (const m of this.lips) m.influences[m.index] = this.joy * 0.75;
+    // where the face points now, up or down
+    head.bone.getWorldQuaternion(_pq);
+    this.ahead ??= new THREE.Vector3(0, 0, 1).applyQuaternion(
+      this.restHead(head.bone).invert(),
+    );
+    _v.copy(this.ahead).applyQuaternion(_pq);
+    const now = Math.asin(THREE.MathUtils.clamp(_v.y, -1, 1));
+    head.bone.getWorldPosition(_v);
+    const to = Math.atan2(
+      C.y - _v.y - 0.08,
+      Math.hypot(C.x - _v.x, C.z - _v.z),
+    );
+    const want = near ? THREE.MathUtils.clamp(to - now, -0.25, 0.85) : 0;
+    this.lift += (want - this.lift) * Math.min(1, dt * 3.2);
+    if (Math.abs(this.lift) < 0.01) return;
+    const a = this.yaw + this.gaze;
+    for (const n of this.neck) {
+      if (!n.turned) n.base.copy(n.bone.quaternion);
+      n.bone.parent!.getWorldQuaternion(_pq).invert();
+      _axis.set(Math.cos(a), 0, -Math.sin(a)).applyQuaternion(_pq);
+      n.bone.quaternion.premultiply(
+        _tq.setFromAxisAngle(_axis, -this.lift * n.share),
+      );
+      n.bone.updateMatrixWorld(true);
+      n.turned = true;
+    }
+  }
+  /** World rotation of the head in the rest pose, for a body that faces +z. */
+  private restHead(bone: THREE.Object3D): THREE.Quaternion {
+    const q = new THREE.Quaternion();
+    for (let o: THREE.Object3D | null = bone; o && o !== this.root;) {
+      const r = this.rest.find((k) => k.o === o);
+      q.premultiply(r ? r.q : o.quaternion);
+      o = o.parent;
+    }
+    return q;
+  }
+  private ahead: THREE.Vector3 | null = null;
+  private joy = 0;
+  private lift = 0;
+  private lips: { influences: number[]; index: number }[] = [];
 
   /** Undo the head turn before the animation is applied again. */
   private unlook(): void {

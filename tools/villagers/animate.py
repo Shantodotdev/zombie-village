@@ -277,10 +277,10 @@ class Stand:
 
 
 yaw0 = {s: (lambda d: -math.pi / 2 - math.atan2(d.y, d.x))(RH[f"ball_{s}"] - RH[f"foot_{s}"]) for s in "lr"}                                                                              # brings a rest foot to point straight ahead
-FEM = NAME in ("marta", "elsa"); HALF = dict(tomas=0.112, marta=0.125, osric=0.120, elsa=0.122, bram=0.135, wren=0.098)[NAME]; SIDE = dict(tomas=0.055, marta=0.085, osric=0.075, elsa=0.085, bram=0.085, wren=0.055)[NAME]
+FEM = NAME in ("marta", "elsa", "iris"); HALF = dict(tomas=0.112, marta=0.125, osric=0.120, elsa=0.122, bram=0.135, wren=0.098, iris=0.115)[NAME]; SIDE = dict(tomas=0.055, marta=0.085, osric=0.075, elsa=0.085, bram=0.085, wren=0.055, iris=0.085)[NAME]
 stand = Stand(HALF, 7 if FEM else 11); SC = tgt_leg / 0.86; HT = RH["head"].z / 1.515; SHO = (RH["upperarm_l"] - RH["upperarm_r"]).length
 # how each of them carries themselves
-STOOP = dict(tomas=3, marta=2, osric=9, elsa=-1, bram=2, wren=1)[NAME]; ARMS = dict(tomas=0, marta=5, osric=3, elsa=6, bram=9, wren=1)[NAME] + (3 if ME["weight"] > 0.55 else 0)
+STOOP = dict(tomas=3, marta=2, osric=9, elsa=-1, bram=2, wren=1, iris=-2)[NAME]; ARMS = dict(tomas=0, marta=5, osric=3, elsa=6, bram=9, wren=1, iris=6)[NAME] + (3 if ME["weight"] > 0.55 else 0)
 
 
 def character(fr, k=1.0):
@@ -426,7 +426,7 @@ def relaxed(fr):
 
 
 def walk_shape(fr, t):
-    character(fr); spread_arms(fr); relaxed(fr); lift = dict(tomas=0, marta=0, osric=-0.3, elsa=0.1, bram=0.15, wren=0.2)[NAME]
+    character(fr); spread_arms(fr); relaxed(fr); lift = dict(tomas=0, marta=0, osric=-0.3, elsa=0.1, bram=0.15, wren=0.2, iris=0)[NAME]
     for s in "lr":
         ph = 0 if s == "l" else 0.5; turn(fr, ARM[s], R(X, 6 * lift * math.sin(tau * (t + ph))))
     turn(fr, HEAD, R(X, -2)); return fr
@@ -438,7 +438,7 @@ def run_shape(fr, t):
     return fr
 
 
-gait("walk", SRC1, "Walk_Loop", dict(osric=1.2, marta=1.25, bram=1.35, wren=1.35).get(NAME, 1.3), walk_shape, 0.72 if FEM else 0.88); gait("run", SRC1, "Sprint_Loop" if NAME in ("wren", "tomas", "elsa", "bram") else "Jog_Fwd_Loop", dict(osric=3.6, marta=3.7, wren=4.3).get(NAME, 4.0), run_shape, 0.85)
+WALKED = gait("walk", SRC1, "Walk_Loop", dict(osric=1.2, marta=1.25, bram=1.35, wren=1.35).get(NAME, 1.3), walk_shape, 0.72 if FEM else 0.88); gait("run", SRC1, "Sprint_Loop" if NAME in ("wren", "tomas", "elsa", "bram") else "Jog_Fwd_Loop", dict(osric=3.6, marta=3.7, wren=4.3).get(NAME, 4.0), run_shape, 0.85)
 
 
 # ------------------------------------------------------------------ work
@@ -544,6 +544,7 @@ def hit(t):
     return stand.plant(fr, off)
 
 
+if NAME == "iris": exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "iris_clips.py")).read())
 clip("cower", 3.0, cower); clip("wave", 2.4, wave, False); clip("beckon", 2.4, beckon, False); clip("hit", 0.7, hit, False)
 
 # ------------------------------------------------------------------ where a tool goes: grip frame in hand_r space (glTF axes)

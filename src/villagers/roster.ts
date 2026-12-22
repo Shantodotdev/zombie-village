@@ -16,9 +16,14 @@ export type Act =
   | "cower"
   | "wave"
   | "hit"
-  | "pet";
+  | "pet"
+  | "pick"
+  | "bind"
+  | "lay"
+  | "light";
 
-export type Tool = "axe" | "hoe" | "bucket";
+export type Tool =
+  "axe" | "hoe" | "bucket" | "basket" | "wreath" | "posy" | "lantern";
 
 export interface Spot {
   x: number;
@@ -36,7 +41,13 @@ export interface Spot {
 }
 
 export type Job =
-  "Fletcher" | "Healer" | "Farmer" | "Cowherd" | "Woodcutter" | "Water carrier";
+  | "Fletcher"
+  | "Healer"
+  | "Farmer"
+  | "Cowherd"
+  | "Woodcutter"
+  | "Water carrier"
+  | "Lamplighter";
 
 export interface Person {
   id: string;
@@ -51,6 +62,10 @@ export interface Person {
   day: Spot[];
   /** Where this person may lose track of time. */
   far: Spot;
+  /** Done between the evening bell and nightfall, in this order, before going home. */
+  evening?: Spot[];
+  /** Said once a day to the player who comes near. */
+  lines?: string[];
 }
 
 const face = (x: number, z: number, tx: number, tz: number) =>
@@ -80,6 +95,14 @@ function bench(
     seat,
   };
 }
+
+/** The same seat with the back to the table. */
+const outward = (s: Spot, act: Act, more: Partial<Spot> = {}): Spot => ({
+  ...s,
+  yaw: s.yaw + Math.PI,
+  act,
+  ...more,
+});
 
 const T1 = [4.8, 2.4, 0.45] as const;
 const T2 = [-5.5, 3.6, -0.5] as const;
@@ -201,6 +224,46 @@ export const PEOPLE: Person[] = [
     }),
   },
 ];
+
+/** Facing the lamp that hangs at (x, z), an arm's length away from it. */
+const lamp = (x: number, z: number, ox: number, oz: number): Spot =>
+  at(x + ox, z + oz, [x, z], "light", 2.4, { tool: "lantern" });
+
+PEOPLE.push({
+  id: "iris",
+  name: "Owalis",
+  job: "Lamplighter",
+  home: 1,
+  voice: 1.7,
+  walk: 1.4,
+  run: 3.7,
+  day: [
+    outward(bench(...T2, 1, -0.28), "bind", { tool: "wreath", stay: 30 }),
+    at(8, 57.8, [6.5, 65.7], "pick", 26, { tool: "basket" }),
+    at(-8.3, -5.4, WELL, "lay", 13, { tool: "basket" }),
+    at(17.4, 25.4, [20, 30], "pick", 20, { tool: "basket" }),
+  ],
+  far: at(41, 63.4, [41.6, 69], "pick", 60, {
+    tool: "basket",
+    where: "picking flowers by the mill",
+  }),
+  evening: [
+    lamp(0, 7.1, 0.35, -0.95),
+    lamp(-6.1, 0, 0.95, 0.35),
+    lamp(0, -7.6, -0.35, 0.95),
+    lamp(6.1, -3, -0.95, -0.35),
+    // her own lantern stays beside the lane that leads to her door
+    at(11.4, -8.8, [11.7, -9.6], "lay", 1.7, { tool: "lantern" }),
+  ],
+  lines: [
+    "Good day! The bank is full of cornflowers this morning.",
+    "Oh, it's you. I was hoping you'd come by.",
+    "Mind the daisies, they're only just open.",
+    "You look tired. Sit with me a while, won't you?",
+    "One flower for every lamp, that's what my mother said.",
+    "I'll see the lamps are lit tonight. You see to the rest.",
+  ],
+});
 
 /** Move a spot off anything it landed on. */
 export function settle(ctx: GameContext, s: Spot): void {

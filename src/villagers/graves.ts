@@ -71,6 +71,11 @@ export class Graveyard {
     return this.spots[n] ?? { x: PLOT.x + n * PLOT.step, z: PLOT.z };
   }
 
+  /** The newest grave. */
+  get last(): { x: number; z: number } | null {
+    return this.buried.at(-1)?.position ?? null;
+  }
+
   bury(name: string): void {
     const { terrain, scene } = this.ctx;
     const { x, z } = this.place(this.buried.length);

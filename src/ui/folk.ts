@@ -1,6 +1,6 @@
 import type { GameEvents } from "../core/events";
 
-/** The six villagers on screen: roster marks, their page in the pause menu, and news lines. */
+/** The seven villagers on screen: roster marks, their page in the pause menu, and news lines. */
 type Person = GameEvents["villagers-changed"]["list"][number];
 type News = GameEvents["notice"];
 
@@ -12,6 +12,7 @@ const TRADES = [
   "cowherd",
   "woodcutter",
   "water carrier",
+  "lamplighter",
 ];
 const WORDS: Record<Person["state"], string> = {
   out: "At work",
@@ -39,7 +40,7 @@ function mark(p: Person, i: number) {
   const el = document.createElement("div");
   const trade = TRADES.indexOf(p.job.toLowerCase());
   el.className = `vod-soul ${p.state}`;
-  el.style.setProperty("--col", String(trade < 0 ? i % 6 : trade));
+  el.style.setProperty("--col", String(trade < 0 ? i % 7 : trade));
   el.innerHTML = "<i></i><em></em><span></span>";
   el.lastElementChild!.textContent = p.name;
   return el;

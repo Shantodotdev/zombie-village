@@ -7,6 +7,8 @@ import { TUNE } from "../zombies/tuning";
 import { houseLit } from "../world/village/houseMats";
 import { sfx } from "../player/audio";
 import { weaponStatus as ws } from "../player/status";
+import { tend, untend } from "../world/village/lights";
+import { lampLight } from "./iris";
 import { loadBody, loadStandIn, loadTools } from "./models";
 import { PEOPLE, settle, type Tool } from "./roster";
 import { Graveyard } from "./graves";
@@ -20,6 +22,11 @@ const RULE = {
   /** Escorted people run the last bit on their own (m). */
   release: 13,
   arrows: 10,
+  /** A flower charm gives back this much health, so much of it a second, until dawn. */
+  charm: 45,
+  charmRate: 1.5,
+  /** From this part of the day on, whoever has an evening round stays near the square. */
+  late: 0.66,
   /** Doors take this much of a zombie's blow, people behind a broken one this much. */
   doorShare: 0.36,
   insideShare: 0.35,
@@ -111,6 +118,10 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
   };
 
   const people: Villager[] = [];
+  const graves = new Graveyard(ctx);
+  /** Flowers and lanterns Owalis has left behind. */
+  const posies: THREE.Object3D[] = [];
+  const lanterns: THREE.Object3D[] = [];
   const indoors = (d: HouseDoor) =>
     people.filter((v) => v.door === d && v.state === "inside");
   const world: World = {
@@ -119,6 +130,42 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
     night: false,
     people,
     threat,
+    late: false,
+    mourn(s) {
+      const g = graves.last;
+      if (!g) return s;
+      for (const side of [-1, 1]) {
+        const x = g.x + side * 0.85;
+        const z = g.z - 0.3;
+        if (ctx.collision.isFree(x, z, 0.35))
+          return { ...s, x, z, yaw: -side * (Math.PI / 2) };
+      }
+      return s;
+    },
+    leave(s) {
+      const kind = s.tool === "lantern" ? "lantern" : "posy";
+      const thing = tools[kind]?.clone();
+      if (!thing) return;
+      const x = s.x + Math.sin(s.yaw) * 0.6;
+      const z = s.z + Math.cos(s.yaw) * 0.6;
+      const g = graves.last;
+      const mound = g && Math.hypot(g.x - x, g.z - 0.3 - z) < 0.5 ? 0.19 : 0.01;
+      thing.position.set(x, ctx.terrain.heightAt(x, z) + mound, z);
+      thing.rotation.y = s.yaw + (Math.random() - 0.5) * 1.4;
+      thing.traverse((o) => (o.castShadow = o.receiveShadow = true));
+      thing.visible = true;
+      ctx.scene.add(thing);
+      if (kind === "lantern") {
+        thing.getObjectByName("pool")!.visible = true;
+        lanterns.push(thing);
+        return;
+      }
+      posies.push(thing);
+      if (posies.length > 6) ctx.scene.remove(posies.shift()!);
+    },
+    tended(s) {
+      tend(s.x + Math.sin(s.yaw), s.z + Math.cos(s.yaw));
+    },
     refuge(v) {
       if (!v.own.broken) return v.own;
       let best: HouseDoor | null = null;
@@ -149,7 +196,9 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
           ? "No one is left to make arrows."
           : v.who.job === "Healer"
             ? "No one is left to treat wounds."
-            : "";
+            : v.who.job === "Lamplighter"
+              ? "No one is left to tend the lamps."
+              : "";
       ctx.events.emit("notice", {
         title: `${v.who.name} is dead`,
         text:
@@ -164,17 +213,19 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
   PEOPLE.forEach((who, i) => {
     const own = doors.of(who.home);
     if (!own) return;
-    for (const s of [...who.day, who.far]) settle(ctx, s);
+    const spots = [...who.day, who.far, ...(who.evening ?? [])];
+    for (const s of spots) settle(ctx, s);
     const v = new Villager(who, bodies[i]!, own, world);
     const kinds = new Set<Tool>();
-    for (const s of [...who.day, who.far]) if (s.tool) kinds.add(s.tool);
+    for (const s of spots) if (s.tool) kinds.add(s.tool);
     for (const k of kinds) if (tools[k]) v.attach(k, tools[k]!.clone());
     people.push(v);
   });
   // all routes now, not in the middle of a fight
   for (const d of doors.list) nav.flowTo(d.step.x, d.step.z);
   for (const v of people)
-    for (const s of [...v.who.day, v.who.far]) nav.flowTo(s.x, s.z);
+    for (const s of [...v.who.day, v.who.far, ...(v.who.evening ?? [])])
+      nav.flowTo(s.x, s.z);
 
   const homes = doors.list.map(
     (d) =>
@@ -215,7 +266,8 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
   let lastPhase = "";
   let rung = false;
   let strayed: Villager | null = null;
-  const graves = new Graveyard(ctx);
+  /** Health left in the flower charm the player carries. */
+  let charm = 0;
   let lastStray = "";
 
   function pickStray(): void {
@@ -237,6 +289,10 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
     });
     rung = false;
     lastPhase = "day";
+    charm = 0;
+    untend();
+    for (const p of [...posies.splice(0), ...lanterns.splice(0)])
+      ctx.scene.remove(p);
     pickStray();
   }
 
@@ -249,6 +305,7 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
           if (v.bury()) graves.bury(v.who.name);
         } else {
           v.gift = true;
+          v.wake();
           if (v.state === "inside") {
             v.door = v.own;
             v.position.copy(v.own.inside);
@@ -260,6 +317,9 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
         }
       }
       rung = false;
+      charm = 0;
+      untend();
+      for (const l of lanterns.splice(0)) ctx.scene.remove(l);
       pickStray();
       const n = people.filter((v) => v.alive).length;
       if (n)
@@ -271,7 +331,8 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
           text: "The doors are mended. The village goes back to work.",
           tone: n === people.length ? "good" : "info",
         });
-    } else if (phase === "night") for (const v of people) v.gift = true;
+    } else if (phase === "night")
+      for (const v of people) if (v.who.job !== "Lamplighter") v.gift = true;
   }
   const outAt: { v: Villager; at: number }[] = [];
 
@@ -282,17 +343,29 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
     for (const v of people) {
       if (!v.exposed) continue;
       if (v.strays) v.stop();
+      else if (v.who.evening) v.goRound();
       else v.goHome();
     }
+    const lit = people.find((v) => v.duty);
     const late = strayed?.alive ? strayed : null;
     ctx.events.emit("notice", {
       title: "The evening bell",
       text: late
         ? `${late.who.name} is still ${late.who.far.where}. Bring them home.`
-        : "Everyone is going home.",
+        : lit
+          ? `Everyone is going home. ${lit.who.name} sees to the lamps.`
+          : "Everyone is going home.",
       tone: "info",
     });
   }
+
+  const lantern = people
+    .find((v) => v.who.evening)
+    ?.root.getObjectByName("lantern");
+  // after everything has moved, before the picture is drawn
+  ctx.beforeRender.push(() =>
+    lampLight(ctx, lantern?.visible ? lantern : null),
+  );
 
   const offRestart = ctx.events.on("game-restart", () => {
     begin();
@@ -326,6 +399,20 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
         },
       };
     const p = ctx.player;
+    if (v.who.job === "Lamplighter" && v.state !== "inside")
+      return {
+        text: `Take a flower charm from ${n}  [E]`,
+        act: () => {
+          v.gift = false;
+          charm = RULE.charm;
+          sfx.holster();
+          ctx.events.emit("notice", {
+            title: "A flower charm",
+            text: `"Keep it close, it eases the hurt." Mends your wounds until dawn.`,
+            tone: "good",
+          });
+        },
+      };
     if (v.who.job === "Healer" && p.health < p.maxHealth - 5)
       return {
         text: `Let ${n} treat your wounds  [E]`,
@@ -467,8 +554,9 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
     } else if (!rung) ring();
 
     // nobody is left standing about after dark
+    world.late = t.phase !== "day" || t.phaseTime > t.phaseLength * RULE.late;
     for (const v of people) {
-      if ((rung || world.night) && !v.strays)
+      if (((rung && !v.duty) || world.night) && !v.strays)
         if (v.state === "busy" || v.state === "walk") v.goHome();
       if (v.state === "follow") {
         const d = world.refuge(v);
@@ -492,6 +580,22 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
       if (to) for (const v of inside) v.escape(to);
     }
     for (const v of people) v.update(dt);
+    if (charm > 0 && ctx.player.alive) {
+      const p = ctx.player;
+      const k = Math.min(charm, RULE.charmRate * dt, p.maxHealth - p.health);
+      if (k > 0) {
+        p.health += k;
+        charm -= k;
+        if (charm <= 1e-3) {
+          charm = 0;
+          ctx.events.emit("notice", {
+            title: "The flower charm has wilted",
+            text: "Owalis will have a new one tomorrow.",
+            tone: "info",
+          });
+        }
+      }
+    }
     for (const d of doors!.list) {
       let open = false;
       for (const v of people)
