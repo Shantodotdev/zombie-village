@@ -160,6 +160,11 @@ export async function warmUp(ctx: GameContext): Promise<void> {
     console.info(
       `[textures] ${(press.before / 1e6).toFixed(0)} MB pressed to ${(press.after / 1e6).toFixed(0)} MB`,
     );
+  const checked = await press?.check();
+  if (checked?.again)
+    console.warn(
+      `[textures] ${checked.again} came out wrong and were pressed again, ${checked.wrong} still are`,
+    );
   press?.dispose();
   const t1 = performance.now();
   await shaders;

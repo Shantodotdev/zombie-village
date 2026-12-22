@@ -38,21 +38,22 @@ async function buildArrays(ctx: GameContext) {
   const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const make = async (file: string, srgb: boolean) => {
     // decoded and scaled on other threads
-    const pictures = await Promise.all(
-      LAYERS.map(async (n) => {
-        const url = `/assets/textures/${n}/${file}.jpg`;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`${url}: ${res.status}`);
-        return createImageBitmap(await res.blob(), {
-          resizeWidth: TEX_RES,
-          resizeHeight: TEX_RES,
-          resizeQuality: "high",
-          premultiplyAlpha: "none",
-          colorSpaceConversion: "none",
-        });
-      }),
-    );
-    let t = press?.pressLayers(pictures, srgb, anisotropy) ?? null;
+    const load = async (n: string) => {
+      const url = `/assets/textures/${n}/${file}.jpg`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`${url}: ${res.status}`);
+      return createImageBitmap(await res.blob(), {
+        resizeWidth: TEX_RES,
+        resizeHeight: TEX_RES,
+        resizeQuality: "high",
+        premultiplyAlpha: "none",
+        colorSpaceConversion: "none",
+      });
+    };
+    const pictures = await Promise.all(LAYERS.map(load));
+    let t =
+      press?.pressLayers(pictures, srgb, anisotropy, (i) => load(LAYERS[i])) ??
+      null;
     if (!t) {
       const canvas = new OffscreenCanvas(TEX_RES, TEX_RES);
       const c2d = canvas.getContext("2d", { willReadFrequently: true })!;

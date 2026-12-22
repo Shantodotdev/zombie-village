@@ -26,7 +26,14 @@ export interface TexturePress {
     pictures: ImageBitmap[],
     srgb: boolean,
     anisotropy: number,
+    /** Fetches one of them once more, should it have gone wrong. */
+    file: (layer: number) => Promise<ImageBitmap>,
   ): THREE.Texture | null;
+  /**
+   * Looks at every pressed texture once more: a few of its pixels must be those of its picture.
+   * What is wrong is pressed again. Returns how many had to be, and how many stayed wrong.
+   */
+  check(): Promise<{ again: number; wrong: number }>;
   /** Bytes the pressed textures would have taken, and what they take now. */
   readonly before: number;
   readonly after: number;
@@ -223,6 +230,36 @@ void main() {
   outBlock = block;
 }`;
 
+/** One pixel of a finished texture, as the numbers that are in its file. */
+const PEEK = /* glsl */ `#version 300 es
+precision highp float;
+precision highp sampler2D;
+precision highp sampler2DArray;
+uniform sampler2D uTex;
+uniform sampler2DArray uLayers;
+uniform ivec3 uAt; // z < 0: not a layer
+uniform bool uSrgb;
+uniform int uTail; // > 0: how far its smallest copy (this level) is from the mean of the picture
+out vec4 outColor;
+void main() {
+  if ( uTail > 0 ) {
+    vec4 mean = vec4( 0.0 );
+    ivec2 size = uAt.z < 0 ? textureSize( uTex, 0 ) : textureSize( uLayers, 0 ).xy;
+    for ( int i = 0; i < 256; i ++ ) {
+      ivec2 p = ivec2( ( vec2( i & 15, i >> 4 ) + fract( float( i ) * vec2( 0.7549, 0.5698 ) ) ) / 16.0 * vec2( size ) );
+      mean += uAt.z < 0 ? texelFetch( uTex, p, 0 ) : texelFetch( uLayers, ivec3( p, uAt.z ), 0 );
+    }
+    outColor = abs( mean / 256.0 - ( uAt.z < 0 ? texelFetch( uTex, ivec2( 0 ), uTail ) : texelFetch( uLayers, ivec3( 0, 0, uAt.z ), uTail ) ) );
+    return;
+  }
+  vec4 t = uAt.z < 0 ? texelFetch( uTex, uAt.xy, 0 ) : texelFetch( uLayers, uAt, 0 );
+  if ( uSrgb ) t.rgb = mix( t.rgb * 12.92, 1.055 * pow( max( t.rgb, 1e-6 ), vec3( 1.0 / 2.4 ) ) - 0.055, step( 0.0031308, t.rgb ) );
+  outColor = t;
+}`;
+
+/** Pixels looked at in each picture. */
+const PEEKS = 24;
+
 /** One press per renderer: it is wanted early, for the ground, and again by the warm-up. */
 const presses = new WeakMap<
   THREE.WebGLRenderer,
@@ -292,6 +329,35 @@ async function createTexturePress(
   };
   /** Several three textures may share one picture and all its settings. */
   const done = new Map<string, WebGLTexture>();
+  /** What was pressed, with a few pixels of its picture to compare with. */
+  interface Pressed {
+    to: WebGLTexture;
+    layer: number;
+    w: number;
+    h: number;
+    srgb: boolean;
+    levels: number;
+    want: Uint8ClampedArray;
+    file: () => Promise<ImageBitmap | null>;
+    encode: (picture: ImageBitmap) => void;
+  }
+  const pressed: Pressed[] = [];
+  const peekAt = (i: number, w: number, h: number): [number, number] => [
+    Math.floor((((i + 1) * 0.7549) % 1) * w),
+    Math.floor((((i + 1) * 0.5698) % 1) * h),
+  ];
+  const peekCanvas = new OffscreenCanvas(PEEKS, 1).getContext("2d", {
+    willReadFrequently: true,
+  })!;
+  peekCanvas.imageSmoothingEnabled = false;
+  function pixels(picture: ImageBitmap): Uint8ClampedArray {
+    peekCanvas.clearRect(0, 0, PEEKS, 1);
+    for (let i = 0; i < PEEKS; i++) {
+      const [x, y] = peekAt(i, picture.width, picture.height);
+      peekCanvas.drawImage(picture, x, y, 1, 1, i, 0, 1, 1);
+    }
+    return peekCanvas.getImageData(0, 0, PEEKS, 1).data;
+  }
   let before = 0;
   let after = 0;
   let proven = false;
@@ -331,6 +397,10 @@ async function createTexturePress(
 
   async function decode(tex: THREE.Texture): Promise<ImageBitmap | null> {
     if (done.has(keyOf(tex)) || early.has(pixelsOf(tex))) return null;
+    return load(tex);
+  }
+
+  async function load(tex: THREE.Texture): Promise<ImageBitmap> {
     const img = tex.image as HTMLImageElement | ImageBitmap;
     if (img instanceof ImageBitmap) return img;
     // from the file, not the element: only then is it decoded on another thread
@@ -349,6 +419,11 @@ async function createTexturePress(
     });
   }
 
+  const bytesOf = (w: number, h: number, l: number) =>
+    Math.ceil(Math.max(1, w >> l) / 4) *
+    Math.ceil(Math.max(1, h >> l) / 4) *
+    16;
+
   /** Runs every mip level of a plain texture through the encoder; `store` takes the blocks from
    *  the bound buffer. */
   function encode(
@@ -357,7 +432,13 @@ async function createTexturePress(
     h: number,
     levels: number,
     srgb: boolean,
-    store: (level: number, w: number, h: number, bytes: number) => void,
+    store: (
+      level: number,
+      w: number,
+      h: number,
+      bytes: number,
+      at: number,
+    ) => void,
   ): void {
     if (w / 4 > targetW || h / 4 > targetH) {
       gl.deleteTexture(target);
@@ -371,14 +452,15 @@ async function createTexturePress(
         ...([gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0] as const),
         ...([gl.TEXTURE_2D, target, 0] as const),
       );
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-      gl.bufferData(
-        gl.PIXEL_PACK_BUFFER,
-        targetW * targetH * 16,
-        gl.STREAM_COPY,
-      );
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     }
+    // a place of its own for every level: written again while the card was still reading it, one
+    // buffer for all gave pictures the blocks of the next one when the card was very busy
+    let room = 0;
+    for (let l = 0; l < levels; l++) room += bytesOf(w, h, l);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, room, gl.STREAM_COPY);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    let at = 0;
     gl.useProgram(program);
     gl.uniform1i(uSrgb, srgb ? 1 : 0);
     gl.bindVertexArray(vao);
@@ -400,11 +482,12 @@ async function createTexturePress(
       gl.uniform1i(uLevel, l);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-      gl.readPixels(0, 0, bw, bh, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
+      gl.readPixels(0, 0, bw, bh, gl.RGBA_INTEGER, gl.UNSIGNED_INT, at);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buffer);
-      store(l, lw, lh, size);
+      store(l, lw, lh, size, at);
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+      at += size;
       before += size * 4;
       after += size;
     }
@@ -457,6 +540,7 @@ async function createTexturePress(
     pictures: ImageBitmap[],
     srgb: boolean,
     anisotropy: number,
+    file: (layer: number) => Promise<ImageBitmap>,
   ): THREE.Texture | null {
     const { width: w, height: h } = pictures[0];
     if (broken || w % 4 || h % 4) return null;
@@ -476,16 +560,26 @@ async function createTexturePress(
     gl.texParameteri(A, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     if (aniso)
       gl.texParameterf(A, aniso.TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
-    pictures.forEach((picture, layer) => {
-      const from = unpack(picture, levels, srgb);
-      encode(from, w, h, levels, srgb, (l, lw, lh, size) => {
-        gl.bindTexture(A, to);
-        gl.compressedTexSubImage3D(
-          ...([A, l, 0, 0, layer, lw, lh, 1, format, size, 0] as const),
-        );
-      });
-    });
+    const fill = (picture: ImageBitmap, layer: number) =>
+      encode(
+        unpack(picture, levels, srgb),
+        ...([w, h, levels, srgb] as const),
+        (l, lw, lh, size, at) => {
+          gl.bindTexture(A, to);
+          gl.compressedTexSubImage3D(
+            ...([A, l, 0, 0, layer, lw, lh, 1, format, size, at] as const),
+          );
+        },
+      );
+    pictures.forEach(fill);
     if (!finish(to)) return null;
+    pictures.forEach((picture, layer) =>
+      pressed.push({
+        ...{ to, layer, w, h, srgb, levels, want: pixels(picture) },
+        file: () => file(layer),
+        encode: (again) => fill(again, layer),
+      }),
+    );
     const tex = new THREE.DataArrayTexture(null, w, h, pictures.length);
     Object.assign(tex, { isExternalTexture: true, sourceTexture: to });
     return tex;
@@ -508,17 +602,128 @@ async function createTexturePress(
       : bptc!.COMPRESSED_RGBA_BPTC_UNORM_EXT;
     if (!proven) while (gl.getError() !== gl.NO_ERROR);
     gl.activeTexture(gl.TEXTURE0);
-    const from = unpack(picture, levels, srgb);
     const to = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, to);
     gl.texStorage2D(gl.TEXTURE_2D, levels, format, w, h);
-    encode(from, w, h, levels, srgb, (l, lw, lh, size) => {
-      gl.bindTexture(gl.TEXTURE_2D, to);
-      gl.compressedTexSubImage2D(
-        ...([gl.TEXTURE_2D, l, 0, 0, lw, lh, format, size, 0] as const),
+    const fill = (picture: ImageBitmap) =>
+      encode(
+        unpack(picture, levels, srgb),
+        ...([w, h, levels, srgb] as const),
+        (l, lw, lh, size, at) => {
+          gl.bindTexture(gl.TEXTURE_2D, to);
+          gl.compressedTexSubImage2D(
+            ...([gl.TEXTURE_2D, l, 0, 0, lw, lh, format, size, at] as const),
+          );
+        },
       );
+    fill(picture);
+    if (!finish(to)) return null;
+    pressed.push({
+      ...{ to, layer: -1, w, h, srgb, levels, want: pixels(picture) },
+      file: () => load(tex),
+      encode: fill,
     });
-    return finish(to) ? to : null;
+    return to;
+  }
+
+  /** Those of the pressed textures that do not show their picture. */
+  function wrongOnes(list: Pressed[]): Pressed[] {
+    const peek = gl.createProgram();
+    for (const [type, src] of [
+      [gl.VERTEX_SHADER, VERT],
+      [gl.FRAGMENT_SHADER, PEEK],
+    ] as const) {
+      const sh = gl.createShader(type)!;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      gl.attachShader(peek, sh);
+      gl.deleteShader(sh);
+    }
+    gl.linkProgram(peek);
+    const W = PEEKS + 1;
+    const sheet = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sheet);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, W, list.length);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(
+      ...([gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0] as const),
+      ...([gl.TEXTURE_2D, sheet, 0] as const),
+    );
+    for (const c of [gl.BLEND, gl.DEPTH_TEST, gl.CULL_FACE, gl.STENCIL_TEST])
+      gl.disable(c);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.colorMask(true, true, true, true);
+    gl.bindVertexArray(vao);
+    gl.useProgram(peek);
+    const u = (n: string) => gl.getUniformLocation(peek, n);
+    const [uAt, uS, uTail] = [u("uAt"), u("uSrgb"), u("uTail")];
+    gl.uniform1i(u("uTex"), 0);
+    gl.uniform1i(u("uLayers"), 1);
+    list.forEach((p, row) => {
+      const flat = p.layer < 0;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, flat ? p.to : null);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, flat ? null : p.to);
+      gl.uniform1i(uS, p.srgb ? 1 : 0);
+      for (let i = 0; i < W; i++) {
+        const [x, y] = peekAt(i, p.w, p.h);
+        gl.uniform3i(uAt, x, y, p.layer);
+        gl.uniform1i(uTail, i < PEEKS ? 0 : p.levels - 1);
+        gl.viewport(i, row, 1, 1);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+    });
+    const got = new Uint8Array(W * list.length * 4);
+    gl.readPixels(
+      ...([0, 0, W, list.length] as const),
+      ...([gl.RGBA, gl.UNSIGNED_BYTE, got] as const),
+    );
+    gl.framebufferTexture2D(
+      ...([gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0] as const),
+      ...([gl.TEXTURE_2D, target, 0] as const),
+    );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindVertexArray(null);
+    gl.deleteTexture(sheet);
+    gl.deleteProgram(peek);
+    renderer.resetState();
+    return list.filter((p, row) => {
+      let off = 0;
+      for (let i = 0; i < PEEKS; i++) {
+        const g = (row * W + i) * 4;
+        const a = got[g + 3];
+        // the canvas gave back colours that had been multiplied by alpha: worthless where thin
+        let d = Math.abs(a - p.want[i * 4 + 3]);
+        if (a > 128 && p.want[i * 4 + 3] > 128)
+          for (let c = 0; c < 3; c++)
+            d = Math.max(d, Math.abs(got[g + c] - p.want[i * 4 + c]));
+        if (d > 40) off++;
+      }
+      const g = (row * W + PEEKS) * 4;
+      const tail = Math.max(...got.subarray(g, g + 4));
+      return off > PEEKS / 6 || tail > 45;
+    });
+  }
+
+  async function check() {
+    if (!pressed.length || gl.isContextLost()) return { again: 0, wrong: 0 };
+    let bad = wrongOnes(pressed);
+    const again = bad.length;
+    for (let round = 0; bad.length && round < 3; round++) {
+      for (const p of bad) {
+        const picture = await p.file();
+        if (!picture) continue;
+        gl.activeTexture(gl.TEXTURE0);
+        p.encode(picture);
+        gl.finish(); // slow and safe
+        finish(p.to);
+      }
+      bad = wrongOnes(bad);
+    }
+    pressed.length = 0;
+    return { again, wrong: bad.length };
   }
 
   // ---- while the game is still being built ------------------------------------------------------
@@ -606,6 +811,7 @@ async function createTexturePress(
     decode,
     press,
     pressLayers,
+    check,
     get before() {
       return before;
     },
