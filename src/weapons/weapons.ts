@@ -124,6 +124,8 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     if (e.code === "Digit1") requestSwitch("bow");
     else if (e.code === "Digit2") requestSwitch("knife");
     else if (e.code === "KeyE") pickEdge = true;
+    // eases the string back; the next draw needs a fresh click
+    else if (e.code === "KeyQ") bow.cancel();
   };
   const onContext = (e: Event) => e.preventDefault();
   const onBlur = () => {

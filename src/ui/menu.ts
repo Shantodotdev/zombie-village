@@ -99,6 +99,7 @@ export const MENU_HTML = `
       <span>${key("Space")}</span><span>Jump</span>
       <span>${mouse("l")}</span><span>Hold to draw the bow, let go to shoot. Knife: slash</span>
       <span>${mouse("r")}</span><span>Aim closer while drawn. Knife: heavy stab</span>
+      <span>${key("Q")}</span><span>Ease the bow back without shooting</span>
       <span>${key("1")}${key("2")}</span><span>Bow or knife, or turn the wheel</span>
       <span>${key("E")}</span><span>Pick up arrows<span class="vod-ifolk">, talk, mend a door, light arrows</span></span>
       <span>${key("Esc")}</span><span>Pause</span>

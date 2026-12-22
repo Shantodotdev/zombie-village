@@ -14,6 +14,7 @@ Double-click `play.sh` (or run it in a terminal). It starts the game and opens i
 | Shift, C, Space          | Sprint, crouch, jump                                               |
 | 1 / 2 or wheel           | Bow / knife                                                        |
 | Hold left click, release | Draw and shoot; quick stab with the knife                          |
+| Q                        | Ease the bow back without shooting                                 |
 | Right click              | Zoom while drawing; heavy stab with the knife                      |
 | E                        | Pick up arrows, talk, lead someone home, mend a door, light arrows |
 | Esc                      | Pause                                                              |
