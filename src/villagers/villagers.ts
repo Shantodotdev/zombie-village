@@ -4,6 +4,7 @@ import type { GameEvents } from "../core/events";
 import type { HouseDoor } from "../world/village/doors";
 import type { Prey } from "../zombies/prey";
 import { TUNE } from "../zombies/tuning";
+import { houseLit } from "../world/village/houseMats";
 import { sfx } from "../player/audio";
 import { weaponStatus as ws } from "../player/status";
 import { loadBody, loadStandIn, loadTools } from "./models";
@@ -134,6 +135,8 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
       return best;
     },
     died(v) {
+      if (!people.some((o) => o.alive && o.own === v.own))
+        houseLit.value[v.who.home] = 0;
       const left = people.filter((o) => o.alive).length;
       const loss =
         v.who.job === "Fletcher"
@@ -219,6 +222,7 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
   }
 
   function begin(): void {
+    houseLit.value.fill(1);
     for (const d of doors!.list) d.repair();
     people.forEach((v, i) => {
       v.reset();

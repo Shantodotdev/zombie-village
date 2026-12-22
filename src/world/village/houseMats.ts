@@ -1,3 +1,4 @@
+import { HOUSES } from "../layout";
 import * as THREE from "three";
 import type { Mats } from "./util";
 
@@ -213,13 +214,23 @@ function weather(
 /** World size of one thatch texture repeat (metres). */
 export const THATCH_TILE = 1.5;
 
+/** 1 = someone lives there and a candle burns, 0 = dark; by index in HOUSES. */
+export const houseLit = { value: HOUSES.map(() => 1) };
+
 /** Old, wavy panes: curtains and a candle behind them at night, dark room and sky by day. */
 function glassLook(m: THREE.MeshStandardMaterial): void {
   if (m.userData.houseGlass) return;
   m.userData.houseGlass = true;
-  inject(m, "glass", (f) =>
+  const whose = HOUSES.map(
+    (h, i) =>
+      `if (distance(vHPos.xz, vec2(${h.x.toFixed(1)}, ${h.z.toFixed(1)})) < ${(Math.hypot(h.w, h.d) / 2 + 1).toFixed(2)}) lived = uLit[${i}];`,
+  ).join("\n");
+  const look = (f: string) =>
     f
-      .replace("#include <common>", "#include <common>\n" + NOISE)
+      .replace(
+        "#include <common>",
+        `#include <common>\nuniform float uLit[${HOUSES.length}];\n` + NOISE,
+      )
       .replace(
         "#include <color_fragment>",
         `vec2 q = vAux.xy; float sd = vAux.z;
@@ -242,9 +253,12 @@ function glassLook(m: THREE.MeshStandardMaterial): void {
         `vec2 cn = q - vec2(0.36 + 0.28 * hH(vec2(sd, 9.0)), 0.24);
         float glow = 0.13 + 0.62 * exp(-dot(cn, cn) * 9.0);
         vec3 room = totalEmissiveRadiance * vec3(1.0, 0.84, 0.66) * glow * mix(0.72, 1.0, hF(q * 6.0 + sd));
-        totalEmissiveRadiance = mix(room, room * vec3(1.0, 0.8, 0.62) * (0.45 + 0.4 * fold), cur);`,
-      ),
-  );
+        totalEmissiveRadiance = mix(room, room * vec3(1.0, 0.8, 0.62) * (0.45 + 0.4 * fold), cur);
+        float lived = 1.0;
+        ${whose}
+        totalEmissiveRadiance *= lived;`,
+      );
+  inject(m, "glass", look, { uLit: houseLit });
   m.needsUpdate = true;
 }
 
