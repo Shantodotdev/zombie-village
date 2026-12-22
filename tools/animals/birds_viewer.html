@@ -1,0 +1,109 @@
+<!doctype html>
+<!-- Turntable for the bird models with its real game shader: /tools/animals/birds_viewer.html on the dev server. -->
+<title>Bird viewer</title>
+<style>
+  html,
+  body {
+    margin: 0;
+    overflow: hidden;
+  }
+</style>
+<script type="module">
+  import * as THREE from "three";
+  import { Assets } from "/src/core/assets.ts";
+  import { Flock, POSE_STRIDE, loadShape } from "/src/animals/birdModel.ts";
+  import { BirdRig } from "/src/animals/birdRig.ts";
+
+  const r = new THREE.WebGLRenderer({ antialias: true });
+  r.setSize(innerWidth, innerHeight);
+  r.toneMapping = THREE.ACESFilmicToneMapping;
+  r.shadowMap.enabled = true;
+  document.body.append(r.domElement);
+  const scene = new THREE.Scene();
+  const sky = new THREE.Scene();
+  sky.background = new THREE.Color(0x8fb4dc);
+  sky.add(
+    new THREE.Mesh(
+      new THREE.CircleGeometry(80, 32)
+        .rotateX(-Math.PI / 2)
+        .translate(0, -3, 0),
+      new THREE.MeshBasicMaterial({ color: 0x3c4a22 }),
+    ),
+  );
+  scene.environment = new THREE.PMREMGenerator(r).fromScene(sky).texture;
+  scene.background = new THREE.Color(0x9db6cc);
+  const sun = new THREE.DirectionalLight(0xfff0dc, 3.2);
+  sun.position.set(4, 7, 4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -1, right: 1, top: 1, bottom: -1 });
+  sun.shadow.normalBias = 0.004;
+  scene.add(sun);
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(60, 60).rotateX(-Math.PI / 2),
+    new THREE.MeshStandardMaterial({ color: 0x55632f }),
+  );
+  ground.receiveShadow = true;
+  scene.add(ground);
+  const cam = new THREE.PerspectiveCamera(
+    35,
+    innerWidth / innerHeight,
+    0.02,
+    100,
+  );
+  const shapes = {};
+  const assets = new Assets(r);
+  for (const n of ["hen", "rooster", "duck"])
+    shapes[n] = await loadShape(assets, n);
+  const kinds = ["brown", "white", "speckled", "rooster", "drake", "duck"];
+  const flock = new Flock(scene, kinds, 30);
+  await flock.build(assets, shapes);
+  const flat = { heightAt: () => 0 };
+  /** Bird i on its own, after `fn(rig, dt, t)` ran for `secs` seconds. */
+  window.pose = (i, secs, fn, lod = 0) => {
+    const n = kinds[i];
+    const kind = n === "rooster" ? n : i > 3 ? "duck" : "hen";
+    const rig = new BirdRig(
+      shapes[kind],
+      flock.pose,
+      i * POSE_STRIDE,
+      flat,
+      kind,
+      1,
+    );
+    window.rig = rig;
+    window.step(secs, fn);
+    flock.begin();
+    flock.show(i, 1, !lod);
+    flock.end(true);
+  };
+  window.step = (secs, fn) => {
+    for (let t = 0; t < secs - 1e-6; t += 1 / 60) {
+      fn?.(rig, 1 / 60, t);
+      rig.x += Math.sin(rig.yaw) * rig.v * (1 / 60);
+      rig.z += Math.cos(rig.yaw) * rig.v * (1 / 60);
+      rig.update(1 / 60);
+    }
+    flock.end(true);
+  };
+  /** Camera at azimuth/elevation (deg) and distance from a point on the bird. */
+  window.look = (az, el, d, y = 0.22, z = 0, fov = 30) => {
+    const a = (az * Math.PI) / 180 + rig.yaw;
+    const e = (el * Math.PI) / 180;
+    const px = rig.x + Math.sin(rig.yaw) * z;
+    const pz = rig.z + Math.cos(rig.yaw) * z;
+    cam.fov = fov;
+    cam.updateProjectionMatrix();
+    cam.position.set(
+      px + Math.sin(a) * Math.cos(e) * d,
+      y + Math.sin(e) * d,
+      pz + Math.cos(a) * Math.cos(e) * d,
+    );
+    cam.lookAt(px, y, pz);
+    sun.target.position.set(px, 0, pz);
+    sun.position.set(px + 4, 7, pz + 4);
+    sun.target.updateMatrixWorld();
+    r.render(scene, cam);
+  };
+  window.ready = true;
+</script>
