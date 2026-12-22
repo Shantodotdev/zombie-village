@@ -406,6 +406,20 @@ const HITS = {
   stone: "hit_stone",
 } as const;
 
+export type AnimalKind =
+  "sheep" | "lamb" | "pig" | "dog" | "hen" | "rooster" | "duck";
+
+/** Recording, level, and the distance in metres at which the voice starts to fade. */
+const VOICES = {
+  sheep: ["sheep", 0.75, 6],
+  lamb: ["lamb", 0.6, 5],
+  pig: ["pig", 0.6, 4],
+  dog: ["dog_bark", 0.9, 10],
+  hen: ["hen", 0.4, 3],
+  rooster: ["rooster", 0.8, 10],
+  duck: ["duck", 0.5, 4],
+} as const;
+
 let foot = 1;
 let mooAt = 0;
 
@@ -529,6 +543,11 @@ export const sfx = {
     if (now < mooAt) return;
     mooAt = now + 9000 + Math.random() * 16000;
     play("moo", { gain: 0.8, at, ref: 7, rate: 0.96 });
+  },
+  /** An animal calls from `at`. When to call is up to the caller; distance is handled here. */
+  animal(kind: AnimalKind, at: Point, gain = 1) {
+    const [name, level, ref] = VOICES[kind];
+    play(name, { gain: level * gain, at, ref });
   },
   knifeSwish(heavy: boolean) {
     if (
