@@ -9,6 +9,7 @@ Everything drawn over the game: health, stamina, quiver, sun and moon, villagers
 - `update` keeps running while the game is paused. `setScreen` chooses loading, start, pause, death or HUD from the pointer lock and the player's life.
 - `src/features/hud/menu.ts` (`createMenu`) holds the screens, controls page, settings and keyboard navigation. An entry with `data-act="play"` lets its click reach `document`, where the player takes the pointer.
 - While the start menu is up, `stage` in `hud.ts` sets the time to dusk and a `beforeRender` hook poses the camera. `strike` undoes it on the first play. `?debug` skips this.
+- `holdPictures` in `src/features/hud/pictures.ts` loads every picture the style sheet names at the start and keeps it. The browser alone asks for one when it is first shown, and by then the server or the network may be gone (`./game play offline`).
 - `src/features/hud/folk.ts` shows the seven villagers and queues news lines; `bad` notices go first.
 - `src/features/hud/map.ts` (`createMap`): the ground of both maps is painted once at `game-start` by `paintGround` in `src/features/hud/map-art.ts`. Each frame only draws that picture and stamps marks on it. `learn` refreshes homes and water a few times a second.
 - The full map (T) sets `ctx.playing` to false. `covers` tells `src/main.ts` not to render the world behind it. After Esc the map is in `waiting` until a key or click takes the pointer back.
@@ -51,7 +52,7 @@ Everything drawn over the game: health, stamina, quiver, sun and moon, villagers
 - **Code:** `src/features/hud/`
 - **Assets:** `public/assets/ui`
 - **Made by:** `tools/ui`
-- **Play-tests:** `./game play volume`
+- **Play-tests:** `./game play offline`, `./game play volume`
 
 **Other features may import:** `src/features/hud/hud.ts`.
 

@@ -6,6 +6,7 @@ import { createFolk, FOLK_HTML, NEWS_HTML } from "./folk";
 import { CHART_HTML, createMap, MAP_HTML } from "./map";
 import { createMenu, key, MENU_HTML } from "./menu";
 import { noise, tone } from "../player/audio";
+import { holdPictures } from "./pictures";
 
 const ART = "/assets/ui/";
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -109,6 +110,7 @@ export async function createHud(ctx: GameContext): Promise<Hud> {
   const wrap = document.createElement("div");
   wrap.innerHTML = HUD_HTML + MENU_HTML + `<div id="vod-curtain"></div>`;
   ctx.uiRoot.appendChild(wrap);
+  holdPictures();
   const menu = createMenu(ctx, wrap);
   const $ = menu.$;
   const folk = createFolk(wrap);

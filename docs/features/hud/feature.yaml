@@ -13,6 +13,7 @@ assets:
 tools:
   - tools/ui
 playtests:
+  - offline
   - volume
 bigFiles:
   - path: src/features/hud/map-art.ts
