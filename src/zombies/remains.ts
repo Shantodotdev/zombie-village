@@ -4,6 +4,7 @@ import type { GameContext } from "../core/types";
 import { sfx } from "../player/audio";
 import { flames, type Flame } from "../world/flames";
 import { impact } from "../world/impact";
+import { coarse } from "./coarse";
 import type { ZombieFx } from "./fx";
 import { smoke } from "../world/smoke";
 import { burningMaterial, newBurn, stillMaterial, type Burn } from "./flesh";
@@ -19,6 +20,9 @@ export interface Shape {
 const BURN = 8;
 /** More than a long night leaves; the oldest go first. */
 const MAX = 240;
+
+/** Beyond these distances (m) a body is drawn with fewer triangles; even at 3 m it hardly shows. */
+export const STEPS = [7, 22];
 
 /** A dead body or a part of one: plain meshes that lie where they fell until the sun comes. */
 export class Husk {
@@ -54,8 +58,28 @@ export class Husk {
       m.receiveShadow = true;
       m.castShadow = true;
       this.meshes.push(m);
+      this.full.push(s.geometry.index);
       this.root.add(m);
     }
+  }
+
+  private level = 0;
+  private readonly full: (THREE.BufferAttribute | null)[] = [];
+
+  /** Fewer triangles the further away it is; a little slack so that it does not flicker. */
+  detail(far: number): void {
+    let l = 0;
+    while (l < STEPS.length && far > STEPS[l]! + (this.level > l ? -1 : 1)) l++;
+    if (l === this.level) return;
+    let all = true;
+    this.meshes.forEach((m, i) => {
+      const full = this.full[i];
+      if (!full) return;
+      const idx = coarse(full, m.geometry.attributes.position!.array, l);
+      if (idx) m.geometry.setIndex(idx);
+      else all = false;
+    });
+    if (all) this.level = l;
   }
 
   /** Seconds of flames, then of thin smoke, that it brought along from when it stood. */
@@ -245,6 +269,7 @@ export class Remains {
       }
       // beyond this the grass and the fog have it
       h.root.visible = far < 95;
+      if (h.root.visible) h.detail(far);
     }
   }
 
