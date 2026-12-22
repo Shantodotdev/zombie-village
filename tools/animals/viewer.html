@@ -11,9 +11,9 @@
 <script type="module">
   import * as THREE from "three";
   import { Assets } from "/src/core/assets.ts";
-  import { loadBeast } from "/src/animals/beastModel.ts";
-  import { DOG, LOOKS, PIGS, SHAPES, SHEEP } from "/src/animals/beasts.ts";
-  import { BeastRig } from "/src/animals/beastRig.ts";
+  import { loadBeast } from "/src/features/animals/beast-model.ts";
+  import { DOG, LOOKS, PIGS, SHAPES, SHEEP } from "/src/features/animals/beasts.ts";
+  import { BeastRig } from "/src/features/animals/beast-rig.ts";
   import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 
   const r = new THREE.WebGLRenderer({ antialias: true });

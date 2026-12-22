@@ -4,33 +4,38 @@ import { CollisionWorld } from "./core/collision";
 import { Crowd } from "./core/crowd";
 import { Assets } from "./core/assets";
 import { warmUp } from "./core/warmup";
-import { texturePress } from "./core/texturePress";
-import { skipDarkLights } from "./core/shaderTweaks";
+import { createQualityGuard } from "./core/quality-guard";
+import { installDebug } from "./core/debug";
+import { texturePress } from "./core/texture-press";
+import { skipDarkLights } from "./core/shader-tweaks";
 import type { GameContext, Quality, System } from "./core/types";
-import { PLAY_HALF } from "./world/layout";
+import { PLAY_HALF } from "./features/ground/layout";
 
-import { createTerrain } from "./world/terrain";
-import { createWater } from "./world/water";
-import { createBridge } from "./world/bridge";
-import { createMill } from "./world/mill";
-import { createRiverLife } from "./world/riverlife";
-import { createGrass } from "./world/grass";
-import { createVillage } from "./world/village";
-import { createEnvironment, type EnvironmentSystem } from "./env/environment";
-import { createHorror } from "./env/horror";
-import { createFlames } from "./world/flames";
-import { createImpact } from "./world/impact";
-import { createDoors } from "./world/village/doors";
-import { createLife } from "./world/life";
-import { createPhysics } from "./physics/physics";
-import { createLivestock } from "./animals/livestock";
-import { createPoultry } from "./animals/poultry";
-import { createCows } from "./animals/cows";
-import { createPlayer } from "./player/player";
-import { createWeapons } from "./weapons/weapons";
-import { createZombies } from "./zombies/zombies";
-import { createVillagers } from "./villagers/villagers";
-import { createHud } from "./ui/hud";
+import { createTerrain } from "./features/ground/terrain";
+import { createWater } from "./features/river/water";
+import { createBridge } from "./features/river/bridge";
+import { createMill } from "./features/river/mill";
+import { createRiverLife } from "./features/river/riverlife";
+import { createGrass } from "./features/plants/grass";
+import { createVillage } from "./features/village/village";
+import {
+  createEnvironment,
+  type EnvironmentSystem,
+} from "./features/sky/environment";
+import { createHorror } from "./features/horror/horror";
+import { createFlames } from "./features/effects/flames";
+import { createImpact } from "./features/effects/impact";
+import { createDoors } from "./features/village/doors";
+import { createLife } from "./features/animals/life";
+import { createPhysics } from "./features/physics/physics";
+import { createLivestock } from "./features/animals/livestock";
+import { createPoultry } from "./features/animals/poultry";
+import { createCows } from "./features/animals/cows";
+import { createPlayer } from "./features/player/player";
+import { createWeapons } from "./features/weapons/weapons";
+import { createZombies } from "./features/zombies/zombies";
+import { createVillagers } from "./features/villagers/villagers";
+import { createHud } from "./features/hud/hud";
 
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has("debug");
@@ -265,104 +270,6 @@ async function boot() {
     } catch (err) {
       report("[frame]", err);
     }
-  });
-}
-
-/**
- * Lowers the resolution of the 3D scene in small, unnoticeable steps when the graphics card cannot
- * keep up, and raises it again once there is room. Nothing is reallocated, so a step costs nothing.
- * When the time goes into the game's own work instead, fewer pixels would not help: left alone.
- * A level that proved too slow after a step up is not tried again, so it cannot oscillate.
- */
-function createQualityGuard(apply: (scale: number) => void) {
-  const FLOOR = 0.8;
-  const STEP = 0.05;
-  let scale = 1;
-  let ceiling = 1;
-  let steppedUp = false;
-  let time = 0;
-  let busy = 0;
-  let frames = 0;
-  let slow = 0;
-  let fast = 0;
-  let settle = 3;
-
-  const set = (next: number) => {
-    scale = Math.min(ceiling, Math.max(FLOOR, next));
-    slow = fast = 0;
-    settle = 1;
-    apply(scale);
-    console.info(`[quality] resolution ${Math.round(scale * 100)}%`);
-  };
-  const reset = () => {
-    time = frames = busy = slow = fast = 0;
-    settle = Math.max(settle, 1);
-  };
-
-  return {
-    reset,
-    /** `dt`: seconds since the last frame; `work`: seconds of it spent in scripts. */
-    frame(dt: number, work: number) {
-      // a long stall (tab switch, debugger, window drag) says nothing about speed
-      if (dt > 0.5) return reset();
-      time += dt;
-      busy += work;
-      frames++;
-      if (time < 1) return;
-      const fps = frames / time;
-      const cpuBound = busy / time > 0.7;
-      const span = time;
-      time = frames = busy = 0;
-      if (settle > 0) {
-        settle -= span;
-        return;
-      }
-      slow = fps < 50 && !cpuBound ? slow + span : 0;
-      fast = fps > 57 ? fast + span : 0;
-      if (slow >= 3 && scale > FLOOR + 1e-3) {
-        if (steppedUp) ceiling = Math.max(FLOOR, scale - STEP);
-        steppedUp = false;
-        set(scale - STEP);
-      } else if (fast >= 15 && scale < ceiling - 1e-3) {
-        steppedUp = true;
-        set(scale + STEP);
-      }
-    },
-  };
-}
-
-function installDebug(ctx: GameContext) {
-  const el = document.createElement("div");
-  el.style.cssText =
-    "position:fixed;left:8px;top:8px;font:12px monospace;color:#fff;background:#0008;padding:4px 6px;z-index:99;pointer-events:none;white-space:pre";
-  document.body.appendChild(el);
-  let frames = 0;
-  let last = performance.now();
-  const tick = () => {
-    frames++;
-    const now = performance.now();
-    if (now - last > 500) {
-      const info = ctx.renderer.info;
-      const t = ctx.time;
-      el.textContent =
-        `${Math.round((frames * 1000) / (now - last))} fps  calls ${info.render.calls}  tris ${(info.render.triangles / 1e6).toFixed(2)}M\n` +
-        (t
-          ? `${t.phase} ${t.phaseTime.toFixed(0)}/${t.phaseLength}s night ${t.nightFactor.toFixed(2)} x${t.timeScale}`
-          : "");
-      frames = 0;
-      last = now;
-    }
-    requestAnimationFrame(tick);
-  };
-  tick();
-  addEventListener("keydown", (e) => {
-    const t = ctx.time;
-    if (!t) return;
-    if (e.code === "F1") t.skipTo("day");
-    if (e.code === "F2") t.skipTo("dusk");
-    if (e.code === "F3") t.skipTo("night");
-    if (e.code === "F4") t.skipTo("dawn");
-    if (e.code === "F6") t.timeScale = t.timeScale === 1 ? 10 : 1;
   });
 }
 

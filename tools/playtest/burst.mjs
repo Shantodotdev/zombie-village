@@ -1,4 +1,4 @@
-// a door goes down and those inside run: node burst.mjs <house> <prefix> [walkers] [runners] [seconds] [kill]
+// a door goes down and those inside run: burst <house> <prefix> [walkers] [runners] [seconds] [kill]
 import { open, sleep, shot } from "./lib.mjs";
 const [house = "1", pre = "bu", nw = "4", nr = "1", secs = "26", follow = "1"] =
   process.argv.slice(2);
@@ -143,6 +143,7 @@ try {
   );
   console.log(errs() || "no errors");
 } catch (e) {
+  process.exitCode = 1;
   console.log("FAILED", e.message, errs());
 } finally {
   await browser.close();

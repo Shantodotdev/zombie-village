@@ -1,3 +1,4 @@
+// the dead beat on a home and a door gives way
 import { open, sleep, shot } from "./lib.mjs";
 const { browser, page, logs } = await open("debug", [1600, 900]);
 try {
@@ -27,7 +28,7 @@ try {
     window.__look(3.1, 0);
   });
   for (let i = 0; i < 5; i++) {
-    await page.keyboard.press(i == 3 ? "F8" : "F7");
+    await page.keyboard.press(i === 3 ? "F8" : "F7");
     await sleep(60);
   }
   await page.evaluate(() => {
@@ -69,7 +70,7 @@ try {
         );
       }),
     );
-    if (i % 2 == 0) {
+    if (i % 2 === 0) {
       await page.evaluate(() => {
         const g = window.__game,
           d = g.doors.of(1),

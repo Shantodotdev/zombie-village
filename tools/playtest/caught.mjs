@@ -1,4 +1,4 @@
-// someone is caught in the open near a lamp: node caught.mjs <name> <prefix> [zombies] [rescue]
+// someone is caught near a lamp and eaten, or saved: caught <name> <prefix> [zombies] [rescue]
 import { open, sleep, shot } from "./lib.mjs";
 const [name = "Bram", pre = "ca", nz = "3", rescue] = process.argv.slice(2);
 const { browser, page, logs } = await open("debug", [1280, 720]);
@@ -166,6 +166,7 @@ try {
   console.log("slow", r.slow.join(" ") || "none", "| shots", n);
   console.log(errs() || "no errors");
 } catch (e) {
+  process.exitCode = 1;
   console.log("FAILED", e.message, errs());
 } finally {
   await browser.close();

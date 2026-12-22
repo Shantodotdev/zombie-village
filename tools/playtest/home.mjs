@@ -1,4 +1,5 @@
-import { open, sleep, shot } from "./lib.mjs";
+// at the evening bell everybody finds the way home around the animals
+import { open, sleep } from "./lib.mjs";
 const { browser, page, logs } = await open();
 page.on("framenavigated", (f) => console.log("NAVIGATED", f.url()));
 page.on("error", (e) => console.log("CRASH", e.message));

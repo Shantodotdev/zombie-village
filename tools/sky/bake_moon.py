@@ -1,4 +1,4 @@
-"""Bakes the visible side of the moon for src/env/skyfx.ts.
+"""Bakes the visible side of the moon for src/features/sky/skyfx.ts.
 
 NASA SVS CGI Moon Kit (public domain, https://svs.gsfc.nasa.gov/4720): the LROC colour map
 and the LOLA elevation map are projected to a disc and lit from one side, a few days off full,

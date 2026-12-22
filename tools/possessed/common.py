@@ -132,7 +132,7 @@ NEXT = {"thigh": "calf", "upperarm": "lowerarm"}
 LIMBS = [k + s for k in ("thigh_", "upperarm_") for s in "lr"]
 ABOVE = {"thigh_l": "pelvis", "thigh_r": "pelvis", "upperarm_l": "clavicle_l", "upperarm_r": "clavicle_r"}
 # Bones between a limb and the one above it: they swing with the limb, but turn about its length only by this share of its turn
-# (in the game: LimbRoot in src/zombies/possessed.ts).
+# (in the game: LimbRoot in src/features/zombies/possessed.ts).
 ROOTS = [(b.replace("_", f"_root{i}_"), b, f) for b in LIMBS for i, f in ((0, 0.0), (1, 0.5))]
 
 

@@ -1,6 +1,6 @@
 """One Blender file for every model of the game, in blender/, with its pictures, skeleton and clips.
 
-    blender -b --factory-startup --python tools/blender/make_blends.py -- [part of a name ...]
+    ./game models make [part of a name ...]
 
 Files that are there already are left alone (they may have been edited): delete one to make it anew.
 Pictures the game keeps beside its models are linked, not copied: paint over them in public/assets.

@@ -1,9 +1,9 @@
-// The poses the game will put her in (src/zombies/weird.ts), for a skeleton read from a GLB: skin matrices for every
+// The poses the game will put her in (src/features/zombies/weird.ts), for a skeleton read from a GLB: skin matrices for every
 // bone at some moments of every clip, so that gown and hair can be hung in Blender from the body as it will stand.
 //   node tools/possessed/poses.mjs <body.glb> <out.json>
 import { readFileSync, writeFileSync } from "node:fs";
 import * as THREE from "three";
-import { weirdClips } from "../../src/zombies/weird.ts";
+import { weirdClips } from "../../src/features/zombies/weird.ts";
 
 const [glb, out] = process.argv.slice(2);
 const b = readFileSync(glb);

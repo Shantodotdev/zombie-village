@@ -7,8 +7,8 @@ import { readFileSync } from "node:fs";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { EventBus } from "../../src/core/events";
 import { CollisionWorld } from "../../src/core/collision";
-import { createZombies } from "../../src/zombies/zombies";
-import { loadModelSet } from "../../src/zombies/models";
+import { createZombies } from "../../src/features/zombies/zombies";
+import { loadModelSet } from "../../src/features/zombies/models";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 
 const g = globalThis as unknown as Record<string, unknown>;
@@ -104,7 +104,7 @@ const ctx = {
     pixelRatio: 1,
   },
   terrain: {
-    heightAt: (x: number, z: number) => Math.sin(x * 0.05) * 0.5,
+    heightAt: (x: number) => Math.sin(x * 0.05) * 0.5,
     waterAt: () => null,
   },
   time,
@@ -304,9 +304,7 @@ console.log("done ok, damage taken", dmg);
     for (const [k, clip] of Object.entries(tpl.clips)) {
       const a = mixer.clipAction(clip!);
       a.play();
-      let minY = 9,
-        maxY = -9,
-        hmin = 9,
+      let hmin = 9,
         hmax = -9,
         zmin = 9,
         zmax = -9;

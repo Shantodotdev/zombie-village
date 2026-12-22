@@ -7,9 +7,9 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 
-import { insist } from "./fetchFile";
+import { insist } from "./fetch-file";
 import { SHRUNK } from "./shrunk";
-import { texturePress } from "./texturePress";
+import { texturePress } from "./texture-press";
 
 /** The name under which a picture can be had: many a .jpg was made a smaller .webp. */
 export function picture(path: string): string {

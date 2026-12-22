@@ -1,6 +1,6 @@
 """Puts edited Blender files back into the game: blender/<name>.blend -> public/assets/<name>.glb.
 
-    blender -b --factory-startup --python tools/blender/to_game.py -- blender/villagers/tomas.blend ...
+    ./game models to-game blender/villagers/tomas.blend ...
 
 Keep the names of objects, bones, materials and clips: the game looks things up by them.
 Add --out <folder> to write somewhere else first.

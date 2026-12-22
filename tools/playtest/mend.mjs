@@ -1,3 +1,4 @@
+// a beaten door is mended with E
 import { open, sleep, shot } from "./lib.mjs";
 const { browser, page, logs } = await open("debug", [1280, 720]);
 const h = () =>

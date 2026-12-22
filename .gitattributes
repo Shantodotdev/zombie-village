@@ -1,0 +1,15 @@
+* text=auto eol=lf
+
+*.blend binary
+*.glb binary
+*.bin binary
+*.avif binary
+*.webp binary
+*.jpg binary
+*.png binary
+*.ogg binary
+*.mp3 binary
+*.wav binary
+
+# Written by ./game pictures shrink
+src/core/shrunk.ts linguist-generated

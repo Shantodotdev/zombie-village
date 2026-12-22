@@ -1,3 +1,4 @@
+// which ear hears a step, from where, and through a wall
 import { open, sleep } from "./lib.mjs";
 const { browser, page, logs } = await open("debug", [800, 500]);
 const ev = (f, ...a) => page.evaluate(f, ...a);
@@ -10,7 +11,7 @@ try {
   await sleep(400);
   console.log(
     await ev(async () => {
-      const E = await import("/src/audio/engine.ts");
+      const E = await import("/src/features/audio/engine.ts");
       const M = __game.camera.matrixWorld.constructor;
       const rows = [];
       for (const [who, x, z, dull] of [
@@ -25,7 +26,7 @@ try {
         let L = 0,
           R = 0,
           H = 0;
-        for (let n = 0; n < 6; n++) {
+        for (let n = 0, stalls = 0; n < 6; n++) {
           const o = new OfflineAudioContext(2, 44100, 44100);
           Object.defineProperty(o, "state", { value: "running" });
           E.useContext(o);
@@ -39,7 +40,16 @@ try {
             dull,
             crisp: 13,
           });
-          const b = await o.startRendering();
+          // Chrome now and then never finishes a rendering: then take a new one
+          const b = await Promise.race([
+            o.startRendering(),
+            new Promise((r) => setTimeout(r, 4000)),
+          ]);
+          if (!b) {
+            if (++stalls > 5) throw new Error("the sound was never rendered");
+            n--;
+            continue;
+          }
           const e = (c, hi) => {
             const d = b.getChannelData(c);
             let s = 0;
@@ -68,6 +78,7 @@ try {
       .join("\n") || "no errors",
   );
 } catch (e) {
+  process.exitCode = 1;
   console.log("FAILED", e.message);
 } finally {
   await browser.close();

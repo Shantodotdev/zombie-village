@@ -1,3 +1,4 @@
+// nobody walks through people, cows, beasts or birds
 import { open, sleep, shot } from "./lib.mjs";
 const { browser, page, logs } = await open();
 const ev = (f, ...a) => page.evaluate(f, ...a);

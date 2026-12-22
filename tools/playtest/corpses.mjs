@@ -1,4 +1,4 @@
-// many dead lie in the square through the night, then the sun comes. node corpses.mjs <count>
+// many bodies lie till the sun burns them: corpses [count]
 import { open, sleep, shot } from "./lib.mjs";
 const want = +(process.argv[2] ?? 120);
 const { browser, page, logs } = await open("debug", [1280, 720]);
@@ -54,10 +54,10 @@ try {
     for (let k = 0; k < 12; k++)
       await page.keyboard.press(k % 4 === 3 ? "F9" : "F7");
     await sleep(120);
-    await ev((r) => {
+    await ev(() => {
       const V = g.player.position.constructor;
       const zs = [...g.damageables].filter((z) => "prey" in z && z.alive);
-      zs.forEach((z, i) => {
+      zs.forEach((z) => {
         const x = 2 + (Math.random() - 0.5) * 26,
           zz = 10 - Math.random() * 28;
         z.root.position.set(x, g.terrain.heightAt(x, zz), zz);
@@ -74,7 +74,7 @@ try {
           }),
         150,
       );
-    }, r);
+    });
     await sleep(2300);
   }
   await sleep(9000);
@@ -113,6 +113,7 @@ try {
       .join("\n") || "no errors",
   );
 } catch (e) {
+  process.exitCode = 1;
   console.log(
     "FAILED",
     e.message,

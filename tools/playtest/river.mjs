@@ -1,4 +1,4 @@
-// the big river: node river.mjs swim | cross | look
+// the river: river swim | cross | look
 import { open, sleep, shot } from "./lib.mjs";
 const mode = process.argv[2];
 const { browser, page, logs } = await open("debug", [1280, 720]);
@@ -19,8 +19,8 @@ try {
   await sleep(700);
   await ev(async () => {
     window.g = __game;
-    window.L = (await import("/src/world/ground/riverShape.ts")).RIVER_LINE;
-    window.cur = (await import("/src/world/ground/current.ts")).currentAt;
+    window.L = (await import("/src/features/ground/river-shape.ts")).RIVER_LINE;
+    window.cur = (await import("/src/features/ground/current.ts")).currentAt;
     setInterval(() => (g.player.health = 100), 200);
     window.near = (x) =>
       L.reduce((a, b) => (Math.abs(b.x - x) < Math.abs(a.x - x) ? b : a));
@@ -138,7 +138,7 @@ try {
         const p = z.root.position;
         z.takeHit(900, new V(p.x, p.y + 1.2, p.z), new V(0, 0, 1), false);
       }
-      const s = put(-12, -(near(-12).half + 1));
+      put(-12, -(near(-12).half + 1));
       __look(yawTo(-0.5, 1), -0.2);
     });
     const body = () =>
@@ -212,6 +212,7 @@ try {
       .join("\n") || "no errors",
   );
 } catch (e) {
+  process.exitCode = 1;
   console.log("FAILED", e.stack);
 } finally {
   await browser.close();

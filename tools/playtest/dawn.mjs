@@ -1,3 +1,4 @@
+// the villagers come out at dawn and doors are mended
 import { open, sleep } from "./lib.mjs";
 const { browser, page, logs } = await open("debug", [960, 540]);
 const st = (t) =>
@@ -23,7 +24,7 @@ try {
   await st("night");
   await page.evaluate(() => {
     const g = window.__game,
-      [a, b, c, d] = g.villagers.people;
+      [, , , d] = g.villagers.people;
     for (const v of g.villagers.people) if (v.state === "wait") v.follow();
     while (!g.doors.of(d.who.home).hit(60));
   });

@@ -1,3 +1,4 @@
+// lighting arrows at the fire and burning the dead, in pictures
 import { open, sleep, shot } from "./lib.mjs";
 const { browser, page, logs } = await open("debug", [1600, 900]);
 try {

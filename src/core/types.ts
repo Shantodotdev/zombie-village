@@ -3,12 +3,12 @@ import type { EventBus } from "./events";
 import type { CollisionWorld } from "./collision";
 import type { Crowd } from "./crowd";
 import type { Assets } from "./assets";
-import type { Physics } from "../physics/physics";
-import type { Doors } from "../world/village/doors";
-import type { NavField } from "../zombies/navfield";
-import type { Gore } from "../zombies/limbs";
-import type { HerdMember } from "../animals/cows";
-import type { Villagers } from "../villagers/villagers";
+import type { Physics } from "../features/physics/physics";
+import type { Doors } from "../features/village/doors";
+import type { NavField } from "../features/zombies/navfield";
+import type { Gore } from "../features/zombies/limbs";
+import type { HerdMember } from "../features/animals/cows";
+import type { Villagers } from "../features/villagers/villagers";
 
 /** Anything updated every frame. `dt` is seconds since last frame (clamped), `time` is seconds since start. */
 export interface System {
@@ -18,7 +18,7 @@ export interface System {
 
 export type DayPhase = "day" | "dusk" | "night" | "dawn";
 
-/** Written by the env module (src/env), read by everyone else. */
+/** Written by the env module (src/features/sky), read by everyone else. */
 export interface TimeOfDay {
   phase: DayPhase;
   /** Seconds elapsed inside the current phase. */
@@ -44,7 +44,7 @@ export interface TimeOfDay {
   timeScale: number;
 }
 
-/** Implemented by src/world/terrain.ts. */
+/** Implemented by src/features/ground/terrain.ts. */
 export interface TerrainQuery {
   /**
    * Ground height (world y) at x,z; in water, the height of the bed. On the bridge it is the deck,
@@ -53,7 +53,7 @@ export interface TerrainQuery {
   heightAt(x: number, z: number, y?: number): number;
   /** World-space ground normal at x,z (writes into `out`). */
   normalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3;
-  /** Water surface height if (x,z) is inside the pond, otherwise null. */
+  /** Water surface height if (x,z) is in the pond or the river, otherwise null. */
   waterAt(x: number, z: number, y?: number): number | null;
   /** The terrain mesh (for arrow raycasts). */
   mesh: THREE.Object3D;
@@ -70,7 +70,7 @@ export interface PlayerState {
   damage(amount: number, from: THREE.Vector3): void;
 }
 
-/** Something arrows and knife can hit (zombies, cows). */
+/** Something arrows and knife can hit (zombies). */
 export interface Damageable {
   /** Root object; raycasts are done against `hitMeshes`. */
   root: THREE.Object3D;
@@ -126,7 +126,7 @@ export interface GameContext {
   terrain: TerrainQuery;
   time: TimeOfDay;
   player: PlayerState;
-  /** Everything arrows/knife can damage. Zombies/cows register and unregister themselves. */
+  /** Everything arrows/knife can damage. Zombies register and unregister themselves. */
   damageables: Set<Damageable>;
   /** Objects arrows should stop on (houses, fences, trees, terrain). Static world modules push into this. */
   solidMeshes: THREE.Object3D[];

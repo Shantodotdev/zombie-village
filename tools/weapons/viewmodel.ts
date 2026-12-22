@@ -7,11 +7,11 @@ import * as THREE from "three";
 import { Assets } from "../../src/core/assets";
 import { EventBus } from "../../src/core/events";
 import type { GameContext } from "../../src/core/types";
-import { createKnife } from "../../src/weapons/knife";
-import { loadArms, placeArm } from "../../src/weapons/arms";
-import { loadLongModel } from "../../src/weapons/models";
-import { playerStatus as ps } from "../../src/player/status";
-import type { SolidIndex } from "../../src/weapons/solids";
+import { createKnife } from "../../src/features/weapons/knife";
+import { loadArms, placeArm } from "../../src/features/weapons/arms";
+import { loadLongModel } from "../../src/features/weapons/models";
+import { playerStatus as ps } from "../../src/features/player/status";
+import type { SolidIndex } from "../../src/features/weapons/solids";
 
 const renderer = new THREE.WebGLRenderer({
   antialias: true,

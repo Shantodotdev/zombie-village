@@ -1,0 +1,1612 @@
+/* Art direction: worn print. Bone ink, soot and dried blood; every shape is a
+   picture from public/assets/ui (drawn by tools/ui/make_art.py).
+   Sizes are rem: the root size follows the window, so the HUD keeps its share
+   of the picture from 720p to 1440p and ultrawide. */
+@font-face {
+  font-family: "Vod Woodcut";
+  src: url("/assets/ui/fonts/vod-woodcut.woff2") format("woff2");
+  font-display: block;
+}
+@font-face {
+  font-family: "Big Shoulders";
+  src: url("/assets/ui/fonts/big-shoulders-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: block;
+}
+@font-face {
+  font-family: "Big Shoulders";
+  src: url("/assets/ui/fonts/big-shoulders-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: block;
+}
+
+html {
+  font-size: clamp(11px, min(1.78vh, 1.12vw), 40px);
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #070605;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor:
+    url("/assets/ui/cursor.png") 4 3,
+    default;
+}
+#game {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
+#ui-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--bone);
+  font:
+    400 1.25rem/1.25 "Big Shoulders",
+    "Arial Narrow",
+    sans-serif;
+  --bone: #e8dcc0;
+  --ash: #b9ac90;
+  --blood: #c22a1b;
+  --tallow: #ffc678;
+  --soot:
+    0 0 0.12em rgba(5, 4, 3, 0.95), 0 0.06em 0.3em rgba(5, 4, 3, 0.85),
+    0 0 1em rgba(5, 4, 3, 0.55);
+  --cut: "Vod Woodcut", Georgia, serif;
+}
+#ui-root button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: inherit;
+}
+
+/* ------------------------------------------------------------ key caps */
+.key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 2.2rem;
+  height: 2.2rem;
+  padding: 0 0.62rem 0.14rem;
+  margin-right: 0.3rem;
+  border: 0 solid transparent;
+  border-image: url("/assets/ui/key.webp") 30 fill / 0.7rem;
+  color: var(--bone);
+  font:
+    700 1.12rem/1 "Big Shoulders",
+    sans-serif;
+  text-shadow: none;
+}
+.key.mouse {
+  padding: 0 0.3rem 0.1rem;
+}
+.key svg {
+  width: 1rem;
+  height: 1.35rem;
+}
+
+/* ------------------------------------------------------------ screens */
+.vod-screen {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.5s ease,
+    visibility 0s linear 0.5s;
+  text-shadow: var(--soot);
+}
+.vod-screen.show {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 0.6s ease,
+    visibility 0s;
+}
+
+/* loading */
+#vod-loading {
+  background: radial-gradient(
+    ellipse at 50% 42%,
+    #1d1712 0%,
+    #0d0a08 48%,
+    #050403 100%
+  );
+}
+#vod-loading .vod-logo {
+  position: absolute;
+  left: 50%;
+  top: 14vh;
+  margin-left: -22.2rem;
+  width: 46rem;
+}
+.vod-loadrow {
+  position: absolute;
+  left: 50%;
+  bottom: 13vh;
+  width: 34rem;
+  margin-left: -17rem;
+  text-align: center;
+}
+.vod-pull {
+  position: relative;
+  height: 1.9rem;
+  overflow: hidden;
+}
+.vod-pull::before,
+.vod-pull i {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/assets/ui/breath.webp") center / 100% 100%;
+}
+.vod-pull::before {
+  opacity: 0.14;
+}
+.vod-pull span {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  transform: translateX(-100%);
+  transition: transform 0.35s ease-out;
+}
+.vod-pull i {
+  transform: translateX(100%);
+  transition: transform 0.35s ease-out;
+}
+#vod-tip {
+  margin-top: 1.1rem;
+  min-height: 1.6rem;
+  color: var(--ash);
+  font-size: 1.3rem;
+}
+
+/* logo with the lit doorway breathing in the A */
+.vod-logo {
+  position: relative;
+  aspect-ratio: 1720 / 867;
+  background: url("/assets/ui/logo.webp") center / 100% 100%;
+}
+.vod-logo::after {
+  content: "";
+  position: absolute;
+  left: 42%;
+  top: 50%;
+  width: 26%;
+  aspect-ratio: 1;
+  background: radial-gradient(
+    circle,
+    rgba(255, 176, 84, 0.5) 0%,
+    rgba(255, 140, 50, 0.16) 38%,
+    transparent 68%
+  );
+  animation: vod-candle 5.3s linear infinite;
+}
+@keyframes vod-candle {
+  0%,
+  100% {
+    opacity: 0.75;
+  }
+  9% {
+    opacity: 0.95;
+  }
+  13% {
+    opacity: 0.55;
+  }
+  17% {
+    opacity: 0.9;
+  }
+  41% {
+    opacity: 0.7;
+  }
+  58% {
+    opacity: 1;
+  }
+  61% {
+    opacity: 0.35;
+  }
+  64% {
+    opacity: 0.85;
+  }
+  83% {
+    opacity: 0.6;
+  }
+}
+
+/* start, pause and death share one layout: a column of ink on the left */
+.vod-menu {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(6, 5, 4, 0.9) 0%,
+      rgba(6, 5, 4, 0.72) 28%,
+      rgba(6, 5, 4, 0.18) 62%,
+      rgba(6, 5, 4, 0.3) 100%
+    ),
+    linear-gradient(
+      0deg,
+      rgba(6, 5, 4, 0.75) 0%,
+      transparent 32%,
+      transparent 76%,
+      rgba(6, 5, 4, 0.6) 100%
+    );
+}
+.vod-col {
+  position: absolute;
+  left: max(4.5rem, 6.5vw);
+  top: 0;
+  bottom: 0;
+  width: 42rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+#vod-start .vod-col {
+  padding-bottom: 2.5rem;
+}
+#vod-start .vod-logo {
+  width: 41rem;
+  margin: 0 0 1.2rem -1.6rem;
+}
+.vod-head {
+  font: 400 6.4rem/1 var(--cut);
+}
+.vod-line {
+  margin: 0.5rem 0 0;
+  color: var(--ash);
+  font-size: 1.55rem;
+}
+.vod-rule {
+  width: 30rem;
+  height: 1.3rem;
+  margin: 1.1rem 0 1.3rem -1.5rem;
+  background: url("/assets/ui/rule.webp") left / 100% 100%;
+}
+
+/* menu entries */
+.vod-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+#ui-root .vod-item {
+  position: relative;
+  display: block;
+  padding: 0.42rem 5rem 0.5rem 0.2rem;
+  pointer-events: auto;
+  color: var(--bone);
+  font: 400 2.45rem/1.15 var(--cut);
+  opacity: 0.74;
+  transition:
+    transform 0.16s ease-out,
+    opacity 0.16s;
+}
+.vod-item::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: -5.4rem;
+  right: -1rem;
+  top: -0.45rem;
+  bottom: -0.55rem;
+  background: url("/assets/ui/smear-blood.webp") left / 100% 100%;
+  opacity: 0;
+  transform: scaleX(0.35);
+  transform-origin: left;
+  transition:
+    transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1),
+    opacity 0.1s;
+}
+.vod-item::after {
+  content: "";
+  position: absolute;
+  left: -5.1rem;
+  top: 50%;
+  width: 4.4rem;
+  height: 0.83rem;
+  margin-top: -0.4rem;
+  background: url("/assets/ui/pointer.webp") center / 100% 100%;
+  opacity: 0;
+  transform: translateX(-2rem);
+  transition:
+    transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1),
+    opacity 0.12s;
+}
+#ui-root .vod-item.on {
+  opacity: 1;
+  transform: translateX(3.6rem);
+}
+.vod-item.on::before {
+  opacity: 0.95;
+  transform: none;
+}
+.vod-item.on::after {
+  opacity: 1;
+  transform: none;
+}
+#ui-root .vod-item:active {
+  transform: translateX(3.2rem);
+}
+.vod-item .key {
+  margin-left: 0.9rem;
+  vertical-align: 0.35rem;
+}
+.vod-foot {
+  position: absolute;
+  left: max(4.5rem, 6.5vw);
+  bottom: 2.6rem;
+  color: var(--ash);
+  font-size: 1.2rem;
+  display: flex;
+  align-items: center;
+}
+.vod-foot span {
+  margin: 0 1.8rem 0 0.35rem;
+}
+
+/* side page: controls and settings */
+.vod-page {
+  position: absolute;
+  right: max(4rem, 6vw);
+  top: 50%;
+  width: 37rem;
+  padding: 3.4rem 3.2rem 3.4rem 4rem;
+  transform: translate(1.6rem, -50%);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.22s,
+    transform 0.22s ease-out,
+    visibility 0s linear 0.22s;
+}
+.vod-page::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -5rem -9rem -5rem -8rem;
+  background: radial-gradient(
+    ellipse closest-side,
+    rgba(6, 5, 4, 0.94) 0%,
+    rgba(6, 5, 4, 0.86) 55%,
+    transparent 100%
+  );
+}
+.vod-page.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate(0, -50%);
+  transition:
+    opacity 0.22s,
+    transform 0.22s ease-out,
+    visibility 0s;
+}
+.vod-page h2 {
+  margin: 0;
+  font: 400 2.7rem/1 var(--cut);
+}
+.vod-page .vod-rule {
+  width: 100%;
+  height: 1rem;
+  margin: 0.7rem 0 1.1rem -1.4rem;
+}
+.vod-keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.62rem 1.5rem;
+  align-items: center;
+  font-size: 1.36rem;
+}
+.vod-keys > span:nth-child(odd) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* settings rows */
+#ui-root .vod-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  margin-bottom: 1.6rem;
+  font-size: 1.45rem;
+}
+.vod-row output,
+.vod-row b {
+  font: 400 1.75rem/1 var(--cut);
+}
+#ui-root button.vod-row {
+  font:
+    400 1.45rem/1.25 "Big Shoulders",
+    sans-serif;
+  text-shadow: var(--soot);
+  width: 100%;
+  pointer-events: auto;
+}
+#ui-root button.vod-row:hover b,
+#ui-root button.vod-row:focus-visible b,
+.vod-sens:hover output,
+.vod-sens:focus-within output {
+  color: var(--tallow);
+}
+.vod-sens input {
+  grid-column: 1 / -1;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 4rem;
+  margin: 0.2rem 0 0;
+  background: url("/assets/ui/rail.webp") center 88% / 100% 2.7rem no-repeat;
+  outline: none;
+  cursor: inherit;
+}
+.vod-sens input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 2rem;
+  height: 3rem;
+  margin-top: -1.3rem;
+  border: 0;
+  background: url("/assets/ui/thumb.webp") center / 100% 100% no-repeat;
+}
+.vod-sens input::-moz-range-thumb {
+  width: 2rem;
+  height: 3rem;
+  border: 0;
+  border-radius: 0;
+  background: url("/assets/ui/thumb.webp") center / 100% 100% no-repeat;
+}
+
+/* death */
+#vod-death {
+  background:
+    linear-gradient(rgba(8, 3, 2, 0.35), rgba(8, 3, 2, 0.35)),
+    url("/assets/ui/gore-b.webp") center / 100% 100%,
+    radial-gradient(
+      ellipse at 64% 45%,
+      transparent 0%,
+      rgba(10, 2, 1, 0.55) 60%,
+      rgba(8, 2, 1, 0.92) 100%
+    ),
+    linear-gradient(90deg, rgba(8, 3, 2, 0.94) 0%, rgba(8, 3, 2, 0.4) 70%);
+  transition:
+    opacity 1.6s ease,
+    visibility 0s;
+}
+#vod-death .vod-head {
+  color: var(--blood);
+  font-size: 9.6rem;
+  margin-left: -0.4rem;
+}
+.vod-tally {
+  width: 27rem;
+  margin: 0 0 1.8rem;
+  font-size: 1.6rem;
+}
+.vod-tally div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0.16rem 0;
+}
+.vod-tally span {
+  color: var(--ash);
+}
+.vod-tally b {
+  font: 400 2.3rem/1.15 var(--cut);
+}
+
+/* air: fog banks and ash drifting over the menus, compositor only */
+#vod-air {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.8s,
+    visibility 0s linear 0.8s;
+}
+#vod-air.show {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 1.4s;
+}
+#vod-air i {
+  position: absolute;
+  display: block;
+}
+#vod-air .f1,
+#vod-air .f2 {
+  left: 0;
+  width: 240vh;
+  min-width: 200vw;
+  bottom: -6vh;
+  height: 62vh;
+  background: url("/assets/ui/fog.webp") 0 0 / 100vh 100% repeat-x;
+  animation: vod-fog 70s linear infinite;
+}
+#vod-air .f2 {
+  bottom: -20vh;
+  opacity: 0.8;
+  background-size: 160vh 100%;
+  animation: vod-fog2 64s linear infinite;
+}
+@keyframes vod-fog {
+  to {
+    transform: translateX(-100vh);
+  }
+}
+@keyframes vod-fog2 {
+  from {
+    transform: translateX(-160vh);
+  }
+}
+#vod-air .a1,
+#vod-air .a2 {
+  inset: -70vh 0 0 -70vh;
+  background: url("/assets/ui/ash.webp") 0 0 / 70vh 70vh;
+  animation: vod-ash 26s linear infinite;
+}
+#vod-air .a2 {
+  inset: -110vh 0 0 -110vh;
+  background-size: 110vh 110vh;
+  opacity: 0.6;
+  animation: vod-ash2 21s linear infinite;
+}
+@keyframes vod-ash {
+  to {
+    transform: translate(70vh, 70vh);
+  }
+}
+@keyframes vod-ash2 {
+  to {
+    transform: translate(110vh, 110vh);
+  }
+}
+
+/* black that lifts when the run begins */
+#vod-curtain {
+  position: absolute;
+  inset: 0;
+  background: #050403;
+  opacity: 0;
+}
+#vod-curtain.lift {
+  animation: vod-lift 2.2s ease-in-out;
+}
+@keyframes vod-lift {
+  0%,
+  28% {
+    opacity: 1;
+  }
+}
+
+/* ------------------------------------------------------------ hud */
+#vod-hud {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.35s;
+  text-shadow: var(--soot);
+}
+#vod-hud.show {
+  opacity: 1;
+}
+#vod-hud.paused {
+  opacity: 0;
+}
+.fades {
+  transition: opacity 0.9s ease;
+}
+.fades.lit {
+  transition-duration: 0.1s;
+}
+
+/* health and breath, bottom left */
+#vod-vitals {
+  position: absolute;
+  left: 2.4rem;
+  bottom: 2rem;
+  width: 20rem;
+  height: 4.4rem;
+}
+#vod-hp {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 20rem;
+  height: 2.75rem;
+  background: url("/assets/ui/health-back.webp") center / 100% 100%;
+  opacity: 0;
+}
+#vod-hp canvas {
+  width: 100%;
+  height: 100%;
+}
+#vod-hp.shake {
+  animation: vod-shake 0.42s linear;
+}
+@keyframes vod-shake {
+  0% {
+    transform: translate(0.7rem, -0.3rem) rotate(1.4deg);
+  }
+  20% {
+    transform: translate(-0.6rem, 0.25rem) rotate(-1.2deg);
+  }
+  42% {
+    transform: translate(0.4rem, 0.18rem) rotate(0.8deg);
+  }
+  66% {
+    transform: translate(-0.2rem, -0.1rem) rotate(-0.4deg);
+  }
+}
+#vod-hp.low canvas {
+  transform-origin: 0 50%;
+  animation: vod-beat 1.05s ease-in-out infinite;
+}
+@keyframes vod-beat {
+  0%,
+  46%,
+  100% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  10% {
+    transform: scale(1.035, 1.28);
+    opacity: 1;
+  }
+  20% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  30% {
+    transform: scale(1.02, 1.16);
+    opacity: 1;
+  }
+}
+#vod-st {
+  position: absolute;
+  left: 0;
+  bottom: 3rem;
+  width: 16rem;
+  height: 1.15rem;
+  opacity: 0;
+}
+#vod-st span,
+#vod-st i {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+#vod-st i {
+  background: url("/assets/ui/breath.webp") center / 100% 100%;
+}
+#vod-st.spent i {
+  animation: vod-gasp 0.55s ease-in-out infinite alternate;
+}
+@keyframes vod-gasp {
+  to {
+    opacity: 0.35;
+  }
+}
+
+/* weapon and quiver, over the small map */
+#vod-arms {
+  position: absolute;
+  right: 2.6rem;
+  bottom: 19.4rem;
+  width: 19rem;
+  height: 9rem;
+  transform: scale(0.78);
+  transform-origin: 100% 100%;
+}
+
+/* the small map, bottom right */
+#vod-map {
+  position: absolute;
+  right: 1.2rem;
+  bottom: 0.8rem;
+  width: 18rem;
+  height: 18rem;
+}
+#vod-map.away {
+  visibility: hidden;
+}
+
+/* the full map: a worn sheet on a dark table */
+#vod-chart {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  text-shadow: var(--soot);
+  background: #0f0b08;
+}
+#vod-chart.show {
+  opacity: 1;
+  visibility: visible;
+}
+#vod-chart > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#vod-chart .side {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 26rem;
+  padding: 2.6rem 0 0 2.8rem;
+  box-sizing: border-box;
+  background: linear-gradient(
+    90deg,
+    rgba(8, 6, 4, 0.94) 0%,
+    rgba(8, 6, 4, 0.88) 62%,
+    transparent 100%
+  );
+}
+#vod-chart h2 {
+  margin: 0;
+  font: 400 3rem/1 var(--cut);
+}
+#vod-chart .vod-rule {
+  width: 19rem;
+  height: 0.9rem;
+  margin: 0.6rem 0 0.7rem -0.9rem;
+}
+#vod-chart .signs {
+  display: grid;
+  grid-template-columns: 2.6rem auto;
+  column-gap: 0.8rem;
+  grid-auto-rows: 2.42rem;
+  align-items: center;
+  justify-content: start;
+  font-size: 1.35rem;
+}
+#vod-chart .signs canvas {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+#vod-chart .foot {
+  position: absolute;
+  left: 2.8rem;
+  bottom: 1.3rem;
+  font-size: 1.25rem;
+}
+#vod-chart .foot p {
+  display: flex;
+  align-items: center;
+  margin: 0.35rem 0 0;
+}
+#vod-chart .foot .key {
+  margin-right: 0.6rem;
+}
+#vod-chart .foot .key:nth-child(n + 2) {
+  margin-left: 1.4rem;
+}
+#vod-chart .hand {
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 40px;
+  height: 40px;
+  background: url("/assets/ui/cursor.png") 0 0 no-repeat;
+}
+#vod-goon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 62vh;
+  text-align: center;
+  font-size: 1.6rem;
+  text-shadow: var(--soot);
+  opacity: 0;
+}
+#vod-goon.show {
+  opacity: 1;
+}
+#vod-arms::before {
+  content: "";
+  position: absolute;
+  inset: -2rem -4rem -2.4rem -3rem;
+  background: radial-gradient(
+    ellipse closest-side,
+    rgba(5, 4, 3, 0.5),
+    transparent
+  );
+}
+.vod-weapon {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 12rem;
+  height: 4.8rem;
+  opacity: 0;
+  transform: translateY(1rem) scale(0.9);
+  transition:
+    opacity 0.2s,
+    transform 0.25s ease-out;
+  background: center / 100% 100%;
+}
+.vod-weapon.bow {
+  background-image: url("/assets/ui/bow.webp");
+}
+.vod-weapon.knife {
+  background-image: url("/assets/ui/knife.webp");
+  top: 1.6rem;
+}
+.vod-weapon.on {
+  opacity: 1;
+  transform: none;
+}
+#vod-quiver {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  height: 3.6rem;
+  width: 19rem;
+  transition: opacity 0.2s;
+}
+#vod-quiver canvas {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 13rem;
+  height: 3.6rem;
+}
+#vod-arrows {
+  position: absolute;
+  bottom: 0.1rem;
+  right: 13.4rem;
+  text-align: right;
+  font: 400 3.5rem/1 var(--cut);
+}
+#vod-quiver.low #vod-arrows {
+  color: #ff6a50;
+}
+#vod-quiver.bump #vod-arrows {
+  animation: vod-bump 0.25s ease-out;
+}
+@keyframes vod-bump {
+  0% {
+    transform: scale(1.22);
+  }
+}
+#vod-arms.knife #vod-quiver {
+  opacity: 0.35;
+}
+
+/* sun and moon, top centre */
+#vod-dial {
+  position: absolute;
+  left: 50%;
+  top: 1.5rem;
+  width: 13rem;
+  height: 5.6rem;
+  margin-left: -6.5rem;
+}
+#vod-dial::before {
+  content: "";
+  position: absolute;
+  inset: -4rem -7rem -2.6rem;
+  background: radial-gradient(
+    ellipse closest-side,
+    rgba(5, 4, 3, 0.17),
+    rgba(5, 4, 3, 0.07) 50%,
+    transparent
+  );
+}
+#vod-dial .arc {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4.64rem;
+  background: url("/assets/ui/dial.webp") center / 100% 100%;
+  opacity: 0.85;
+}
+#vod-dial .sky {
+  position: absolute;
+  left: -1.5rem;
+  right: -1.5rem;
+  top: -1.2rem;
+  height: 4.72rem;
+  overflow: hidden;
+}
+#vod-dial .orbit {
+  position: absolute;
+  left: 50%;
+  top: 7.7rem;
+  width: 0;
+  height: 0;
+}
+#vod-dial .orbit i {
+  position: absolute;
+  left: -1.6rem;
+  top: -7.63rem;
+  width: 3.2rem;
+  height: 3.2rem;
+  background: url("/assets/ui/sun.webp") center / 100% 100%;
+}
+#vod-dial.night .orbit i {
+  background-image: url("/assets/ui/moon.webp");
+}
+#vod-dial .roofs {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2.2rem;
+  height: 1.74rem;
+  background: url("/assets/ui/roofs.webp") center / 100% 100%;
+}
+#vod-dial.soon .orbit i {
+  animation: vod-gasp 0.7s ease-in-out infinite alternate;
+}
+
+/* notices */
+#vod-wave {
+  position: absolute;
+  left: 50%;
+  top: 6.6rem;
+  width: 30rem;
+  margin-left: -15rem;
+  text-align: center;
+  opacity: 0;
+}
+#vod-wave b {
+  display: block;
+  font: 400 2.3rem/1.1 var(--cut);
+}
+#vod-wave span {
+  font-size: 1.35rem;
+  color: var(--bone);
+}
+#vod-wave::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -1.1rem 2rem;
+  background: url("/assets/ui/smear.webp") center / 100% 100%;
+  opacity: 0.75;
+}
+#vod-wave.play {
+  animation: vod-notice 5s ease both;
+}
+@keyframes vod-notice {
+  0% {
+    opacity: 0;
+    transform: translateY(-0.8rem);
+  }
+  7%,
+  78% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+#vod-feed {
+  position: absolute;
+  right: 2.6rem;
+  top: 2.2rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+#vod-feed div {
+  display: flex;
+  align-items: center;
+  height: 2.3rem;
+  font-size: 1.45rem;
+  animation: vod-row 4.4s ease both;
+}
+#vod-feed i {
+  width: 1.9rem;
+  height: 1.9rem;
+  margin-left: 0.6rem;
+  background: url("/assets/ui/skull.webp") center / 100% 100%;
+  opacity: 0.75;
+}
+#vod-feed .head {
+  color: var(--tallow);
+}
+#vod-feed .head i {
+  opacity: 1;
+}
+@keyframes vod-row {
+  0% {
+    opacity: 0;
+    transform: translateX(1.6rem);
+  }
+  5%,
+  75% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* the big moments: nightfall, dawn */
+#vod-title {
+  position: absolute;
+  left: 50%;
+  top: 23vh;
+  width: 60rem;
+  margin-left: -30rem;
+  text-align: center;
+  opacity: 0;
+}
+#vod-title .bg {
+  position: absolute;
+  left: 8rem;
+  right: 8rem;
+  top: -3rem;
+  height: 15.6rem;
+  background: url("/assets/ui/smear.webp") center / 100% 100%;
+  opacity: 0.85;
+}
+#vod-title .t {
+  position: relative;
+  font: 400 6.6rem/1 var(--cut);
+}
+#vod-title .s {
+  position: relative;
+  margin-top: 0.7rem;
+  font-size: 1.75rem;
+}
+#vod-title .k {
+  position: relative;
+  margin-top: 0.2rem;
+  font-size: 1.3rem;
+  color: var(--ash);
+}
+#vod-title.play {
+  animation: vod-title 5.4s ease both;
+}
+#vod-title.play .bg {
+  animation: vod-wipe 0.7s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+#vod-title.play .t {
+  animation: vod-press 0.5s cubic-bezier(0.2, 0.9, 0.3, 1) 0.12s both;
+}
+#vod-title.dawn {
+  color: var(--tallow);
+}
+#vod-title.dawn.play {
+  animation-duration: 8.5s;
+}
+#vod-title.dawn .bg {
+  left: 0;
+  right: 0;
+  top: -3.6rem;
+  height: 17rem;
+}
+@keyframes vod-title {
+  0%,
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes vod-wipe {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.3) skewX(-14deg);
+  }
+}
+@keyframes vod-press {
+  0% {
+    opacity: 0;
+    transform: scale(1.14);
+  }
+}
+#vod-warm {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: linear-gradient(
+    0deg,
+    rgba(255, 168, 78, 0.24),
+    rgba(255, 190, 120, 0.12) 55%,
+    transparent
+  );
+}
+#vod-warm.play {
+  animation: vod-warm 8.5s ease-in-out both;
+}
+@keyframes vod-warm {
+  25%,
+  45% {
+    opacity: 1;
+  }
+}
+
+/* the villagers, top left: one bust each, always there */
+#vod-folk,
+#vod-s-folk {
+  display: flex;
+}
+#vod-folk {
+  position: absolute;
+  left: 1.9rem;
+  top: 1.7rem;
+}
+#vod-folk:not(:empty)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -4rem -5rem -2.4rem;
+  background: radial-gradient(
+    ellipse closest-side,
+    rgba(5, 4, 3, 0.46),
+    rgba(5, 4, 3, 0.34) 60%,
+    transparent
+  );
+}
+.vod-soul {
+  position: relative;
+  width: 3.5rem;
+  height: 4.6rem;
+}
+.vod-soul i {
+  position: absolute;
+  left: 0.3rem;
+  top: 0.55rem;
+  width: 2.9rem;
+  height: 2.9rem;
+  background: url("/assets/ui/folk.webp") calc(var(--col) * 16.6667%) 0 / 700%
+    300%;
+}
+.vod-soul em {
+  position: absolute;
+}
+.vod-soul span {
+  position: absolute;
+  left: -1rem;
+  right: -1rem;
+  top: 3.6rem;
+  text-align: center;
+  font-size: 1.15rem;
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+.vod-soul.named span {
+  opacity: 1;
+  transition-duration: 0.12s;
+}
+/* under a roof */
+.vod-soul.home i {
+  transform: translateY(0.42rem) scale(0.8);
+  opacity: 0.8;
+}
+.vod-soul.home em {
+  left: 0.1rem;
+  top: -0.35rem;
+  width: 3.3rem;
+  height: 1.56rem;
+  background: url("/assets/ui/gable.webp") center / 100% 100%;
+}
+/* caught outside after the bell */
+.vod-soul.straggler i {
+  background-position-y: 50%;
+  transform: scale(1.12);
+}
+.vod-soul.straggler em {
+  left: 0.2rem;
+  top: 3.36rem;
+  width: 3.1rem;
+  height: 0.22rem;
+  background: var(--tallow);
+  box-shadow: 0 0 0.3rem rgba(5, 4, 3, 0.9);
+  transform: rotate(-1.2deg);
+}
+.vod-soul.straggler span {
+  color: var(--tallow);
+}
+.vod-soul.attacked i {
+  background-position-y: 100%;
+  transform: scale(1.2);
+  animation: vod-plea 0.62s ease-in-out infinite;
+}
+.vod-soul.attacked em {
+  left: -0.7rem;
+  top: 0.15rem;
+  width: 5.1rem;
+  height: 3.5rem;
+  background: radial-gradient(
+    ellipse closest-side,
+    rgba(150, 14, 6, 0.95),
+    rgba(120, 8, 4, 0.55) 55%,
+    transparent
+  );
+  z-index: -1;
+  animation: vod-plea-glow 0.62s ease-in-out infinite;
+}
+.vod-soul.attacked span {
+  color: #ff8a70;
+}
+@keyframes vod-plea {
+  0%,
+  100% {
+    transform: scale(1.06);
+  }
+  35% {
+    transform: scale(1.32);
+  }
+}
+@keyframes vod-plea-glow {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+.vod-soul.dead i {
+  opacity: 0.55;
+}
+.vod-soul.dead em {
+  left: 0.35rem;
+  top: 0.65rem;
+  width: 2.8rem;
+  height: 2.8rem;
+  background: url("/assets/ui/cross.webp") center / 100% 100%;
+}
+.vod-soul.dead span {
+  color: var(--ash);
+}
+
+/* their page beside the pause menu */
+#vod-p-folk {
+  width: 33rem;
+}
+.peopled #vod-pause.show #vod-p-folk {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(0, -50%);
+}
+.peopled.paged #vod-pause.show #vod-p-folk {
+  opacity: 0;
+  visibility: hidden;
+}
+#vod-people > div {
+  display: grid;
+  grid-template-columns: 4.6rem 1fr auto;
+  align-items: center;
+  height: 4.1rem;
+}
+#vod-people .vod-soul {
+  height: 3.6rem;
+}
+#vod-people .vod-soul span {
+  display: none;
+}
+#vod-people p {
+  margin: 0;
+  font: 400 1.7rem/1.1 var(--cut);
+}
+#vod-people small {
+  margin-left: 0.8rem;
+  font:
+    400 1.3rem/1 "Big Shoulders",
+    sans-serif;
+  color: var(--ash);
+}
+#vod-people strong {
+  font-weight: 400;
+  font-size: 1.4rem;
+}
+#vod-people .straggler strong {
+  color: var(--tallow);
+}
+#vod-people .attacked strong {
+  color: #ff7a5e;
+}
+#vod-people .dead p,
+#vod-people .dead strong {
+  color: var(--ash);
+}
+.vod-goal {
+  margin: 1.4rem 0 0;
+  font-size: 1.35rem;
+  line-height: 1.45;
+  color: var(--ash);
+}
+.vod-goal .key {
+  margin: 0 0.35rem 0 0.1rem;
+  height: 1.9rem;
+  min-width: 1.9rem;
+  vertical-align: middle;
+}
+.vod-ifolk,
+.vod-fate {
+  display: none;
+}
+.peopled .vod-ifolk {
+  display: inline;
+}
+.peopled .vod-fate {
+  display: block;
+}
+
+/* after death the living are the score, the killing small print */
+.vod-fate {
+  margin-top: 1.2rem;
+}
+.vod-fate b {
+  display: block;
+  font: 400 3.4rem/1.1 var(--cut);
+}
+.vod-fate > span {
+  display: block;
+  margin: 0.3rem 0 1rem;
+  font-size: 1.6rem;
+  color: var(--ash);
+}
+#vod-s-folk .vod-soul {
+  width: 4.6rem;
+  height: 4rem;
+}
+#vod-s-folk .vod-soul span {
+  display: none;
+}
+.peopled #vod-death .vod-head {
+  font-size: 7.6rem;
+}
+.peopled .vod-tally {
+  font-size: 1.3rem;
+  margin-bottom: 1.2rem;
+}
+.peopled .vod-tally b {
+  font-size: 1.6rem;
+}
+
+/* a line of news, low in the middle where nothing else is written */
+#vod-news {
+  position: absolute;
+  left: 50%;
+  bottom: 5.2rem;
+  width: 50rem;
+  margin-left: -25rem;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+#vod-news.show {
+  opacity: 1;
+  transition-duration: 0.12s;
+}
+#vod-news::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -1.3rem 5rem -1.2rem;
+  background: url("/assets/ui/smear.webp") center / 100% 100%;
+  opacity: 0.86;
+}
+#vod-news b {
+  display: block;
+  font: 400 2.2rem/1.1 var(--cut);
+}
+#vod-news span {
+  font-size: 1.45rem;
+}
+#vod-news.good b {
+  color: var(--tallow);
+}
+#vod-news.bad b {
+  color: #ff7358;
+  font-size: 2.7rem;
+}
+#vod-news.bad.show b {
+  animation: vod-jolt 0.5s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+@keyframes vod-jolt {
+  0% {
+    transform: scale(1.35);
+  }
+  30% {
+    transform: translateX(-0.7rem) scale(0.98);
+  }
+  50% {
+    transform: translateX(0.5rem);
+  }
+  72% {
+    transform: translateX(-0.25rem);
+  }
+}
+
+/* prompt with its key */
+#vod-hint {
+  position: absolute;
+  left: 50%;
+  top: 69vh;
+  display: flex;
+  align-items: center;
+  font-size: 1.5rem;
+  opacity: 0;
+  transform: translate(-50%, 0.6rem);
+  transition:
+    opacity 0.14s,
+    transform 0.14s ease-out;
+}
+#vod-hint.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ------------------------------------------------------------ aim */
+#vod-aim {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+}
+#vod-aim .dot {
+  position: absolute;
+  left: -0.17rem;
+  top: -0.17rem;
+  width: 0.34rem;
+  height: 0.34rem;
+  border-radius: 50%;
+  background: var(--bone);
+  box-shadow: 0 0 0 0.09rem rgba(5, 4, 3, 0.65);
+}
+#vod-aim .jaw {
+  position: absolute;
+  left: 0;
+  top: -1.1rem;
+  width: 0.9rem;
+  height: 2.2rem;
+  opacity: 0;
+}
+#vod-aim.full .dot,
+#vod-aim.full .jaw {
+  --bone: var(--tallow);
+}
+#vod-aim.full .tug {
+  animation: vod-tug 0.16s ease-out;
+}
+@keyframes vod-tug {
+  50% {
+    transform: scale(1.18);
+  }
+}
+#vod-hit {
+  position: absolute;
+  left: -2rem;
+  top: -2rem;
+  width: 4rem;
+  height: 4rem;
+  opacity: 0;
+  color: var(--bone);
+}
+#vod-hit.kill {
+  color: #ff4a30;
+}
+#vod-hit.play {
+  animation: vod-hit 0.32s ease-out;
+}
+#vod-hit.kill.play {
+  animation-duration: 0.55s;
+}
+@keyframes vod-hit {
+  0% {
+    opacity: 1;
+    transform: scale(1.5);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(0.92);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+#vod-skull {
+  position: absolute;
+  left: -8rem;
+  top: 6.4rem;
+  width: 16rem;
+  text-align: center;
+  color: var(--tallow);
+  font: 400 1.7rem/1 var(--cut);
+  opacity: 0;
+}
+#vod-skull i {
+  display: block;
+  width: 2.6rem;
+  height: 2.6rem;
+  margin: 0 auto 0.2rem;
+  background: url("/assets/ui/skull.webp") center / 100% 100%;
+}
+#vod-skull.play {
+  animation: vod-skull 1.3s ease-out;
+}
+@keyframes vod-skull {
+  0% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+  12%,
+  65% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(0.7rem);
+  }
+}
+
+/* ------------------------------------------------------------ harm */
+.vod-wound {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+.vod-wound i {
+  position: absolute;
+  left: -14rem;
+  top: -14rem;
+  width: 28rem;
+  height: 14rem;
+  background: url("/assets/ui/wound.webp") center / 100% 100%;
+}
+.vod-gore,
+#vod-shade {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.vod-gore.a {
+  background: url("/assets/ui/gore-a.webp") center / 100% 100%;
+}
+.vod-gore.b {
+  background: url("/assets/ui/gore-b.webp") center / 100% 100%;
+}
+#vod-shade {
+  background: radial-gradient(
+    ellipse at center,
+    transparent 38%,
+    rgba(40, 4, 2, 0.5) 78%,
+    rgba(16, 2, 1, 0.88) 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vod-logo::after,
+  #vod-air i,
+  #vod-hp.shake,
+  #vod-hp.low canvas,
+  #vod-st.spent i,
+  #vod-dial.soon .orbit i,
+  .vod-soul.attacked i,
+  .vod-soul.attacked em,
+  #vod-news.bad.show b,
+  #vod-aim.full .tug {
+    animation: none;
+  }
+}

@@ -12,7 +12,7 @@ Output (public/assets/mixamo/)
   anim_<name>.glb       one per animation (skeleton + a single clip)
   manifest.json         { characters: [...glb names], animations: { idle, walk, run, crawl, ... : glb name } }
 
-At runtime src/zombies/models.ts fetches /assets/mixamo/manifest.json; when it exists the Mixamo characters and
+At runtime src/features/zombies/models.ts fetches /assets/mixamo/manifest.json; when it exists the Mixamo characters and
 clips replace the CC0 ones.
 """
 import bpy, sys, os, re, json, glob

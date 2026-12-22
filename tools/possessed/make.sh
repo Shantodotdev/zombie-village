@@ -7,7 +7,7 @@ $B "$T/sculpt.py" -- "$W"                                  # ribs, spine, joints
 $B "$T/bake.py" -- "$W" 2048                               # the light mesh, teeth, eyes, nails, maps
 python3 "$T/paint.py" "$W" "$W/out"                        # skin
 $B "$T/export.py" -- "$W/low.blend" "$W/body.glb"
-node "$T/poses.mjs" "$W/body.glb" "$W/poses.json"          # how the game will bend her (src/zombies/weird.ts)
+node "$T/poses.mjs" "$W/body.glb" "$W/poses.json"          # how the game will bend her (src/features/zombies/weird.ts)
 $B "$T/joints.py" -- "$W"                                  # hips and shoulders that hold together when bent like that
 $B "$T/gown.py" -- "$W" 2048                               # the gown, hung in both poses
 python3 "$T/paint_gown.py" "$W" "$W/out"

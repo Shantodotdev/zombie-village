@@ -1,4 +1,4 @@
-// the bent ones come for you at night: node bent.mjs <prefix>
+// crawlers come for you at night, on all fours: bent <prefix>
 import { open, sleep, shot } from "./lib.mjs";
 const [pre = "be"] = process.argv.slice(2);
 const { browser, page, logs } = await open("debug", [1280, 720]);
@@ -20,7 +20,7 @@ try {
       o.duty = null;
     }
     __look(0, -0.12);
-    window.st = (await import("/src/audio/engine.ts")).audioStats;
+    window.st = (await import("/src/features/audio/engine.ts")).audioStats;
   });
   await sleep(5200);
   for (let i = 0; i < 4; i++) {
@@ -87,6 +87,7 @@ try {
       .join("\n") || "no errors",
   );
 } catch (e) {
+  process.exitCode = 1;
   console.log("FAILED", e.message, logs.slice(-4).join("\n"));
 } finally {
   await browser.close();

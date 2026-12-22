@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { GameContext } from "./types";
-import { texturePress } from "./texturePress";
-import { skipEmptyDraws, tuneDrawing } from "./drawTuning";
+import { texturePress } from "./texture-press";
+import { skipEmptyDraws, tuneDrawing } from "./draw-tuning";
 
 /** Lets the browser draw the loading screen if it is due, and go on at once if not. */
 const breathe = () => new Promise<void>((done) => setTimeout(done, 0));

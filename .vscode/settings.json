@@ -1,0 +1,19 @@
+{
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "[python]": { "editor.formatOnSave": false },
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "typescript.preferences.importModuleSpecifier": "relative",
+  "search.exclude": {
+    "public/assets": true,
+    "raw-assets": true,
+    "blender": true,
+    ".sandbox": true,
+    "dist": true
+  },
+  "files.watcherExclude": {
+    "raw-assets/**": true,
+    "blender/**": true,
+    ".sandbox/**": true
+  }
+}

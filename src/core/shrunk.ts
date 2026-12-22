@@ -1,4 +1,4 @@
-/** Pictures there are as .webp, not .jpg. Written by tools/shrink/shrink.mjs. */
+/** Pictures there are as .webp, not .jpg. Written by ./game pictures shrink. */
 export const SHRUNK: ReadonlySet<string> = new Set([
   "models/arms/cloth_arm",
   "models/arms/cloth_diff",

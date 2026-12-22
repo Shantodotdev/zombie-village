@@ -1,7 +1,7 @@
 """Builds hen.glb, rooster.glb and duck.glb: blender -b --python tools/animals/birds_build.py
 
 Each file holds two meshes, <bird>_lod0 and <bird>_lod1. Extra vertex data, read by
-src/animals/birdModel.ts:  _skin = (part a, part b, share of b),  _open/_opennor = place and
+src/features/animals/bird-model.ts:  _skin = (part a, part b, share of b),  _open/_opennor = place and
 normal with the wings spread. Joint positions are in the object's extras.
 """
 

@@ -1,7 +1,7 @@
 // Makes the pictures in public/assets small enough to be sent over the internet, without a loss one
 // can see. The painting and modelling tools save nearly lossless JPEG and PNG; run this after them:
 //
-//   npm i --no-save sharp && node tools/shrink/shrink.mjs [--dry <folder>]
+//   ./game pictures shrink [--dry <folder>]
 //
 // Every picture gets the lowest WebP quality that stays as close to the original as TARGET asks
 // (the graphics card's own compression, done while loading, is about as coarse). A picture that WebP
@@ -19,7 +19,7 @@ const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7);
 /** Peak signal-to-noise (dB) to keep, by what the picture holds. */
 const TARGET = { colour: 39, normal: 37.5, data: 37 };
 const QUALITY = [80, 86, 90, 93, 95];
-/** The ground is drawn from pictures of this size (TEX_RES in src/world/terrain.ts). */
+/** The ground is drawn from pictures of this size (TEX_RES in src/features/ground/terrain.ts). */
 const GROUND = 1024;
 const LAYERS =
   /^textures\/(leafy_grass|sparse_grass|stony_dirt_path|brown_mud_leaves_01|forest_ground_04|muddy_tracks)\//;
@@ -210,7 +210,7 @@ if (!OUT) {
     .sort();
   fs.writeFileSync(
     path.resolve(import.meta.dirname, "../../src/core/shrunk.ts"),
-    `/** Pictures there are as .webp, not .jpg. Written by tools/shrink/shrink.mjs. */
+    `/** Pictures there are as .webp, not .jpg. Written by ./game pictures shrink. */
 export const SHRUNK: ReadonlySet<string> = new Set([
 ${names.map((n) => `  ${JSON.stringify(n)},`).join("\n")}
 ]);

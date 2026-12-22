@@ -1,0 +1,8 @@
+#!/bin/bash
+# The one command for working on this repository: ./game help
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+command -v node >/dev/null || for d in "$HOME"/.nvm/versions/node/*/bin "$HOME/.local/share/fnm/aliases/default/bin" "$HOME/.volta/bin"; do
+  [ -x "$d/node" ] && PATH="$d:$PATH"
+done
+[ -d node_modules ] || npm ci || exit 1
+exec node tools/cli/game.ts "$@"

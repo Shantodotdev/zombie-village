@@ -1,4 +1,4 @@
-// the river: node flow.mjs player | things
+// the current carries people and things: flow player | things
 import { open, sleep, shot } from "./lib.mjs";
 const mode = process.argv[2];
 const { browser, page, logs } = await open("debug", [1280, 720]);
@@ -20,9 +20,9 @@ try {
   await sleep(900);
   await ev(async () => {
     window.g = __game;
-    const m = await import("/src/world/ground/riverShape.ts");
+    const m = await import("/src/features/ground/river-shape.ts");
     window.L = m.RIVER_LINE;
-    const c = await import("/src/world/ground/current.ts");
+    const c = await import("/src/features/ground/current.ts");
     window.cur = c.currentAt;
     setInterval(() => (g.player.health = 100), 200);
     window.put = (x, off = 0) => {
@@ -188,6 +188,7 @@ try {
       .join("\n") || "no errors",
   );
 } catch (e) {
+  process.exitCode = 1;
   console.log("FAILED", e.message);
 } finally {
   await browser.close();

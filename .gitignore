@@ -1,9 +1,11 @@
-node_modules
+*.blend1
 dist
-raw-assets
-__pycache__/
-*.pyc
-tools/assets/previews/
 dist/
+node_modules
+*.pyc
+__pycache__/
+raw-assets
+.sandbox/
+tools/assets/previews/
 tools/assets/pylib/
 .vite/
