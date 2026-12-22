@@ -15,7 +15,11 @@ function glowTexture(): THREE.Texture {
     gr.addColorStop(0, "rgba(255,240,205,1)");
     gr.addColorStop(0.09, "rgba(255,225,165,1)");
     gr.addColorStop(0.17, "rgba(255,180,100,0.5)");
-    gr.addColorStop(0.45, "rgba(255,150,75,0.16)");
+    // eases out to nothing, so no rim shows when a lamp is close
+    for (let r = 0.3; r < 0.95; r += 0.1) {
+      const a = 0.5 * ((1 - r) / 0.83) ** 3;
+      gr.addColorStop(r, `rgba(255,150,75,${a.toFixed(3)})`);
+    }
     gr.addColorStop(1, "rgba(255,140,60,0)");
     g.fillStyle = gr;
     g.fillRect(0, 0, 64, 64);

@@ -169,14 +169,14 @@ void main() {
     // the thick air near the horizon takes the finest detail
     float blur = 0.48 * ( 0.8 + 0.9 * uMoonLow );
     float s = textureGrad( uMoonMap, q * 0.48 + 0.5, gx * blur, gy * blur ).r;
-    vec3 ground = uMoonCol * pow( vec3( s * s ), uMoonGamma );
+    vec3 ground = uMoonCol * pow( vec3( pow( s, 1.35 ) ), uMoonGamma );
     ground *= mix( vec3( 1.0 ), vec3( 0.95, 0.8, 0.66 ), uMoonLow * ( 0.5 - 0.5 * q.y ) );
     open_ -= 0.64 * disc * uMoonVis;
     col = col * open_ + ground * disc * uMoonVis;
   }
   float off = max( theta - uMoonR, 0.0 );
   vec3 far = mix( uMoonGlow, vec3( 0.46, 0.64, 1.0 ), 0.72 );
-  col += ( uMoonGlow * ( 0.07 * exp( - off * 30.0 ) + 0.034 * exp( - off * 9.0 ) )
+  col += ( uMoonGlow * ( 0.2 * exp( - off * 46.0 ) + 0.06 * exp( - off * 11.0 ) )
          + far * 0.026 * exp( - off * 1.9 ) ) * uMoonVis * open_;
 
   // blend the horizon into fog so the sky meets the distant terrain
@@ -198,12 +198,12 @@ void main() {
 const rgb = (r: number, g: number, b: number) =>
   new THREE.Color().setRGB(r, g, b);
 /** Apparent radius in radians: larger than life, and a little larger near the horizon. */
-const MOON_R_HIGH = 0.041;
-const MOON_R_LOW = 0.049;
+const MOON_R_HIGH = 0.031;
+const MOON_R_LOW = 0.037;
 // pale gold high up, amber through the thick air near the horizon (linear HDR; the night's
 // exposure and tone curve turn these into yellow without burning out the surface)
-const MOON_GROUND_HIGH = rgb(0.76, 0.41, 0.012);
-const MOON_GROUND_LOW = rgb(0.68, 0.27, 0.004);
+const MOON_GROUND_HIGH = rgb(1.42, 0.74, 0.032);
+const MOON_GROUND_LOW = rgb(1.25, 0.49, 0.014);
 const MOON_GAMMA_HIGH = new THREE.Vector3(1.0, 1.1, 1.2);
 const MOON_GAMMA_LOW = new THREE.Vector3(0.95, 1.12, 1.2);
 const MOON_GLOW_HIGH = rgb(1.0, 0.66, 0.26);
