@@ -244,11 +244,14 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
         if (!v.alive) v.bury();
         else {
           v.gift = true;
-          v.door = v.own;
           if (v.state === "inside") {
+            v.door = v.own;
             v.position.copy(v.own.inside);
             outAt.push({ v, at: world.now + 0.8 + k++ * 1.6 });
-          } else if (v.state === "wait") v.goTo(v.who.day[0]!);
+          } else if (v.state !== "enter" && v.state !== "exit") {
+            v.door = v.own;
+            v.goTo(v.who.day[0]!);
+          }
         }
       }
       rung = false;
@@ -446,6 +449,11 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
         if (strayed.state === "busy" && !strayed.spot?.seat)
           strayed.goTo(strayed.who.far);
       }
+      // whoever slipped in at first light, or hid from a stray zombie, comes out later
+      if (!rung)
+        for (const v of people)
+          if (v.state === "inside" && !outAt.some((o) => o.v === v))
+            outAt.push({ v, at: time + 6 });
       for (let i = outAt.length - 1; i >= 0; i--)
         if (time > outAt[i]!.at) {
           outAt[i]!.v.goOut();

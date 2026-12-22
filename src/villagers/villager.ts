@@ -159,7 +159,9 @@ export class Villager implements Prey {
     const nav = this.w.ctx.nav;
     if (!nav) return null;
     // whoever hunts it takes the same way it is taking
-    if (this.state === "follow") return null;
+    if (this.state === "follow") return null; // behind the player: the player's field
+    if (this.state === "wait")
+      return nav.flowTo(this.position.x, this.position.z);
     if (this.state === "home" || this.state === "flee" || this.state === "exit")
       return nav.flowTo(this.door.step.x, this.door.step.z);
     return this.spot ? nav.flowTo(this.spot.x, this.spot.z) : null;
@@ -276,6 +278,10 @@ export class Villager implements Prey {
   }
 
   private runHome(): void {
+    if (this.state !== "exit" && !this.w.refuge(this)) {
+      this.state = "wait"; // no home left anywhere
+      return;
+    }
     this.goHome(true);
     if (this.state !== "flee" && this.state !== "exit") this.state = "wait";
   }
@@ -433,6 +439,7 @@ export class Villager implements Prey {
 
   private arrive(): void {
     this.state = "busy";
+    this.seated = 0;
     this.t = 0;
     this.greeting = 0;
     this.stay = this.spot!.stay * (0.8 + Math.random() * 0.5);
