@@ -19,6 +19,10 @@ const TIPS = [
   "Drawn too long, the bow starts to shake.",
   "The knife is quiet, but you have to be close enough to smell them.",
   "Arrows fall as they fly. Aim high at long range.",
+  "After dark, the fire in the square lights five arrows at a time.",
+  "A mended door buys time. Clear the doorstep first, then press E.",
+  "An arrow in the back turns the dead away from a door and on to you.",
+  "Tomas has arrows and Marta treats wounds, once by day and once by night.",
 ];
 
 const item = (act: string, label: string, extra = "") =>
@@ -96,7 +100,7 @@ export const MENU_HTML = `
       <span>${mouse("l")}</span><span>Hold to draw the bow, let go to shoot. Knife: slash</span>
       <span>${mouse("r")}</span><span>Aim closer while drawn. Knife: heavy stab</span>
       <span>${key("1")}${key("2")}</span><span>Bow or knife, or turn the wheel</span>
-      <span>${key("E")}</span><span>Pick up arrows<span class="vod-ifolk">, talk to a villager</span></span>
+      <span>${key("E")}</span><span>Pick up arrows<span class="vod-ifolk">, talk, mend a door, light arrows</span></span>
       <span>${key("Esc")}</span><span>Pause</span>
     </div>
   </div>
