@@ -7,6 +7,7 @@ import { TUNE } from "./tuning";
 import { buildRagdollRig, type RagdollRig } from "../physics/ragdoll";
 import { Anatomy } from "./anatomy";
 import { borrow } from "./borrow";
+import { possessed } from "./possessed";
 import { weirdClips, type WeirdClip } from "./weird";
 
 export type ClipKey =
@@ -36,6 +37,8 @@ export interface ProxySeg {
 
 export interface Template {
   id: string;
+  /** Made for walking bent out of shape, and in this way only. */
+  bent?: "spider" | "bridge";
   source: THREE.Object3D;
   clips: Partial<Record<ClipKey, THREE.AnimationClip>>;
   /** Per mesh name, material variants (grimed). */
@@ -110,6 +113,7 @@ const _q = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
 const _m = new THREE.Matrix4();
 
+export type BuildTemplate = typeof buildTemplate;
 function buildTemplate(
   id: string,
   gltfScene: THREE.Object3D,
@@ -118,6 +122,8 @@ function buildTemplate(
   opts: {
     /** Keep the authored size (metres) instead of normalising to TARGET_HEIGHT. */
     keepSize?: boolean;
+    /** Meshes that do not count when it is measured: long hair. */
+    loose?: RegExp;
     variants?: (mesh: THREE.Mesh) => THREE.Material[];
   } = {},
 ): Template {
@@ -141,6 +147,12 @@ function buildTemplate(
   source.traverse((o) => {
     if ((o as THREE.Light).isLight) o.visible = false;
   });
+  const loose: [THREE.Object3D, THREE.Object3D][] = [];
+  source.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && opts.loose?.test(o.name))
+      loose.push([o, o.parent!]);
+  });
+  for (const [o] of loose) o.removeFromParent();
   // normalise size, feet on the ground
   source.scale.setScalar(1);
   source.position.set(0, 0, 0);
@@ -156,6 +168,8 @@ function buildTemplate(
   source.updateMatrixWorld(true);
   box.setFromObject(source, true);
   const height = box.max.y - box.min.y;
+  for (const [o, up] of loose) up.add(o);
+  source.updateMatrixWorld(true);
 
   const ragdoll = buildRagdollRig(source);
   const anatomy = ragdoll && new Anatomy(source);
@@ -445,6 +459,7 @@ async function loadHumans(ctx: GameContext): Promise<ModelSet> {
   );
   const ok = templates.filter((t): t is Template => !!t);
   if (!ok.length) throw new Error("no human zombies loaded");
+  ok.push(...(await possessed(ctx, buildTemplate)));
   return { origin: "human", templates: ok };
 }
 

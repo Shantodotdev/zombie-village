@@ -108,7 +108,7 @@ export class Limbs {
     const shapes: Shape[] = [];
     for (const m of this.skinned) {
       const g = part.meshes.get(m.name);
-      if (g)
+      if (g && m.visible)
         shapes.push({
           geometry: petrify(g, m, mid),
           material: m.material as THREE.Material,

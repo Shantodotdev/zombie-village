@@ -76,4 +76,5 @@ bark_brown_02, brown_mud_leaves_01, clay_roof_tiles_02, forest_ground_04, leafy_
 ## Realistic zombies (public/assets/zombies/human)
 
 - Bodies: generated with MPFB / MakeHuman (base mesh and exported characters CC0), dressed, painted and decimated by `tools/zombies/build_humans.py` and `paint_humans.py`.
+- The possessed woman (`zombies/human/possessed*`): MPFB / MakeHuman base mesh (CC0), sculpted, painted, dressed and given hair by `tools/possessed/` (start with `make.sh`); nothing else was used.
 - Animations: Universal Animation Library 1 and 2 by Quaternius (CC0, https://opengameart.org/content/universal-animation-library and .../universal-animation-library-2), retargeted by `tools/zombies/animate_humans.py`; the crawl is generated in code.

@@ -18,7 +18,6 @@ import type { Ragdoll } from "../physics/ragdoll";
 import { petrify, type Cut } from "./anatomy";
 import { Limbs, type Gore } from "./limbs";
 import { Husk } from "./remains";
-import { veil } from "./veil";
 import { WEIRD_PACE } from "./weird";
 import { deckAt } from "../world/ground/decks";
 import { pathMask } from "../world/ground/ground";
@@ -86,18 +85,6 @@ interface FlinchBone {
   share: number;
   /** Rotation from the animation, before the flinch was added. */
   base: THREE.Quaternion;
-}
-
-/** The same skin without any blood left in it. */
-const paled = new Map<THREE.Material, THREE.Material>();
-function pale(m: THREE.Material): THREE.Material {
-  let p = paled.get(m);
-  if (!p) {
-    const s = m.clone() as THREE.MeshStandardMaterial;
-    s.color.setRGB(2.0, 2.1, 2.2);
-    paled.set(m, (p = s));
-  }
-  return p;
 }
 
 const NONE: readonly Cut[] = [];
@@ -168,7 +155,8 @@ export class Zombie implements Damageable {
   private meal: Prey | null = null;
   /** How it goes on all fours; null for those that walk, or have lost a leg and crawl. */
   private bent: "spider" | "bridge" | null = null;
-  private hair: THREE.Object3D | null = null;
+  /** 1: gown and joints as they are in her pose; 0: clinging to a body that lies there. */
+  private hang = 1;
   /** Lying in wait between two dashes, and until when. */
   private lurks = false;
   private dashT = 0;
@@ -303,12 +291,10 @@ export class Zombie implements Damageable {
     this.bent =
       kind !== "crawler" || !this.tpl.clips.spider
         ? null
-        : Math.random() < TUNE.bent.bridge
-          ? "bridge"
-          : "spider";
-    if (this.hair?.parent === this.headBone) this.hair.removeFromParent();
-    this.hair = this.bent && veil(this.bent === "bridge");
-    if (this.hair) this.headBone.add(this.hair);
+        : (this.tpl.bent ??
+          (Math.random() < TUNE.bent.bridge ? "bridge" : "spider"));
+    this.drape(1);
+    this.comb(false);
     this.lurks = false;
     this.ticBase = null;
     this.tic.setScalar(0);
@@ -344,11 +330,15 @@ export class Zombie implements Damageable {
       const v = this.tpl.variants.get(m.name);
       if (!v) continue;
       m.material = v[this.variantIdx % v.length]!;
-      if (this.bent && m.name.includes("skin"))
-        m.material = pale(v[2 % v.length]!);
     }
     const sc =
-      (kind === "crawler" ? 0.95 : kind === "runner" ? 0.97 : 1) *
+      (this.bent && this.tpl.bent
+        ? 1.12 // too tall, and all of it limbs
+        : kind === "crawler"
+          ? 0.95
+          : kind === "runner"
+            ? 0.97
+            : 1) *
       (0.93 + Math.random() * 0.14);
     this.root.scale.setScalar(sc);
     const ter = this.sh.ctx.terrain;
@@ -622,6 +612,7 @@ export class Zombie implements Damageable {
     this.hitCd = 0.6;
     if (this.kind === "crawler" && !this.bent) return;
     this.bent = null;
+    this.comb(true);
     this.kind = "crawler";
     this.cfg = ZOMBIE_KINDS.crawler;
     this.prey = this.meal = null;
@@ -1602,6 +1593,7 @@ export class Zombie implements Damageable {
     this.unflinch();
     this.mixer.update(dt);
     if (this.bent) this.twitch(dt);
+    else if (this.hang > 0) this.drape(this.hang - dt * 2.5);
     if (this.fireT > 0 || this.burning) {
       // the trunk doubles up and is flung back
       if (Math.random() < dt * 5) {
@@ -1872,7 +1864,23 @@ export class Zombie implements Damageable {
     }
   }
 
+  /** Hair as it falls when the head is the right way up, for one that was bent over backwards. */
+  private comb(upright: boolean): void {
+    if (this.tpl.bent !== "bridge") return;
+    for (const m of this.meshes)
+      if (m.name.includes("hair")) m.visible = !!m.userData.spare === upright;
+  }
+
+  /** How far gown and joints still keep the shape they have in her pose. */
+  private drape(hang: number): void {
+    if (!this.tpl.bent) return;
+    this.hang = Math.max(0, hang);
+    for (const m of this.meshes)
+      if (m.morphTargetInfluences) m.morphTargetInfluences[0] = this.hang;
+  }
+
   private updateCorpse(dt: number): void {
+    if (this.hang > 0) this.drape(this.hang - dt * 2.5);
     const p = this.root.position;
     const ter = this.sh.ctx.terrain;
     this.corpseT += dt;
@@ -1913,6 +1921,7 @@ export class Zombie implements Damageable {
     const { remains } = this.sh;
     if (this.sh.layable <= 0) return; // next frame
     this.sh.layable--;
+    this.drape(0);
     this.root.updateMatrixWorld(true);
     const spots = ["spine_02", "pelvis", "calf_l", "neck_01"].map((n) =>
       (this.model.getObjectByName(n) ?? this.headBone).getWorldPosition(
@@ -1924,7 +1933,7 @@ export class Zombie implements Damageable {
     if (this.lost.includes("head")) spots.unshift(spots.pop()!);
     this.blaze.peel();
     const shapes = [
-      ...this.skinned,
+      ...this.skinned.filter((m) => m.visible),
       ...(this.limbs?.lost.length ? [this.limbs.wound] : []),
     ];
     const husk = new Husk(

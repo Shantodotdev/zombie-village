@@ -18,7 +18,6 @@ import { Zombie, type Shared } from "./zombie";
 import { NavField } from "./navfield";
 import type { Prey } from "./prey";
 import { TUNE } from "./tuning";
-import { veil } from "./veil";
 
 interface Spawn {
   kind: ZombieKind;
@@ -51,6 +50,12 @@ export async function createZombies(ctx: GameContext): Promise<System> {
   const audio = new ZombieAudio(ctx.camera);
   const active: Zombie[] = [];
   const pools: Zombie[][] = models.templates.map(() => []);
+  /** Those that walk upright, and the possessed by the way they are bent. */
+  const plain = models.templates.filter((t) => !t.bent);
+  const twisted = {
+    spider: models.templates.filter((t) => t.bent === "spider"),
+    bridge: models.templates.filter((t) => t.bent === "bridge"),
+  };
   const queue: Spawn[] = [];
   const stills = new WeakMap<Zombie, Still>();
   const DEBUG = new URLSearchParams(location.search).has("debug");
@@ -121,13 +126,12 @@ export async function createZombies(ctx: GameContext): Promise<System> {
     debug = false,
   ): Zombie | null {
     try {
-      let ti = Math.floor(Math.random() * models.templates.length);
-      // the bent ones are gaunt, most of them women
-      if (kind === "crawler") {
-        const who = Math.random() < 0.8 ? "woman" : "lean";
-        const thin = models.templates.findIndex((t) => t.id === who);
-        if (thin >= 0) ti = thin;
-      }
+      const over = Math.random() < TUNE.bent.bridge;
+      const own = twisted[over ? "bridge" : "spider"];
+      const from = kind === "crawler" && own.length ? own : plain;
+      const ti = models.templates.indexOf(
+        from[Math.floor(Math.random() * from.length)]!,
+      );
       let zb = pools[ti]!.pop();
       if (!zb) zb = new Zombie(models.templates[ti]!, sh);
       zb.init(kind, x, z, debug);
@@ -347,7 +351,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
     const tmp: Zombie[] = [];
     for (let i = 0; i < models.templates.length; i++) {
       const zb = new Zombie(models.templates[i]!, sh);
-      zb.init("walker", 0, -900, true);
+      zb.init(models.templates[i]!.bent ? "crawler" : "walker", 0, -900, true);
       tmp.push(zb);
     }
     for (let i = 0; i < tmp.length; i++) {
@@ -355,9 +359,8 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       pools[i]!.push(tmp[i]!);
       ctx.warm.push(tmp[i]!.root); // drawn once behind the loading screen
     }
-    for (const over of [true, false]) ctx.warm.push(veil(over));
     // a body at rest, and one that burns: the same, but not skinned
-    tmp[0]!.root.traverse((o) => {
+    const sample = (o: THREE.Object3D) => {
       const m = o as THREE.SkinnedMesh;
       if (!m.isSkinnedMesh) return;
       const still = stillMaterial(
@@ -378,8 +381,12 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       );
       b.bind(m.skeleton, m.bindMatrix);
       b.castShadow = b.receiveShadow = true;
+      if (m.morphTargetInfluences)
+        b.morphTargetInfluences = [...m.morphTargetInfluences];
       ctx.warm.push(b);
-    });
+    };
+    tmp[0]!.root.traverse(sample);
+    tmp.find((z) => z.tpl.bent)?.root.traverse(sample);
     active.length = 0;
   } catch (err) {
     console.warn("[zombies] warm-up skipped", err);

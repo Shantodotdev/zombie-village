@@ -188,9 +188,9 @@ export function burningMaterial(
   const b = m.clone() as THREE.MeshStandardMaterial;
   b.side = THREE.DoubleSide;
   // three copies neither of these two
-  const isFlesh = m.name === "flesh";
-  b.onBeforeCompile = (sh) => {
-    if (isFlesh) noSkyShine(sh);
+  const own = Object.hasOwn(m, "onBeforeCompile") ? m : null;
+  b.onBeforeCompile = (sh, gl) => {
+    own?.onBeforeCompile(sh, gl);
     sh.uniforms.uBurn = burn;
     sh.uniforms.uChar = burn.char;
     sh.uniforms.uGlow = burn.glow;
@@ -238,6 +238,7 @@ float coalGlow = 0.0;`,
         "#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(5.0,1.3,0.18) * ashEdge + vec3(0.55,0.085,0.006) * coalGlow;",
       );
   };
-  b.customProgramCacheKey = () => (isFlesh ? "ash-flesh" : "ash");
+  b.customProgramCacheKey = () =>
+    own ? "ash-" + own.customProgramCacheKey() : "ash";
   return b;
 }

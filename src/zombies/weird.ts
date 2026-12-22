@@ -50,6 +50,8 @@ const SPINE = [
   "head",
 ] as const;
 
+const FINGERS = ["index", "middle", "ring", "pinky", "thumb"] as const;
+
 /** One moment of the walk. */
 interface Pose {
   /** Middle of the hips. */
@@ -59,7 +61,15 @@ interface Pose {
   /** Bent backwards. */
   over: boolean;
   /** Left, right. */
-  hands: { at: THREE.Vector3; fingers: THREE.Vector3; palm: THREE.Vector3 }[];
+  hands: {
+    at: THREE.Vector3;
+    fingers: THREE.Vector3;
+    palm: THREE.Vector3;
+    /** 0: up on the tips of the fingers, 1: a claw. */
+    claw: number;
+  }[];
+  /** 0..2π, for what never stops: the fingers. */
+  beat: number;
   /** Ball of the foot, and the way the foot points. */
   feet: { at: THREE.Vector3; toes: THREE.Vector3 }[];
   /** Where elbows and knees go, for the left side. */
@@ -152,6 +162,42 @@ class Poser {
     turn(lower, d2, r2);
   }
 
+  /** Bend the fingers of a hand that has its place. */
+  private curl(s: string, claw: number, beat: number): void {
+    const rad = THREE.MathUtils.DEG2RAD;
+    const palm = Z.clone().applyQuaternion(this.rest.get("hand_" + s)!.q);
+    FINGERS.forEach((f, k) => {
+      const root = this.rest.get(`${f}_01_${s}`);
+      const next = this.rest.get(`${f}_02_${s}`);
+      if (!root || !next) return;
+      const axis = next.p.clone().sub(root.p).cross(palm).normalize();
+      const stir = Math.sin(beat + k * 1.3) * 5;
+      const thumb = f === "thumb" ? 0.45 : 1;
+      [-24 + claw * 42 + stir, 40 + claw * 8 - stir, 26 + claw * 6].forEach(
+        (deg, j) => {
+          const name = `${f}_0${j + 1}_${s}`;
+          const r = this.rest.get(name);
+          if (!r) return;
+          const up = r.bone.parent!.name;
+          this.set(
+            name,
+            this.made
+              .get(up)!
+              .clone()
+              .multiply(this.rest.get(up)!.q.clone().invert())
+              .multiply(
+                new THREE.Quaternion().setFromAxisAngle(
+                  axis,
+                  deg * thumb * rad,
+                ),
+              )
+              .multiply(r.q),
+          );
+        },
+      );
+    });
+  }
+
   /** Local rotations of every bone that is posed, and the place of the hips. */
   pose(p: Pose): { turns: Map<string, THREE.Quaternion>; hips: THREE.Vector3 } {
     this.made.clear();
@@ -206,6 +252,7 @@ class Poser {
           ),
         );
       }
+      this.curl(s, h.claw, p.beat + i * 2);
       const f = p.feet[i]!;
       const rf = this.rest.get("foot_" + s)!;
       const rb = this.rest.get("ball_" + s)!;
@@ -279,12 +326,12 @@ export function weirdClips(
     const [rf, rfy] = stride(t + 0.02, 0.1);
     const breath = (1 - go) * Math.sin(w) * 0.012;
     const sway = go * Math.sin(w) * 7;
-    const hip = leg * 0.56 + breath;
+    const hip = leg * 0.62 + breath;
     const claw = rear * 0.75;
     const hand = (s: number, z: number, y: number) => {
       const planted = new THREE.Vector3(
         s * arm * 0.66,
-        0.055 + y * go,
+        0.075 + y * go,
         0.52 * (leg / 0.75) + arm * 0.36 + z * go,
       );
       const struck = new THREE.Vector3(s * 0.2, 0.95, 0.75);
@@ -292,6 +339,7 @@ export function weirdClips(
         at: planted.lerp(struck, rear),
         fingers: new THREE.Vector3(s * 0.45, -0.1 + y * go * 4 + claw * 0.6, 1),
         palm: new THREE.Vector3(0, -1, claw * 0.6),
+        claw: rear,
       };
     };
     const foot = (s: number, z: number, y: number) => ({
@@ -307,9 +355,10 @@ export function weirdClips(
         [103 - up, -sway * 0.2, 0],
         [94 - up, -sway * 0.7, -sway * 0.6],
         [30 - up * 0.3, -sway * 0.4, 12],
-        [-44 + up * 0.35, 0, 24],
+        [-56 + up * 0.45, 0, 20],
       ],
       over: false,
+      beat: w,
       hands: [hand(1, lh, lhy), hand(-1, rh, rhy)],
       feet: [foot(1, lf, lfy), foot(-1, rf, rfy)],
       elbow: V([0.7, 1.3, -0.45]).lerp(V([1, 0.2, -0.3]), rear),
@@ -329,11 +378,12 @@ export function weirdClips(
     const hand = (s: number, z: number, y: number, hit: number) => ({
       at: new THREE.Vector3(
         s * arm * 0.52,
-        0.055 + y * go,
+        0.075 + y * go,
         leg * 0.86 + z * go,
       ).lerp(new THREE.Vector3(s * 0.12, 0.62, leg * 0.8 + arm * 1.15), hit),
       fingers: new THREE.Vector3(s * 0.85, hit * 0.4, -0.35 + hit * 1.4),
       palm: new THREE.Vector3(0, -1, 0),
+      claw: hit,
     });
     const foot = (s: number, z: number, y: number) => ({
       at: new THREE.Vector3(
@@ -358,6 +408,7 @@ export function weirdClips(
         [176 - rear * 12, 0, 20],
       ],
       over: true,
+      beat: w,
       hands: [hand(-1, lh, lhy, 0), hand(1, rh, rhy, rear)],
       feet: [foot(-1, lf, lfy), foot(1, rf, rfy)],
       elbow: V([-0.8, 0.8, 0.5]),

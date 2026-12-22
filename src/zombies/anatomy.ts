@@ -480,6 +480,8 @@ export class Anatomy {
       const l = tri.map(lay);
       if (l.some((q) => q.h > run || q.h < -0.12 || q.r > spec.reach + 0.06))
         continue;
+      // a wide skirt does not cling to the leg
+      if (s.cloth && c !== "head" && l.some((q) => q.r > 0.13)) continue;
       // hair would be coated card by card
       if (s.cloth && c === "head" && (keep || l.some((q) => q.h < 0.05)))
         continue;

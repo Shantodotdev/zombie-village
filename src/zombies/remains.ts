@@ -66,8 +66,6 @@ export class Husk {
 
   ignite(): void {
     this.burnt = 0;
-    const hair = this.root.getObjectByName("veil");
-    if (hair) hair.visible = false; // gone in a moment
     this.coat().glow.value = 1;
   }
 
