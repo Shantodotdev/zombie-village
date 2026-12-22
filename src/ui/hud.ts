@@ -2,7 +2,9 @@ import * as THREE from "three";
 import type { GameContext, System } from "../core/types";
 import { DUSK_LENGTH } from "../core/config";
 import { playerStatus as ps, weaponStatus as ws } from "../player/status";
+import { createFolk, FOLK_HTML, NEWS_HTML } from "./folk";
 import { createMenu, key, MENU_HTML } from "./menu";
+import { noise, tone } from "../player/audio";
 
 const ART = "/assets/ui/";
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -21,9 +23,11 @@ const HUD_HTML = `
       <div class="sky"><div class="orbit"><i></i></div></div>
       <div class="roofs"></div>
     </div>
+    ${FOLK_HTML}
+    ${NEWS_HTML}
     <div id="vod-wave"><b></b><span></span></div>
     <div id="vod-feed"></div>
-    <div id="vod-title"><div class="bg"></div><div class="t"></div><div class="s"></div></div>
+    <div id="vod-title"><div class="bg"></div><div class="t"></div><div class="s"></div><div class="k"></div></div>
     <div id="vod-hint"></div>
     <div id="vod-vitals">
       <div id="vod-st" class="fades"><span><i></i></span></div>
@@ -100,6 +104,7 @@ export async function createHud(ctx: GameContext): Promise<System> {
   ctx.uiRoot.appendChild(wrap);
   const menu = createMenu(ctx, wrap);
   const $ = menu.$;
+  const folk = createFolk(wrap);
 
   const hudEl = $("vod-hud");
   const airEl = $("vod-air");
@@ -246,10 +251,11 @@ export async function createHud(ctx: GameContext): Promise<System> {
   addEventListener("resize", drawQuiver);
 
   // -------------------------------------------------------------- notices
-  function announce(title: string, sub: string, kind = "") {
+  function announce(title: string, sub: string, kind = "", small = "") {
     titleEl.className = kind;
     (titleEl.children[1] as HTMLElement).textContent = title;
     (titleEl.children[2] as HTMLElement).textContent = sub;
+    (titleEl.children[3] as HTMLElement).textContent = small;
     replay(titleEl);
   }
 
@@ -285,7 +291,10 @@ export async function createHud(ctx: GameContext): Promise<System> {
     if (!started || quiet || ctx.player?.alive === false) return;
     if (phase === "night") {
       nightKills = nightHeads = 0;
-      announce(`Night ${nightNumber}`, "Stay alive until dawn");
+      announce(
+        `Night ${nightNumber}`,
+        folk.any() ? "Keep them alive until dawn" : "Stay alive until dawn",
+      );
     } else if (phase === "dusk") announce("Dusk", "They come with the dark");
     else if (phase === "day")
       announce(`Day ${nightNumber + 1}`, "Gather your arrows");
@@ -293,15 +302,24 @@ export async function createHud(ctx: GameContext): Promise<System> {
   ev.on("night-survived", ({ nightNumber }) => {
     stats.nights++;
     if (quiet || ctx.player?.alive === false) return;
-    const tally =
+    const kills =
       nightKills === 0
         ? ""
-        : `, ${nightKills} killed${nightHeads ? `, ${nightHeads} by headshot` : ""}`;
-    announce(
-      "You see the dawn",
-      `Night ${nightNumber} is over${tally}`,
-      "dawn",
-    );
+        : `${nightKills} killed${nightHeads ? `, ${nightHeads} by headshot` : ""}`;
+    // the people come first; the killing is a footnote
+    if (folk.any())
+      announce(
+        "You see the dawn",
+        `${folk.count()}. ${folk.lost()}.`,
+        "dawn",
+        kills,
+      );
+    else
+      announce(
+        "You see the dawn",
+        `Night ${nightNumber} is over${kills && ", " + kills}`,
+        "dawn",
+      );
     replay($("vod-warm"));
   });
   ev.on("wave-started", ({ wave, count }) => {
@@ -310,6 +328,18 @@ export async function createHud(ctx: GameContext): Promise<System> {
       count === 1 ? "One is coming" : `${count} are coming`;
     replay(waveEl);
   });
+
+  ev.on("villagers-changed", ({ list }) => folk.changed(list));
+  ev.on("notice", (n) => {
+    if (!quiet && ctx.player?.alive !== false) folk.notice(n);
+  });
+  /** A dull double knock: something is wrong. */
+  function alarm() {
+    for (const delay of [0, 0.2]) {
+      tone({ freq: 150, freqEnd: 72, dur: 0.22, gain: 0.2, delay });
+      noise({ type: "lowpass", freq: 700, dur: 0.12, gain: 0.14, delay });
+    }
+  }
 
   function marker(kill: boolean) {
     hitEl.classList.toggle("kill", kill);
@@ -352,6 +382,7 @@ export async function createHud(ctx: GameContext): Promise<System> {
   });
   ev.on("player-died", () => {
     deathAt = now + 1.8;
+    folk.hush();
     $("vod-s-nights").textContent = String(stats.nights);
     $("vod-s-kills").textContent = String(stats.kills);
     $("vod-s-heads").textContent = String(stats.heads);
@@ -387,7 +418,16 @@ export async function createHud(ctx: GameContext): Promise<System> {
     cam.fov = fov;
     cam.updateProjectionMatrix();
     replay($("vod-curtain"), "lift");
-    setTimeout(() => announce("Day 1", "Learn the ground before dark"), 1500);
+    setTimeout(
+      () =>
+        announce(
+          "Day 1",
+          folk.any()
+            ? "Keep the villagers alive until dawn"
+            : "Learn the ground before dark",
+        ),
+      1500,
+    );
   }
   ctx.beforeRender.push((dt) => {
     if (!staged) return;
@@ -436,7 +476,9 @@ export async function createHud(ctx: GameContext): Promise<System> {
     screen = want;
     menu.show(want === "hud" ? null : want);
     airEl.classList.toggle("show", want !== "hud" && want !== "loading");
+    if (want === "death") folk.drawDeath();
     if (want === "pause") {
+      folk.drawPause();
       const t = ctx.time;
       const left = (t.phaseLength - t.phaseTime) / (t.timeScale || 1);
       $("vod-when").textContent =
@@ -494,6 +536,7 @@ export async function createHud(ctx: GameContext): Promise<System> {
     if (ctx.playing && alive) stats.time += dt;
 
     updateDial();
+    if (showHud && folk.update(dt)?.tone === "bad") alarm();
 
     // health: hidden while whole, a pale trace shows what was just lost
     const hp = clamp01(player.health / player.maxHealth);

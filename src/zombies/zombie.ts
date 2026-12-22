@@ -6,6 +6,7 @@ import type { ClipKey, Template } from "./models";
 import type { ZombieFx } from "./fx";
 import type { ZombieAudio } from "./audio";
 import type { NavField } from "./navfield";
+import type { Prey } from "./prey";
 import { TUNE } from "./tuning";
 import { sfx } from "../player/audio";
 import { impact } from "../world/impact";
@@ -123,6 +124,8 @@ export class Zombie implements Damageable {
   private aggro = false;
   private hasScreamed = false;
   private lastSeen = 0;
+  /** What it is after; null = the player. */
+  prey: Prey | null = null;
   private lastX = 0;
   private lastZ = 0;
   private lastCheck = 0;
@@ -229,6 +232,7 @@ export class Zombie implements Damageable {
     this.state = S.Wander;
     this.stateT = 0;
     this.aggro = false;
+    this.prey = null;
     this.hasScreamed = false;
     this.dawn = false;
     this.burning = false;
@@ -342,8 +346,11 @@ export class Zombie implements Damageable {
       return true;
     }
     sh.ctx.events.emit("zombie-hit", { headshot: isHead, kind: this.kind });
-    // aggro towards the shooter
-    if (!this.burning) this.makeAggro(false);
+    // aggro towards the shooter, whatever it was busy with
+    if (!this.burning) {
+      this.prey = null;
+      this.makeAggro(false);
+    }
     // knockback + flinch
     const kb = Math.min(2.2, 0.6 + amount * 0.025);
     const len = Math.hypot(dir.x, dir.z) || 1;
@@ -496,6 +503,7 @@ export class Zombie implements Damageable {
     if (!this.alive || this.dawn) return;
     this.dawn = true;
     this.aggro = false;
+    this.prey = null;
     this.burnAt = this.sh.now + delay;
     if (
       this.state === S.Chase ||
@@ -579,6 +587,33 @@ export class Zombie implements Damageable {
     }
   }
 
+  /** Go for a villager or a door until it is gone, or the player gets in the way. */
+  hunt(prey: Prey): void {
+    if (!this.alive || this.dawn || this.state === S.Dead) return;
+    this.prey = prey;
+    this.aggro = true;
+    this.lastSeen = this.sh.now;
+    if (this.state === S.Wander || this.state === S.Idle) {
+      this.state = S.Chase;
+      this.stateT = 0;
+    }
+  }
+
+  /** The prey is gone: look for the next one, else roam. */
+  private letGo(): void {
+    this.prey = null;
+    this.aggro = false;
+    if (this.state === S.Chase) {
+      this.state = S.Wander;
+      this.stateT = 0;
+      this.sh.pickGoal(this.goal);
+    }
+  }
+
+  private get quarry(): THREE.Vector3 {
+    return this.prey ? this.prey.position : this.sh.ctx.player.position;
+  }
+
   /** Called by neighbours' screams. */
   hearAlert(): void {
     if (!this.alive || this.dawn || this.aggro || this.state === S.Dead) return;
@@ -595,18 +630,18 @@ export class Zombie implements Damageable {
     return this.sh.ctx.collision.isFree(x, z, TUNE.bodyRadius);
   }
 
-  /** Head for the player: straight when the way is clear, else along the flow field. */
+  /** Head for the quarry: straight when the way is clear, else along the flow field. */
   private pursue(): void {
     const nav = this.sh.nav;
     const p = this.root.position;
-    const P = this.sh.ctx.player.position;
+    const P = this.quarry;
     const d = Math.hypot(P.x - p.x, P.z - p.z);
     this.direct = d < 60 && nav.clear(p.x, p.z, P.x, P.z);
     let tx = P.x;
     let tz = P.z;
     let lane = this.lane;
     if (this.direct) lane *= Math.max(0, Math.min(1.5, (d - 3) / 6));
-    else if (nav.waypoint(p.x, p.z, _way)) {
+    else if (nav.waypoint(p.x, p.z, _way, this.prey?.field)) {
       tx = _way.x;
       tz = _way.z;
     } else {
@@ -684,8 +719,10 @@ export class Zombie implements Damageable {
 
     // ---- perception
     if (this.state === S.Dead) return;
+    if (this.prey && !this.prey.valid) this.letGo();
     if (!ctx.player.alive) {
       this.aggro = false;
+      this.prey = null;
       if (
         this.state !== S.Attack &&
         this.state !== S.Hit &&
@@ -710,7 +747,16 @@ export class Zombie implements Damageable {
           spotted = true;
         }
       }
-      if (notice) {
+      if (this.prey) {
+        // busy with someone else: only a player close by, or in plain sight, is better
+        if (
+          notice &&
+          (d < TUNE.preyDropRange || (spotted && Math.random() < 0.012))
+        ) {
+          this.prey = null;
+          this.lastSeen = now;
+        }
+      } else if (notice) {
         if (!spotted && d < sight && sh.los(p.x, p.z, P.x, P.z)) spotted = true;
         if (!this.aggro) this.makeAggro(spotted || d < 6);
         else this.lastSeen = now;
@@ -730,7 +776,14 @@ export class Zombie implements Damageable {
       }
     }
 
+    if (!this.aggro && !this.dawn && !this.burning && ctx.player.alive) {
+      const next = ctx.villagers?.preyNear(p.x, p.z);
+      if (next) this.hunt(next);
+    }
+
     // ---- goals / steering
+    const Q = this.quarry;
+    const qd = Math.hypot(Q.x - p.x, Q.z - p.z);
     switch (this.state) {
       case S.Chase:
         this.pursue();
@@ -773,7 +826,7 @@ export class Zombie implements Damageable {
       const mz = p.z - this.lastZ;
       const moved = Math.hypot(mx, mz);
       const wanted = this.currentSpeed() * 0.7;
-      const arrived = this.state !== S.Wander && d < 2;
+      const arrived = this.state !== S.Wander && qd < 2;
       if (
         wanted > 0.3 &&
         moved < wanted * 0.3 &&
@@ -875,8 +928,9 @@ export class Zombie implements Damageable {
     }
 
     const P = ctx.player.position;
-    const toX = P.x - p.x;
-    const toZ = P.z - p.z;
+    const Q = this.quarry;
+    const toX = Q.x - p.x;
+    const toZ = Q.z - p.z;
     const d = Math.hypot(toX, toZ) || 1e-3;
 
     // ---- state behaviour
@@ -887,6 +941,7 @@ export class Zombie implements Damageable {
     switch (this.state) {
       case S.Chase: {
         want = this.cfg.chaseSpeed;
+        if (this.prey?.isDoor && d > 12) want = Math.min(want, TUNE.raidPace);
         facePlayer = d < 4 && this.direct;
         if (
           this.direct &&
@@ -1095,6 +1150,10 @@ export class Zombie implements Damageable {
     const range = this.cfg.attackRange * 1.15 + 0.25;
     const dot = (toX * Math.sin(this.yaw) + toZ * Math.cos(this.yaw)) / d;
     if (d <= range && dot > 0.2) {
+      if (this.prey) {
+        this.prey.hurt(this.cfg.damage, this.root.position);
+        return;
+      }
       ctx.player.damage(this.cfg.damage, this.root.position);
     }
   }

@@ -314,6 +314,55 @@ export const sfx = {
       });
     noise({ type: "lowpass", freq: 400, dur: 0.6, gain: 0.5 * vol });
   },
+  /** The village bell: a few slow strokes. */
+  bell(vol: number, strokes = 5) {
+    for (let i = 0; i < strokes; i++) {
+      const at = i * 1.9;
+      // hum, prime, minor third, fifth, nominal and two upper partials of a small bell
+      for (const [ratio, g, dur] of [
+        [0.5, 0.5, 3.6],
+        [1, 0.55, 2.8],
+        [1.19, 0.4, 2.2],
+        [1.5, 0.22, 1.7],
+        [2, 0.42, 1.5],
+        [2.67, 0.16, 0.8],
+        [4.05, 0.1, 0.4],
+      ])
+        tone({
+          type: "sine",
+          freq: 392 * ratio,
+          freqEnd: 391 * ratio,
+          dur,
+          gain: 0.16 * g * vol,
+          delay: at,
+        });
+      noise({ freq: 3200, q: 2, dur: 0.04, gain: 0.06 * vol, delay: at });
+    }
+  },
+  /** A frightened cry; `pitch` 1 = low man's voice, 1.8 = young woman's. */
+  cry(vol: number, pitch: number) {
+    const f = 210 * pitch * (0.95 + Math.random() * 0.1);
+    for (const [k, g] of [
+      [1, 0.5],
+      [2, 0.3],
+      [3, 0.16],
+      [4, 0.08],
+    ])
+      tone({
+        type: "sawtooth",
+        freq: f * k * 1.25,
+        freqEnd: f * k * 0.8,
+        dur: 0.55,
+        gain: 0.09 * g * vol,
+      });
+    noise({
+      freq: 1500 * pitch,
+      freqEnd: 900,
+      q: 1.5,
+      dur: 0.5,
+      gain: 0.12 * vol,
+    });
+  },
   knifeSwish(heavy: boolean) {
     noise({
       freq: heavy ? 1500 : 2800,

@@ -489,3 +489,86 @@ def air():
         t = rng.uniform(0, 3.1)
         d.polygon([(x + math.cos(t + q) * r * (1.5 if i % 2 else 0.9), y + math.sin(t + q) * r) for i, q in enumerate((0, 1.2, 2.6, 4.1, 5.3))], fill=int(rng.uniform(70, 235)))
     save(rgba(blur(arr(im), 0.7), np.array([0.80, 0.76, 0.70])), OUT + "ash.webp", None, 70)
+
+
+# ------------------------------------------------------------------ the villagers
+@art
+def folk():
+    """Six busts told apart by what they carry; rows: bone, tallow (still out), blood (attacked)."""
+    S = 320
+
+    def bust(extra=None, cutter=None, head=(112, 78, 208, 200)):
+        im, d = canvas(S, S)
+        d.ellipse((62, 214, 258, 440), fill=255)
+        d.rectangle((140, 180, 180, 232), fill=255)
+        d.ellipse(head, fill=255)
+        if extra:
+            extra(d)
+        c_im, c = canvas(S, S)
+        if cutter:
+            cutter(c)
+        return arr(im) * (1 - arr(c_im))
+
+    def fletcher(d):
+        d.polygon([(100, 118), (112, 70), (160, 50), (212, 74), (232, 122), (160, 104)], fill=255)
+        d.polygon([(196, 92), (226, 20), (262, 4), (258, 48), (214, 104)], fill=255)
+
+    def healer(d):
+        d.ellipse((94, 58, 226, 206), fill=255)
+        d.polygon([(104, 170), (84, 236), (160, 214), (236, 236), (216, 170)], fill=255)
+
+    def farmer(d):
+        d.ellipse((42, 86, 278, 130), fill=255)
+        d.polygon([(110, 104), (122, 44), (198, 44), (210, 104)], fill=255)
+
+    def cowherd(d):
+        d.polygon([(98, 116), (108, 74), (160, 60), (214, 78), (250, 116), (160, 110)], fill=255)
+        d.line((276, 316, 276, 90), fill=255, width=14)
+        d.arc((222, 38, 283, 118), 170, 370, fill=255, width=14)
+
+    def woodcutter(d):
+        d.polygon([(108, 140), (212, 140), (204, 210), (160, 250), (116, 210)], fill=255)
+        d.line((286, 316, 246, 74), fill=255, width=14)
+        d.polygon([(238, 62), (252, 60), (262, 116), (214, 138), (204, 78)], fill=255)
+
+    def carrier(d):
+        d.ellipse((138, 46, 182, 90), fill=255)
+        d.line((14, 226, 160, 206), fill=255, width=16)
+        d.line((160, 206, 306, 226), fill=255, width=16)
+        for x in (26, 294):
+            d.line((x, 226, x, 262), fill=255, width=7)
+            d.polygon([(x - 25, 262), (x + 25, 262), (x + 19, 312), (x - 19, 312)], fill=255)
+
+    def line(*pts, w=9):
+        return lambda c: c.line(pts, fill=255, width=w)
+
+    figs = [
+        bust(fletcher, line((96, 128), (160, 114), (236, 132))),
+        bust(healer, lambda c: c.arc((118, 88, 202, 208), 150, 390, fill=255, width=9)),
+        bust(farmer, line((40, 134), (160, 142), (280, 134))),
+        bust(cowherd, line((94, 126), (160, 119), (252, 127))),
+        bust(woodcutter, line((104, 146), (134, 160), (160, 152), (186, 160), (216, 146))),
+        bust(carrier, line((74, 236), (160, 222), (246, 236))),
+    ]
+    rows = []
+    for color, dark in (
+        (BONE, BONE_D),
+        (np.array([1.0, 0.76, 0.38], np.float32), np.array([0.86, 0.50, 0.16], np.float32)),
+        (np.array([1.0, 0.36, 0.24], np.float32), np.array([0.72, 0.10, 0.06], np.float32)),
+    ):
+        rows.append(np.concatenate([printed(m, 601 + i, 1.5, color=color, dark=dark, halo=9, halo_a=0.9, rough=0.35, chips=0.28) for i, m in enumerate(figs)], 1))
+    save(np.concatenate(rows, 0), OUT + "folk.webp", (672, 336), 90)
+    im, d = canvas(S, 150)
+    d.line((16, 134, 160, 24), fill=255, width=17)
+    d.line((160, 24, 304, 134), fill=255, width=17)
+    d.rectangle((216, 18, 240, 74), fill=255)
+    save(printed(arr(im), 621, 1.4, halo=8, halo_a=0.8, rough=0.35, chips=0.3), OUT + "gable.webp", (112, 53), 90)
+    im, d = canvas(S, S)
+    for a, b in (((30, 52), (286, 280)), ((292, 40), (36, 290))):
+        n = 40
+        for i in range(n):
+            t = i / (n - 1)
+            w = 15 * math.sin(math.pi * (0.12 + 0.8 * t)) + 3
+            x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+            d.ellipse((x - w, y - w, x + w, y + w), fill=255)
+    save(printed(arr(im), 631, 1.4, color=np.array([0.80, 0.11, 0.07], np.float32), dark=BLOOD, halo=7, halo_a=0.8, rough=0.55, chips=0.35), OUT + "cross.webp", (112, 112), 90)

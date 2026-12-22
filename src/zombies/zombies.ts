@@ -12,6 +12,8 @@ import { TUNE } from "./tuning";
 
 interface Spawn {
   kind: ZombieKind;
+  /** Heads for a home. */
+  raid: boolean;
   cx: number;
   cz: number;
   at: number;
@@ -179,6 +181,10 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       w >= TUNE.runnerFromWave ? Math.min(0.45, 0.12 + 0.06 * n + 0.05 * w) : 0;
     const crawlerP =
       w >= 2 || n >= 2 ? Math.min(0.3, 0.08 + 0.04 * n + 0.03 * w) : 0;
+    const raidP = Math.min(
+      TUNE.raidShare.max,
+      TUNE.raidShare.base + TUNE.raidShare.perWave * (w + n - 1),
+    );
     let center = pickSpawnCenter(n);
     let g = 0;
     for (let i = 0; i < count; i++) {
@@ -191,6 +197,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
         r < runnerP ? "runner" : r < runnerP + crawlerP ? "crawler" : "walker";
       queue.push({
         kind,
+        raid: Math.random() < raidP,
         cx: center.x,
         cz: center.z,
         at:
@@ -224,7 +231,9 @@ export async function createZombies(ctx: GameContext): Promise<System> {
         z = s.cz + Math.sin(a) * r;
         if (ctx.collision.isFree(x, z, 0.5)) break;
       }
-      spawn(s.kind, x, z);
+      const zb = spawn(s.kind, x, z);
+      const home = s.raid ? ctx.villagers?.raidTarget() : null;
+      if (home) zb?.hunt(home);
       queue[i] = queue[queue.length - 1]!;
       queue.pop();
       cap--;
@@ -317,6 +326,8 @@ export async function createZombies(ctx: GameContext): Promise<System> {
     active.length = 0;
   }
 
+  ctx.nav = sh.nav;
+
   // rasterise the walk grid and first flow field now, not mid-game
   if (ctx.player) {
     const P = ctx.player.position;
@@ -359,7 +370,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
     if (phase === "night" && time >= nextWaveAt) startWave();
     if (phase === "night") processQueue();
 
-    if (active.length) {
+    if (active.length || ctx.villagers?.escorting) {
       const P = ctx.player.position;
       sh.nav.update(time, P.x, P.z);
     }

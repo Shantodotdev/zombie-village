@@ -18,6 +18,7 @@ import { createCows } from "./animals/cows";
 import { createPlayer } from "./player/player";
 import { createWeapons } from "./weapons/weapons";
 import { createZombies } from "./zombies/zombies";
+import { createVillagers } from "./villagers/villagers";
 import { createHud } from "./ui/hud";
 
 const params = new URLSearchParams(location.search);
@@ -129,6 +130,8 @@ async function boot() {
   await load("player", () => createPlayer(ctx));
   const weapons = await load("weapons", () => createWeapons(ctx));
   await load("zombies", () => createZombies(ctx));
+  const villagers = await load("villagers", () => createVillagers(ctx));
+  if (villagers) ctx.villagers = villagers;
   ctx.events.emit("game-start", {});
 
   const resize = () => {

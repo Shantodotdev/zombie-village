@@ -17,6 +17,18 @@ export interface GameEvents {
   "night-survived": { nightNumber: number };
   "arrows-changed": { inQuiver: number };
   "weapon-changed": { weapon: "bow" | "knife" };
+  /** Someone hands the player arrows. */
+  "arrows-given": { count: number };
+  /** A line of news for the player; `bad` is a loss or a danger. */
+  notice: { title: string; text: string; tone: "info" | "bad" | "good" };
+  /** How the villagers are doing; sent on every change. */
+  "villagers-changed": {
+    list: {
+      name: string;
+      job: string;
+      state: "out" | "home" | "straggler" | "attacked" | "dead";
+    }[];
+  };
   "wave-started": { wave: number; count: number };
   "game-start": Record<string, never>;
   "game-restart": Record<string, never>;

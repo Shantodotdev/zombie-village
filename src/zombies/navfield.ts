@@ -35,6 +35,8 @@ export class NavField {
   private goal = -1;
   private nextAt = 0;
   private ready = false;
+  /** Finished fields towards fixed places, by goal cell. */
+  private fixed = new Map<number, Int32Array>();
 
   constructor(private world: CollisionWorld) {}
 
@@ -51,6 +53,35 @@ export class NavField {
     }
     // the very first field is needed at once
     if (this.busy) this.expand(this.ready ? TUNE.navSlice : CELLS * 8);
+  }
+
+  /**
+   * Field towards a place that does not move (a doorstep, a workbench). Worked out in one
+   * go the first time (about 10 ms), then kept: ask for all of them while loading.
+   */
+  flowTo(x: number, z: number): Int32Array | null {
+    if (this.colliders !== this.world.all.length) this.build();
+    const g = this.nearestFree(x, z);
+    if (g < 0) return null;
+    const known = this.fixed.get(g);
+    if (known) return known;
+    if (this.busy) this.expand(Infinity); // the buckets are shared
+    const { back, front, ready } = this;
+    this.back = new Int32Array(CELLS);
+    this.begin(g);
+    this.expand(Infinity); // swaps the finished field to the front
+    const field = this.front;
+    this.back = back;
+    this.front = front;
+    this.ready = ready;
+    this.fixed.set(g, field);
+    return field;
+  }
+
+  /** Walking distance (m, roughly) left on a field; Infinity if it cannot be reached. */
+  left(field: Int32Array, x: number, z: number): number {
+    const c = this.cellAt(x, z);
+    return c < 0 || field[c] === INF ? Infinity : field[c]! / 10;
   }
 
   /** True if a body can walk the straight segment a -> b. */
@@ -76,12 +107,18 @@ export class NavField {
   /**
    * Point to head for from (x,z): the furthest cell down the field that is still in a
    * straight walkable line. False if the field does not cover this spot.
+   * Without a `field` it leads to the player.
    */
-  waypoint(x: number, z: number, out: { x: number; z: number }): boolean {
-    if (!this.ready) return false;
+  waypoint(
+    x: number,
+    z: number,
+    out: { x: number; z: number },
+    field?: Int32Array | null,
+  ): boolean {
+    if (!field && !this.ready) return false;
     let c = this.cellAt(x, z);
     if (c < 0) return false;
-    const dist = this.front;
+    const dist = field ?? this.front;
     if (this.blocked[c] || dist[c] === INF) {
       // brushing an obstacle: first get back to the best open cell close by
       const ci = c % N;
@@ -205,6 +242,7 @@ export class NavField {
         mask[j * N + i] = m;
         extra[j * N + i] = near;
       }
+    this.fixed.clear();
     this.goal = -1;
     this.busy = false;
     this.ready = false;

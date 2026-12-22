@@ -4,6 +4,8 @@ import type { CollisionWorld } from "./collision";
 import type { Assets } from "./assets";
 import type { Physics } from "../physics/physics";
 import type { Doors } from "../world/village/doors";
+import type { NavField } from "../zombies/navfield";
+import type { Villagers } from "../villagers/villagers";
 
 /** Anything updated every frame. `dt` is seconds since last frame (clamped), `time` is seconds since start. */
 export interface System {
@@ -93,6 +95,10 @@ export interface GameContext {
   physics?: Physics;
   /** Front doors of the homes. */
   doors?: Doors;
+  /** Walking routes, set by the zombies module. */
+  nav?: NavField;
+  /** The people to protect. */
+  villagers?: Villagers;
   quality: Quality;
   /** Root DOM element for UI overlays. */
   uiRoot: HTMLElement;

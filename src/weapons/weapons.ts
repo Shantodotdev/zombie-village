@@ -294,6 +294,16 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     ctx.events.emit("arrows-changed", { inQuiver: quiver });
   const emitWeapon = () => ctx.events.emit("weapon-changed", { weapon });
 
+  ctx.events.on("arrows-given", ({ count }) => {
+    quiver = Math.min(BOW.maxArrows, quiver + count);
+    sfx.pickup();
+    emitArrows();
+    if (!nocked && bowState === "ready") {
+      nocked = true;
+      renockT = 0;
+    }
+  });
+
   bowRoot.visible = true;
   knifeRoot.visible = false;
   ws.weapon = "bow";

@@ -30,6 +30,16 @@ export const TUNE = {
   groupSize: 6,
   spawnMinPlayerDist: 55,
 
+  /** Part of each wave that heads for a home instead of roaming: first wave, per wave, at most. */
+  raidShare: { base: 0.3, perWave: 0.05, max: 0.55 },
+  /** Villagers out in the open are seen from here (m); lit homes are noticed within `homeRange`. */
+  villagerRange: 24,
+  homeRange: 15,
+  homeChance: 0.05, // per think
+  /** A zombie busy with a villager or a door turns on the player inside this distance (m). */
+  preyDropRange: 7,
+  raidPace: 2.4, // m/s at most while still far from the home
+
   /** Corpses. */
   corpseLife: 30,
   corpseSink: 5,

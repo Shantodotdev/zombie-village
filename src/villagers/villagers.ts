@@ -1,0 +1,507 @@
+import * as THREE from "three";
+import type { GameContext, System } from "../core/types";
+import type { GameEvents } from "../core/events";
+import type { HouseDoor } from "../world/village/doors";
+import type { Prey } from "../zombies/prey";
+import { TUNE } from "../zombies/tuning";
+import { sfx } from "../player/audio";
+import { weaponStatus as ws } from "../player/status";
+import { loadBody, loadStandIn, loadTools } from "./models";
+import { PEOPLE, settle, type Tool } from "./roster";
+import { LIFE, Villager, type World } from "./villager";
+
+const RULE = {
+  /** The bell rings this long before the sun starts to go (s). */
+  bell: 24,
+  /** Part of the day after which someone wanders off. */
+  noon: 0.45,
+  /** Escorted people run the last bit on their own (m). */
+  release: 13,
+  arrows: 10,
+  /** Doors take this much of a zombie's blow, people behind a broken one this much. */
+  doorShare: 0.5,
+  insideShare: 0.5,
+  reach: 2.5,
+};
+
+type HudState = GameEvents["villagers-changed"]["list"][number]["state"];
+
+export interface Villagers extends System {
+  people: Villager[];
+  /** Someone is walking behind the player. */
+  readonly escorting: boolean;
+  preyNear(x: number, z: number): Prey | null;
+  /** A home with people in it, or null. */
+  raidTarget(): Prey | null;
+}
+
+/** A barred door, and the people behind it once it is gone. */
+class DoorPrey implements Prey {
+  readonly isDoor = true;
+  readonly position: THREE.Vector3;
+  warned = -100;
+  constructor(
+    private ctx: GameContext,
+    readonly door: HouseDoor,
+    private indoors: (d: HouseDoor) => Villager[],
+    private onBreak: (d: DoorPrey) => void,
+    private onHit: (d: DoorPrey) => void,
+  ) {
+    this.position = door.spec.sill.clone().addScaledVector(door.out, 0.4);
+    this.position.y = ctx.terrain.heightAt(this.position.x, this.position.z);
+  }
+  get valid(): boolean {
+    return this.indoors(this.door).length > 0;
+  }
+  get field(): Int32Array | null {
+    return this.ctx.nav?.flowTo(this.door.step.x, this.door.step.z) ?? null;
+  }
+  hurt(amount: number, from: THREE.Vector3): void {
+    if (this.door.broken) {
+      this.indoors(this.door)[0]?.hurt(amount * RULE.insideShare, from);
+      return;
+    }
+    if (this.door.hit(amount * RULE.doorShare)) this.onBreak(this);
+    else this.onHit(this);
+  }
+}
+
+const names = (v: Villager[]) =>
+  v
+    .map((o) => o.who.name)
+    .join(", ")
+    .replace(/, ([^,]*)$/, " and $1");
+
+export async function createVillagers(ctx: GameContext): Promise<Villagers> {
+  const doors = ctx.doors;
+  const nav = ctx.nav;
+  if (!doors?.list.length || !nav) throw new Error("no doors or routes");
+
+  const tools = await loadTools(ctx);
+  let standIn: ReturnType<typeof loadStandIn> | null = null;
+  const bodies = await Promise.all(
+    PEOPLE.map((p) =>
+      loadBody(ctx, p.id).catch((err) => {
+        console.warn("[villagers] stand-in for", p.id, err);
+        return (standIn ??= loadStandIn(ctx));
+      }),
+    ),
+  );
+
+  const threat: World["threat"] = (x, z, r) => {
+    let best: THREE.Vector3 | null = null;
+    let bd = r * r;
+    for (const d of ctx.damageables) {
+      if (!d.alive || !("prey" in d)) continue;
+      const p = d.root.position;
+      const dd = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (dd < bd) {
+        bd = dd;
+        best = p;
+      }
+    }
+    return best;
+  };
+
+  const people: Villager[] = [];
+  const indoors = (d: HouseDoor) =>
+    people.filter((v) => v.door === d && v.state === "inside");
+  const world: World = {
+    ctx,
+    now: 0,
+    night: false,
+    people,
+    threat,
+    refuge(v) {
+      if (!v.own.broken) return v.own;
+      let best: HouseDoor | null = null;
+      let bd = Infinity;
+      for (const d of doors.list) {
+        if (d.broken) continue;
+        const l = nav.left(
+          nav.flowTo(d.step.x, d.step.z)!,
+          Math.round(v.position.x),
+          Math.round(v.position.z),
+        );
+        const far = Number.isFinite(l)
+          ? l
+          : 500 + d.step.distanceTo(v.position);
+        if (far < bd) {
+          bd = far;
+          best = d;
+        }
+      }
+      return best;
+    },
+    died(v) {
+      const left = people.filter((o) => o.alive).length;
+      const loss =
+        v.who.job === "Fletcher"
+          ? "No one is left to make arrows."
+          : v.who.job === "Healer"
+            ? "No one is left to treat wounds."
+            : "";
+      ctx.events.emit("notice", {
+        title: `${v.who.name} is dead`,
+        text:
+          left === 0
+            ? "The village is empty."
+            : `${loss ? loss + " " : ""}${left} still alive.`,
+        tone: "bad",
+      });
+    },
+  };
+
+  PEOPLE.forEach((who, i) => {
+    const own = doors.of(who.home);
+    if (!own) return;
+    for (const s of [...who.day, who.far]) settle(ctx, s);
+    const v = new Villager(who, bodies[i]!, own, world);
+    const kinds = new Set<Tool>();
+    for (const s of [...who.day, who.far]) if (s.tool) kinds.add(s.tool);
+    for (const k of kinds) if (tools[k]) v.attach(k, tools[k]!.clone());
+    people.push(v);
+  });
+  // all routes now, not in the middle of a fight
+  for (const d of doors.list) nav.flowTo(d.step.x, d.step.z);
+  for (const v of people)
+    for (const s of [...v.who.day, v.who.far]) nav.flowTo(s.x, s.z);
+
+  const homes = doors.list.map(
+    (d) =>
+      new DoorPrey(
+        ctx,
+        d,
+        indoors,
+        ({ door }) =>
+          ctx.events.emit("notice", {
+            title: "They broke the door",
+            text: `${names(indoors(door))} trapped inside. Clear the doorway.`,
+            tone: "bad",
+          }),
+        (h) => {
+          if (world.now - h.warned < 40) return;
+          h.warned = world.now;
+          ctx.events.emit("notice", {
+            title: "A home is under attack",
+            text: `${names(indoors(h.door))}, ${bearing(h.position)}`,
+            tone: "bad",
+          });
+        },
+      ),
+  );
+
+  /** "north of the square" and so on, from the village centre. */
+  function bearing(p: THREE.Vector3): string {
+    const a = Math.round((Math.atan2(p.x, -p.z) / (Math.PI * 2)) * 8 + 8) % 8;
+    const w = ["north", "north-east", "east", "south-east"]
+      .concat(["south", "south-west", "west", "north-west"])
+      .at(a);
+    return `${w} of the square`;
+  }
+
+  /* ------------------------------------------------------------- the day */
+
+  let started = false;
+  let lastPhase = "";
+  let rung = false;
+  let strayed: Villager | null = null;
+  let lastStray = "";
+
+  function pickStray(): void {
+    for (const v of people) v.strays = v.pastNoon = false;
+    const can = people.filter((v) => v.alive && v.who.id !== lastStray);
+    strayed = can[Math.floor(Math.random() * can.length)] ?? null;
+    if (strayed) {
+      strayed.strays = true;
+      lastStray = strayed.who.id;
+    }
+  }
+
+  function begin(): void {
+    for (const d of doors!.list) d.repair();
+    people.forEach((v, i) => {
+      v.reset();
+      v.place(i % 2);
+    });
+    rung = false;
+    lastPhase = "day";
+    pickStray();
+  }
+
+  function onPhase(phase: string): void {
+    if (phase === "day") {
+      for (const d of doors!.list) d.repair();
+      let k = 0;
+      for (const v of people) {
+        if (!v.alive) v.bury();
+        else {
+          v.gift = true;
+          v.door = v.own;
+          if (v.state === "inside") {
+            v.position.copy(v.own.inside);
+            outAt.push({ v, at: world.now + 0.8 + k++ * 1.6 });
+          } else if (v.state === "wait") v.goTo(v.who.day[0]!);
+        }
+      }
+      rung = false;
+      pickStray();
+      const n = people.filter((v) => v.alive).length;
+      if (n)
+        ctx.events.emit("notice", {
+          title:
+            n === people.length
+              ? "Everyone made it"
+              : `${n} of ${people.length} live`,
+          text: "The doors are mended. The village goes back to work.",
+          tone: n === people.length ? "good" : "info",
+        });
+    } else if (phase === "night") for (const v of people) v.gift = true;
+  }
+  const outAt: { v: Villager; at: number }[] = [];
+
+  function ring(): void {
+    rung = true;
+    outAt.length = 0;
+    sfx.bell(0.9);
+    for (const v of people) {
+      if (!v.exposed) continue;
+      if (v.strays) v.stop();
+      else v.goHome();
+    }
+    const late = strayed?.alive ? strayed : null;
+    ctx.events.emit("notice", {
+      title: "The evening bell",
+      text: late
+        ? `${late.who.name} is still ${late.who.far.where}. Bring them home.`
+        : "Everyone is going home.",
+      tone: "info",
+    });
+  }
+
+  const offRestart = ctx.events.on("game-restart", () => {
+    begin();
+    // straight into another phase after a restart in the night
+    lastPhase = "day";
+  });
+
+  /* ------------------------------------------------------- talking to people */
+
+  let press = false;
+  const onKey = (e: KeyboardEvent) => {
+    if (e.code === "KeyE" && !e.repeat) press = true;
+  };
+  addEventListener("keydown", onKey);
+  let hint = "";
+
+  function offer(v: Villager): { text: string; act: () => void } | null {
+    const n = v.who.name;
+    if (v.state === "wait" && rung)
+      return { text: `Lead ${n} home  [E]`, act: () => v.follow() };
+    if (v.state === "follow")
+      return { text: `Tell ${n} to wait  [E]`, act: () => v.stop() };
+    if (!v.gift) return null;
+    if (v.who.job === "Fletcher")
+      return {
+        text: `Take arrows from ${n}  [E]`,
+        act: () => {
+          v.gift = false;
+          ctx.events.emit("arrows-given", { count: RULE.arrows });
+        },
+      };
+    const p = ctx.player;
+    if (v.who.job === "Healer" && p.health < p.maxHealth - 5)
+      return {
+        text: `Let ${n} treat your wounds  [E]`,
+        act: () => {
+          v.gift = false;
+          p.health = p.maxHealth;
+          sfx.holster();
+        },
+      };
+    return null;
+  }
+
+  function interact(): void {
+    const P = ctx.player.position;
+    const f = ctx.player.forward;
+    let best: ReturnType<typeof offer> = null;
+    let score = 0.55;
+    const aim = (x: number, z: number, reach: number): number => {
+      const dx = x - P.x;
+      const dz = z - P.z;
+      const d = Math.hypot(dx, dz);
+      if (d > reach) return -1;
+      const fl = Math.hypot(f.x, f.z) || 1;
+      return d < 0.5 ? 1 : (dx * f.x + dz * f.z) / (d * fl);
+    };
+    for (const v of people) {
+      if (!v.alive || v.state === "enter" || v.state === "exit") continue;
+      const door = v.state === "inside";
+      const at = door ? v.door.spec.sill : v.position;
+      const s = aim(at.x, at.z, door ? 2.2 : RULE.reach);
+      if (s <= score) continue;
+      const o = offer(v);
+      if (!o) continue;
+      best = o;
+      score = s;
+    }
+    const mine = hint !== "" && ws.hint === hint;
+    if (best && (ws.hint === "" || mine)) {
+      ws.hint = hint = best.text;
+      if (press) {
+        best.act();
+        ws.hint = hint = "";
+      }
+    } else {
+      if (mine) ws.hint = "";
+      hint = "";
+    }
+    press = false;
+  }
+
+  /* ----------------------------------------------------------------- news */
+
+  let lastNews = "";
+  let newsT = 0;
+  function news(dt: number): void {
+    newsT -= dt;
+    if (newsT > 0) return;
+    newsT = 0.3;
+    const list = people.map((v) => {
+      const besieged =
+        v.state === "inside" &&
+        (v.door.broken ||
+          (v.door.damage > 0 && !!threat(v.door.step.x, v.door.step.z, 3.5)));
+      const state: HudState = !v.alive
+        ? "dead"
+        : besieged || world.now - v.hurtAt < 4
+          ? "attacked"
+          : v.state === "inside" || v.state === "enter"
+            ? "home"
+            : (rung || world.night) &&
+                (v.state === "wait" || v.state === "follow" || v.strays)
+              ? "straggler"
+              : "out";
+      return { name: v.who.name, job: v.who.job as string, state };
+    });
+    const key = list.map((l) => l.state).join();
+    if (key === lastNews) return;
+    lastNews = key;
+    ctx.events.emit("villagers-changed", { list });
+  }
+
+  /* --------------------------------------------------------------- update */
+
+  function update(dt: number, time: number): void {
+    if (!ctx.player || !ctx.time) return;
+    if (!started) {
+      if (!ctx.playing) return;
+      started = true;
+      begin();
+    }
+    if (dt <= 0) return;
+    world.now = time;
+    const t = ctx.time;
+    world.night =
+      t.phase === "night" || (t.phase === "dusk" && t.nightFactor > 0.6);
+    if (t.phase !== lastPhase) {
+      lastPhase = t.phase;
+      onPhase(t.phase);
+    }
+    if (t.phase === "day") {
+      if (!rung && t.phaseLength - t.phaseTime < RULE.bell) ring();
+      if (
+        strayed &&
+        !strayed.pastNoon &&
+        t.phaseTime > t.phaseLength * RULE.noon
+      ) {
+        strayed.pastNoon = true;
+        if (strayed.state === "busy" && !strayed.spot?.seat)
+          strayed.goTo(strayed.who.far);
+      }
+      for (let i = outAt.length - 1; i >= 0; i--)
+        if (time > outAt[i]!.at) {
+          outAt[i]!.v.goOut();
+          outAt.splice(i, 1);
+        }
+    } else if (!rung) ring();
+
+    // nobody is left standing about after dark
+    for (const v of people) {
+      if ((rung || world.night) && !v.strays)
+        if (v.state === "busy" || v.state === "walk") v.goHome();
+      if (v.state === "follow") {
+        const d = world.refuge(v);
+        if (d && d.step.distanceTo(v.position) < RULE.release) {
+          v.goHome(true);
+          v.strays = false;
+          ctx.events.emit("notice", {
+            title: `${v.who.name} is home`,
+            text: "Barred in for the night.",
+            tone: "good",
+          });
+        }
+      }
+    }
+    // a lost home is left as soon as the way is clear
+    for (const d of doors!.list) {
+      if (!d.broken || t.phase === "day") continue;
+      const inside = indoors(d);
+      if (!inside.length || threat(d.step.x, d.step.z, 6)) continue;
+      const to = world.refuge(inside[0]!);
+      if (to) for (const v of inside) v.escape(to);
+    }
+    for (const v of people) v.update(dt);
+    for (const d of doors!.list) {
+      let open = false;
+      for (const v of people)
+        if (v.door === d && (v.state === "enter" || v.state === "exit"))
+          open = true;
+      d.open(open);
+      d.locked = !open;
+    }
+    if (ctx.playing) interact();
+    news(dt);
+  }
+
+  return {
+    people,
+    get escorting() {
+      return people.some((v) => v.state === "follow");
+    },
+    preyNear(x, z) {
+      let best: Prey | null = null;
+      let bd = TUNE.villagerRange;
+      for (const v of people) {
+        if (!v.exposed) continue;
+        const d = Math.hypot(v.position.x - x, v.position.z - z);
+        if (d < bd) {
+          bd = d;
+          best = v;
+        }
+      }
+      if (best || Math.random() > TUNE.homeChance) return best;
+      bd = TUNE.homeRange;
+      for (const h of homes) {
+        const d = Math.hypot(h.position.x - x, h.position.z - z);
+        if (d < bd && h.valid) {
+          bd = d;
+          best = h;
+        }
+      }
+      return best;
+    },
+    raidTarget() {
+      const taken = homes.filter((h) => h.valid);
+      return taken[Math.floor(Math.random() * taken.length)] ?? null;
+    },
+    update,
+    dispose() {
+      offRestart();
+      removeEventListener("keydown", onKey);
+    },
+  };
+}
+
+export { LIFE };

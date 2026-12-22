@@ -58,11 +58,22 @@ export const MENU_HTML = `
       </div>
     </div>
     <div class="vod-foot">${key("&uarr;")}${key("&darr;")}<span>Choose</span>${key("Enter")}<span>Confirm</span></div>
+    <div class="vod-page folk" id="vod-p-folk">
+      <h2 id="vod-alive"></h2>
+      <div class="vod-rule"></div>
+      <div id="vod-people"></div>
+      <p class="vod-goal">Keep the villagers alive until dawn. After the evening bell, find whoever is still out and bring them home. Press ${key("E")}to talk.</p>
+    </div>
   </div>
 
   <div id="vod-death" class="vod-screen">
     <div class="vod-col">
       <div class="vod-head">You died</div>
+      <div class="vod-fate">
+        <b id="vod-s-alive"></b>
+        <span id="vod-s-lost"></span>
+        <div id="vod-s-folk"></div>
+      </div>
       <div class="vod-rule"></div>
       <div class="vod-tally">
         <div><span>Time survived</span><b id="vod-s-time">0:00</b></div>
@@ -85,7 +96,7 @@ export const MENU_HTML = `
       <span>${mouse("l")}</span><span>Hold to draw the bow, let go to shoot. Knife: slash</span>
       <span>${mouse("r")}</span><span>Aim closer while drawn. Knife: heavy stab</span>
       <span>${key("1")}${key("2")}</span><span>Bow or knife, or turn the wheel</span>
-      <span>${key("E")}</span><span>Pick up arrows</span>
+      <span>${key("E")}</span><span>Pick up arrows<span class="vod-ifolk">, talk to a villager</span></span>
       <span>${key("Esc")}</span><span>Pause</span>
     </div>
   </div>
@@ -169,6 +180,7 @@ export function createMenu(ctx: GameContext, wrap: HTMLElement) {
     page = page === name ? "" : name;
     for (const [k, el] of Object.entries(pages))
       el.classList.toggle("open", k === page);
+    wrap.classList.toggle("paged", page !== "");
   }
 
   const sens = $<HTMLInputElement>("vod-sens");
