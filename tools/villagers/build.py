@@ -306,6 +306,33 @@ def garment(K, name, gid, sel, cuts, smooth, edge=0.016):
     return g
 
 
+def get_weights(K, ob):
+    w = np.zeros((len(ob.data.vertices), len(K.bones)), np.float32); ix = {g.index: K.bones.index(g.name) for g in ob.vertex_groups if g.name in K.bones}
+    for v in ob.data.vertices:
+        for e in v.groups:
+            if e.group in ix: w[v.index, ix[e.group]] = e.weight
+    return w / np.maximum(w.sum(1, keepdims=True), 1e-6)
+
+
+def set_weights(K, ob, w):
+    ob.vertex_groups.clear()
+    for j, b in enumerate(K.bones):
+        nz = np.nonzero(w[:, j] > 0.01)[0]
+        if len(nz):
+            g = ob.vertex_groups.new(name=b)
+            for i in nz: g.add([int(i)], float(w[i, j]), "REPLACE")
+
+
+def follow(K, ob, src):
+    """Skin weights of the garment underneath, so both move as one."""
+    gw, gp = get_weights(K, src), co(src); kd = KDTree(len(gp)); w = np.zeros((len(ob.data.vertices), len(K.bones)), np.float32)
+    for i, x in enumerate(gp): kd.insert(x, i)
+    kd.balance()
+    for i, x in enumerate(co(ob)):
+        for _, k, d in kd.find_n(x, 6): w[i] += gw[k] / (d + 0.004) ** 2
+    set_weights(K, ob, w / w.sum(1, keepdims=True)); return ob
+
+
 def inflate(g, off):
     n = vnormals(g); set_co(g, co(g) + n * (off if np.isscalar(off) else np.asarray(off)[:, None]))
 
@@ -341,7 +368,7 @@ def boot(K, s, seed, shaft):
     def ring(z, off, zz=None): r = K.section(z, sel, off, n, -f, P); r[:, 2] = z if zz is None else zz; return r
     sole = ring(g0 + 0.010, 0.0115, g0 - 0.003); fw = (sole[:, :2] - c) @ f; t = (fw - fw.min()) / (fw.max() - fw.min())
     sole[:, 2] += 0.013 * np.exp(-((t - 0.40) / 0.085) ** 2) + 0.010 * ss(0.86, 1.0, t); ctr = np.repeat(sole.mean(0)[None], n, 0)
-    rings += [sole * 0.5 + ctr * 0.5, sole, ring(g0 + 0.012, 0.0125, g0 + 0.021), ring(g0 + 0.014, 0.0095, g0 + 0.0235), ring(g0 + 0.016, 0.0055, g0 + 0.0245)]
+    rings += [sole * 0.02 + ctr * 0.98, sole * 0.5 + ctr * 0.5, sole, ring(g0 + 0.012, 0.0125, g0 + 0.021), ring(g0 + 0.014, 0.0095, g0 + 0.0235), ring(g0 + 0.016, 0.0055, g0 + 0.0245)]
     for z, o in [(0.036, .0065), (0.048, .007), (0.060, .008), (0.076, .0095), (0.096, .011), (0.120, .0125)]:
         if g0 + z < top - 0.01: rings.append(ring(g0 + z, o))
     z0 = rings[-1][0, 2]
@@ -610,7 +637,7 @@ def cards(K, c, scalp, ears, eyes, mouth, rng, tree, lashes):
             for sg in (-1, 1):
                 V.append(np.array(pos + side * sg * hw)); N.append(np.array((no + side * sg * 0.35).normalized())); UV.append(((col + 0.5 + sg * (0.47 if not flip else -0.47)) / 16, STRIP * (0.015 + 0.955 * t)))
                 q = max(0.0, min(1.0, (H["head"][2] - 0.01 - pos.z) / 0.14)); w = np.zeros(len(K.bones), np.float32); w[hb] = 1 - q * 0.75; w[nb] = q * 0.45; w[sb] = q * 0.30; NW.append(w)
-        out_ = Vector(np.cross(V[base + 1] - V[base], V[base + 2] - V[base])).dot(nn) > 0
+        out_ = sum(np.cross(V[a + 1] - V[a], V[a + 2] - V[a]) @ (N[a] + N[a + 1] + N[a + 2]) for a in range(base, base + segs * 2, 2)) > 0
         for j in range(segs): a = base + j * 2; F.append((a, a + 1, a + 3, a + 2) if out_ else (a, a + 2, a + 3, a + 1))
 
     def away(q, fwd=0.0, down=0.0, frm=None):
@@ -633,6 +660,9 @@ def cards(K, c, scalp, ears, eyes, mouth, rng, tree, lashes):
     elif kind == "kerchief":                                                  # a combed band shows at the brow and temples
         for q in roots(lambda q, p: onscalp(q, p) and q[1] < mid[1] - 0.030 and (q[2] < eyez + 0.072 and q[2] < eyez + 0.075 - 0.55 * (q[1] - P[scalp][:, 1].min())), 74, 0.0055): card(q, Vector((np.sign(q[0]) * .75, .8, -.15 if q[2] > eyez + .03 else .5)) + J(.10), rng.uniform(.030, .045), rng.uniform(.014, .021), 2, .0008, .1, L8, wob=.10, tilt=.05, wtip=.9, slack=.0005)
         for q in roots(lambda q, p: onscalp(q, p) and q[1] < mid[1] - 0.030 and q[2] < eyez + 0.03, 6, 0.004): card(q, Vector((0, -.1, -1)) + J(.15), rng.uniform(.03, .05), .008, 3, .004, .5, L8, wob=.6, tilt=.3, wtip=.4)
+    soft = lambda q, p: 0 < scalp[list(p)].sum() < len(p) and q[1] < H["head"][1] + 0.03 and q[2] > mouth[2] + 0.03
+    for q in roots(soft, 150, 0.0034):                                        # sparse short hairs over the edge of the hairline
+        d = Vector((np.sign(q[0]) * .35, .75, .25)) if kind != "tousled" else away(q, -.2, .1) if q[2] > eyez + 0.045 else Vector((0, .35, -1)); card(q, -away(q) * 0.15 + d + J(.22), rng.uniform(.013, .022), rng.uniform(.009, .014), 1, .0012, .3, [15], tilt=.10, wtip=.9, lift0=.0005, slack=.0015)
     # beard and moustache
     if c["beard"]:
         full = c["beard"] == "full"; L0 = dict(short=.0105, full_short=.026, full=.046)[c["beard"]]; ctr = Vector((0, mid[1], mouth[2]))
@@ -779,52 +809,55 @@ def build(name, c):
         bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4]); bm.to_mesh(v.data); bm.free(); v.data.update(); relax(v, 5, keep_border=False); inflate(v, 0.0125)
         under = [g] + ([hi[TROUSERS]] if TROUSERS in hi else []) + ([hi[SKIRT]] if SKIRT in hi else []); T = bvh_of(under)
         for _ in range(3): push_out(v, T, 0.004); relax(v, 3, keep_border=False)
-        push_out(v, T, 0.003); n = vnormals(v); q = co(v); q += n * np.array([0.0016 * fbm(p, 1.0, seed + 9, 2) for p in q * (16, 16, 34)])[:, None]; set_co(v, q); set_attr(v, "hem", border_dist(v)); set_attr(v, "garment", np.full(len(q), VEST)); store_normals(v); hi[VEST] = v
+        push_out(v, T, 0.003)
+        follow(K, v, g)                                                       # the waistcoat moves with the shirt below it
+        if bod:                                                               # hem of the bodice moves with the skirt, and the skirt ends just under it
+            q = co(v); k = ss(waist + 0.10, waist + 0.01, q[:, 2])[:, None]; w_ = get_weights(K, v); set_weights(K, v, w_ * (1 - k) + leg_weights(K, half=0.27)(q) * k); t = hi[SKIRT]; bm = bmesh.new(); bm.from_mesh(t.data)
+            bmesh.ops.bisect_plane(bm, geom=list(bm.verts) + list(bm.edges) + list(bm.faces), dist=1e-5, plane_co=Vector((0, 0, lowv + 0.028)), plane_no=Vector((0, 0, 1)), clear_outer=True); bm.to_mesh(t.data); bm.free(); t.data.update()
+        n = vnormals(v); q = co(v); q += n * np.array([0.0016 * fbm(p, 1.0, seed + 9, 2) for p in q * (16, 16, 34)])[:, None]; set_co(v, q); set_attr(v, "hem", border_dist(v)); set_attr(v, "garment", np.full(len(q), VEST)); store_normals(v); hi[VEST] = v
     top = [hi[k] for k in (SHIRT, VEST) if k in hi]; low = [hi[k] for k in (TROUSERS, SKIRT) if k in hi]
     if c.get("tunic"):                                                        # skirts of the tunic, same cloth, below the rope
         zt = waist - c["tunic"]; src = arm_free(K, *merged_edges(K, [g] + low)); t = skirt(K, waist - 0.004, zt, seed, SHIRT, flare=0.030, amp=0.020, n=108, m=18, base=0.006, src=src, half=0.10); t.name = "g_tail"; q = co(t)
-        drape(t, collider, ss(waist - 0.05, waist - 0.02, q[:, 2]), 26, slack=0.0, bend=0.6); push_out(t, bvh_of(low), 0.005); relax(t, 1); store_normals(t); hi[100 + SHIRT] = t; low.append(t)
+        drape(t, collider, ss(waist - 0.05, waist - 0.02, q[:, 2]), 26, slack=0.0, bend=0.6); push_out(t, bvh_of(low), 0.014); relax(t, 1); store_normals(t); hi[100 + SHIRT] = t; low.append(t)
     if c.get("apron"):
         src = arm_free(K, *merged_edges(K, top + low)); knee = H["calf_l"][2]
         if c["apron"] == "leather":
             zt = H["spine_03"][2] + 0.155; zs = np.linspace(knee - 0.03, zt, 44); hw = [0.112 + 0.10 * ss(zt - 0.10, waist + 0.07, z) - 0.035 * ss(waist - 0.05, knee, z) for z in zs]
         else: zt = waist + 0.012; zs = np.linspace(c["skirt"] + 0.17, zt, 40); hw = [0.17 + 0.07 * ss(waist, waist - 0.4, z) for z in zs]
-        lw = leg_weights(K, half=0.085 if c["apron"] == "leather" else 0.27); cand = K.is_("spine", "pelvis", "clavicle")
+        lw = leg_weights(K, half=0.085 if c["apron"] == "leather" else 0.27); cand = K.is_("spine", "pelvis", "clavicle"); under_ = SKIRT in hi
 
         def W(V):
             a = lw(V); b = K.weights(V, cand); k = ss(waist - 0.03, waist + 0.05, V[:, 2])[:, None]; return a * (1 - k) + b * k
-        ap = panel(K, src, list(zip(zs, hw)), APRON, 0.0085, 44, W, "g_apron", seed, 0.0035 if c["apron"] == "leather" else 0.007); push_out(ap, bvh_of(top + low), 0.005); relax(ap, 2, 0.4); store_normals(ap); hi[APRON] = ap
+        ap = panel(K, src, list(zip(zs, hw)), APRON, 0.0085, 44, W, "g_apron", seed, 0.0035 if c["apron"] == "leather" else 0.007); push_out(ap, bvh_of(top + low), 0.011 if under_ else 0.005); relax(ap, 2, 0.4); store_normals(ap); hi[APRON] = ap
         T = bvh_of(top + low + [ap])
         if c["apron"] == "leather":
-            solid += [band_over_shoulder(K, T, waist, sg * 0.098, -sg * 0.085, 8, 256, 0.022, STRAP, 44, 0.007) for sg in (1, -1)] + [tie(K, T, waist + 0.015, 0.012, STRAP)]
+            solid += [follow(K, band_over_shoulder(K, T, waist, sg * 0.098, -sg * 0.085, 8, 256, 0.022, STRAP, 44, 0.007), hi[SHIRT]) for sg in (1, -1)] + [tie(K, T, waist + 0.015, 0.012, STRAP)]
         else: solid.append(tie(K, T, waist + 0.004, 0.015, APRON))
         low.append(ap)
     if c.get("shawl"):
-        ps = K.is_("spine_03", "spine_02", "spine_01", "clavicle", "upperarm", "neck"); x1 = shx + 0.085; zs0 = waist + 0.030
-        v = garment(K, "g_shawl", SHAWL, ps & (P[:, 2] > waist - 0.05), [(nk + (0, 0, 0.006), (0, -0.45, 1), lambda q: abs(q.x) < shx * 1.15 and q.z > nk[2] - 0.2)] + [((sg * x1, 0, nk[2] - 0.05), (sg, 0, -0.35), lambda q, sg=sg: q.x * sg > 0.02) for sg in (1, -1)], 14)
-        bm = bmesh.new(); bm.from_mesh(v.data); slope = (nk[2] - 0.115 - zs0) / x1; al = lambda pt, no: bmesh.ops.bisect_plane(bm, geom=list(bm.verts) + list(bm.edges) + list(bm.faces), dist=1e-5, plane_co=Vector(pt), plane_no=Vector(no))
-        for sg in (1, -1): al((0, 0, zs0), (-sg * slope, 0, 1))
-        for sg in (1, -1): al((0, 0, nk[2] - 0.15), (-sg * 2.3, 0, 1))
-        dead = lambda q: q.z < zs0 + abs(q.x) * slope or (q.y < nk[1] and q.z > nk[2] - 0.15 + abs(q.x) * 2.3)
-        bmesh.ops.delete(bm, geom=[f for f in bm.faces if dead(f.calc_center_median())], context="FACES"); bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4]); bm.to_mesh(v.data); bm.free(); v.data.update()
-        relax(v, 26, keep_border=False); inflate(v, 0.016); T = bvh_of(top + low)
-        for _ in range(9): push_out(v, T, 0.007); relax(v, 9, keep_border=False)
-        push_out(v, T, 0.005); push_out(v, K.bvh, 0.006)
-        q = co(v); e_ = border_dist(v); k_ = (1 - ss(0.0, 0.045, e_)) * ss(nk[2] - 0.13, nk[2] - 0.07, q[:, 2])
-        for i in np.nonzero(k_ > 0)[0]: loc, nn, _, _ = K.bvh.find_nearest(Vector(q[i])); q[i] += (np.array(loc + nn * 0.010) - q[i]) * k_[i]
-        set_co(v, q); relax(v, 2, 0.4); w_ = K.weights(co(v), K.is_("spine", "clavicle", "upperarm")); f_ = 0.85 * ss(0.10, 0.17, np.abs(q[:, 0]))
+        T = bvh_of(top + low + [collider]); n_, m_ = 112, 34; C0 = np.array([0, nk[1] + 0.005, nk[2] - 0.125]); mid_y = H["spine_02"][1]; ph = np.arange(n_) / n_ * 2 * np.pi; af = np.abs((ph + np.pi) % (2 * np.pi) - np.pi)   # 0 = front, pi = back
+        wt = np.radians(-10 + 62 * ss(0.0, 1.05, af) - 4 * ss(2.2, np.pi, af)); side = -0.055; wb = side + (waist + 0.035 - C0[2] - side) * np.clip(1 - af / 1.42, 0, 1) ** 1.08; wb = np.where(af > 1.7, side + (waist + 0.10 - C0[2] - side) * np.clip((af - 1.7) / 1.44, 0, 1) ** 1.08, wb); wb = wb / 0.2
+        for _ in range(3): wb = (np.roll(wb, 1) + 2 * wb + np.roll(wb, -1)) / 4
+        O, D, R = np.zeros((m_, n_, 3)), np.zeros((m_, n_, 3)), np.zeros((m_, n_))
+        for j in range(m_):
+            for i in range(n_):
+                w = wb[i] + (wt[i] - wb[i]) * j / (m_ - 1); el = max(w, 0.0); O[j, i] = C0 + (0, (mid_y - C0[1]) * float(ss(0, -1.0, w)), min(w, 0) * 0.2); D[j, i] = (math.sin(ph[i]) * math.cos(el), -math.cos(ph[i]) * math.cos(el), math.sin(el))
+                hit = T.ray_cast(Vector(O[j, i] + D[j, i] * 0.6), Vector(-D[j, i]), 0.6); R[j, i] = 0.6 - hit[3] if hit[0] else 0.10
+        R0 = R + 0.007; R = R0.copy()
+        for _ in range(26):                                                   # taut over the hollows
+            Q = np.vstack([R[:1], R, R[-1:]]); R = np.maximum(R0, (np.roll(R, 1, 1) + np.roll(R, -1, 1) + Q[:-2] + Q[2:]) / 4)
+        for _ in range(3): Q = np.vstack([R[:1], R, R[-1:]]); R = (4 * R + np.roll(R, 1, 1) + np.roll(R, -1, 1) + Q[:-2] + Q[2:]) / 8
+        V_ = (O + D * R[..., None]).reshape(-1, 3); w_ = K.weights(V_, K.is_("spine", "clavicle", "upperarm")); f_ = ss(0.09, 0.15, np.abs(V_[:, 0]))
         for s in "lr": a_, b_ = K.bones.index(f"upperarm_{s}"), K.bones.index(f"clavicle_{s}"); lose = w_[:, a_] * (1 - f_); w_[:, a_] -= lose; w_[:, b_] += lose
-        v.vertex_groups.clear()
-        for j, b_ in enumerate(K.bones):
-            nz = np.nonzero(w_[:, j] > 0.01)[0]
-            if len(nz):
-                vg = v.vertex_groups.new(name=b_)
-                for i in nz: vg.add([int(i)], float(w_[i, j]), "REPLACE")
-        q = co(v); n = vnormals(v); front = ss(nk[1] + 0.02, nk[1] - 0.05, q[:, 1]); u = q[:, 2] - np.abs(q[:, 0]) * slope                # folds run along the shawl, towards the crossing
-        q += n * (0.0034 * np.sin(u * 2 * np.pi / 0.036 + 2.5 * np.sin(q[:, 0] * 14 + seed)) * (0.45 + 0.55 * front) + 0.003)[:, None]; set_co(v, q); set_attr(v, "hem", border_dist(v)); set_attr(v, "garment", np.full(len(q), SHAWL)); store_normals(v); hi[SHAWL] = v; top.append(v)
+        w_ = w_.reshape(m_, n_, -1)
+        for _ in range(3): Q = np.concatenate([w_[:1], w_, w_[-1:]]); w_ = (np.roll(w_, 1, 1) + np.roll(w_, -1, 1) + Q[:-2] + Q[2:]) / 4
+        w_ = w_.reshape(m_ * n_, -1); v = K.grid("g_shawl", V_.reshape(m_, n_, 3), SHAWL, lambda _: w_)
+        if (vnormals(v) * (co(v) - C0)).sum() < 0: v.data.flip_normals()
+        q = co(v); n = vnormals(v); front = ss(nk[1] + 0.02, nk[1] - 0.05, q[:, 1]); u = q[:, 2] - np.abs(q[:, 0]) * 1.1                  # folds run along the shawl, towards the crossing
+        q += n * (0.0030 * np.sin(u * 2 * np.pi / 0.040 + 2.0 * np.sin(q[:, 0] * 14 + seed)) * (0.12 + 0.88 * front) + 0.002)[:, None]; set_co(v, q); push_out(v, T, 0.004); set_attr(v, "hem", border_dist(v)); store_normals(v); hi[SHAWL] = v; top.append(v)
     everything = bvh_of(list(hi.values()))
     if c["belt"]: solid += belt(K, top[:1] + low, waist, c["belt"] == "rope")
-    if c.get("straps"): solid += [band_over_shoulder(K, everything, waist, sg * 0.088, sg * 0.030, -58, 250, 0.034, STRAP, 48, 0.0085) for sg in (1, -1)]
+    if c.get("straps"): solid += [follow(K, band_over_shoulder(K, everything, waist, sg * 0.088, sg * 0.030, -58, 250, 0.034, STRAP, 48, 0.0085), hi[SHIRT]) for sg in (1, -1)]
     if c["collar"]: solid.append(collar(K, hi[SHIRT], seed))
     solid += [cuff(K, hi[SHIRT], s, f, sh["roll"], seed) for s in "lr"]; solid += [boot(K, s, seed, c["boots"]) for s in "lr"]
     # ---- head: hat or scarf, hair cap, beard, cards
@@ -844,7 +877,14 @@ def build(name, c):
     # ---- low-poly versions of the draped pieces
     lows = []
     for gid, h in hi.items():
-        l = duplicate(h, "low"); decimate(l, TRIS.get(gid % 100, 700) if gid < 100 else 620); push_out(l, K.bvh, 0.0016) if gid in (CAP, BEARD) else None; lows.append(l); h.name = f"hi_{gid}"
+        l = duplicate(h, "low")
+        for lower, upper, far in ((SKIRT, APRON, 0.07), (SHIRT, SHAWL, 0.045), (TROUSERS, 100 + SHIRT, 0.045)):       # nothing behind the middle of an apron or shawl, so nothing can come through it
+            if gid != lower or upper not in hi: continue
+            T, hd = bvh_of([hi[upper]]), border_dist(hi[upper]); q = co(l); gone = np.zeros(len(q), bool); polys = [list(p.vertices) for p in hi[upper].data.polygons]
+            for i, x in enumerate(q):
+                loc, _, k, dist = T.find_nearest(Vector(x)); gone[i] = loc is not None and dist < far and hd[polys[k]].mean() > (0.045 if upper > 100 else 0.020) and (upper != APRON or x[2] < waist - 0.02)
+            bm = bmesh.new(); bm.from_mesh(l.data); bm.faces.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[f for f in bm.faces if all(gone[v.index] for v in f.verts)], context="FACES"); bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS"); bm.to_mesh(l.data); bm.free(); l.data.update()
+        decimate(l, TRIS.get(gid % 100, 700) if gid < 100 else 620); push_out(l, K.bvh, 0.0034 if gid == BEARD else 0.0016) if gid in (CAP, BEARD) else None; lows.append(l); h.name = f"hi_{gid}"
     # ---- drop what nobody can ever see: skin under clothes, shirt under waistcoat, scalp under hair
     cloth_tree = bvh_of(lows + solid); dirs = [Vector((math.cos(a) * math.sqrt(1 - z * z), math.sin(a) * math.sqrt(1 - z * z), z)) for z, a in ((1 - 2 * (i + .5) / 46, i * 2.39996) for i in range(46))]
 
@@ -867,6 +907,7 @@ def build(name, c):
             for f_ in F:
                 if vis[f_].any(): new[f_] = True
             vis = new
+        if ob.name == "p_head" and c.get("tunic"): q_ = co(ob); vis &= ~((np.abs(q_[:, 0]) > 0.045) & (q_[:, 2] < nk[2] - 0.085))          # the chest beside the slit is covered: it would only come through
         bm = bmesh.new(); bm.from_mesh(ob.data); bm.faces.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[bm.faces[i] for i, f_ in enumerate(F) if not vis[f_].all()], context="FACES"); bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS"); todo = set(bm.faces); scraps = []
         while todo:                                                           # crumbs left behind by the trimming
             st = [todo.pop()]; isl = [st[0]]
@@ -881,20 +922,21 @@ def build(name, c):
     for gid, l in byid.items():
         cov = [byid[k] for k in under.get(gid % 100, []) if k in byid and k != gid] + ([o for o in solid if o.name == "hat"] if gid == CAP else []) + ([byid[100 + SHIRT]] if gid == TROUSERS and 100 + SHIRT in byid else [])
         n0 = tris_of(l)
-        if cov: trim(l, [bvh_of(cov)], 2 if gid == TROUSERS else 1, 1, 0.76 if gid == SKIRT else 0.62 if gid == TROUSERS and c.get("tunic") else 0.12)
-        if gid % 100 not in (CAP, BEARD): rim(l)
+        if cov: trim(l, [bvh_of(cov)], 2 if gid == TROUSERS or (gid == SHIRT and SHAWL in byid) else 1, 1, 0.76 if gid == SKIRT else 0.62 if gid == TROUSERS and c.get("tunic") else 0.12)
+        if gid % 100 not in (CAP, BEARD, SHAWL): rim(l)
         print("LOW", l.name, gid, n0, "->", tris_of(l))
 
     # ---- skin pieces
     set_attr(body, "piece", np.zeros(len(P))); headp = K.is_("head", "neck_01"); fing = tuple(x + "_0" for x in ("thumb", "index", "middle", "ring", "pinky")); limbs = K.is_("hand_", "lowerarm", *fing); chest = K.is_("spine_03", "clavicle"); pieces = []
-    for key, m, t, pid in (("head", headp | chest, 6600, 1), ("hands", limbs, 4700, 2), ("rest", isbody & ~headp & ~chest & ~limbs, 900, 0)):
+    for key, m, t, pid in (("head", headp | chest, 6480, 1), ("hands", limbs, 4600, 2), ("rest", isbody & ~headp & ~chest & ~limbs, 900, 0)):
         ring = m.copy()
         for p in K.polys:
             if m[list(p)].any(): ring[list(p)] = True
         o = duplicate(body, "p_" + key); bm = bmesh.new(); bm.from_mesh(o.data); bm.verts.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[bm.verts[i] for i in np.nonzero(~ring)[0]], context="VERTS"); bm.to_mesh(o.data); bm.free()
         if key == "rest":                                                     # whole foot goes: the shoe is solid
-            bm = bmesh.new(); bm.from_mesh(o.data); bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < H["foot_l"][2] + c["boots"] - 0.045 or (c.get("skirt") and v.co.z > c["skirt"] + 0.20)], context="VERTS"); bm.to_mesh(o.data); bm.free(); o.data.update()
-        trim(o, [cloth_tree, K.bvh], 3 if key == "head" else 1); n0 = tris_of(o); decimate(o, t); set_attr(o, "piece", np.full(len(o.data.vertices), pid)); print("SKIN", key, n0, "->", tris_of(o)); pieces.append(o) if len(o.data.polygons) else bpy.data.objects.remove(o)
+            bm = bmesh.new(); bm.from_mesh(o.data); bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.z < H["foot_l"][2] + c["boots"] - 0.045 or (c.get("skirt") and v.co.z > H["calf_l"][2] - 0.075)], context="VERTS"); bm.to_mesh(o.data); bm.free(); o.data.update()
+        if key != "rest" or not c.get("skirt"): trim(o, [cloth_tree, K.bvh], 3 if key == "head" else 1)
+        n0 = tris_of(o); decimate(o, t); set_attr(o, "piece", np.full(len(o.data.vertices), pid)); print("SKIN", key, n0, "->", tris_of(o)); pieces.append(o) if len(o.data.polygons) else bpy.data.objects.remove(o)
     pieces += [eyeball(K, eyes[s], eyes[s + "r"], s) for s in "lr"]
     y0 = lips[:, 1].min(); R_ = np.array([[(x, y0 + 0.0115 + 33 * x * x, mouth[2] + dz) for x in np.linspace(-0.0235, 0.0235, 9)] for dz in (-0.007, 0.0, 0.007)]); dark = K.grid("mouth_dark", R_, 0, K.rigid(("head", 1.0)), closed=False); store_normals(dark); set_attr(dark, "kind", np.full(len(dark.data.vertices), 5)); set_attr(dark, "piece", np.full(len(dark.data.vertices), 0)); pieces.append(dark)
     for o in pieces:

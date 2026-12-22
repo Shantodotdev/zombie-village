@@ -576,4 +576,5 @@ for o in (rig, bpy.data.objects["villager_skin"], bpy.data.objects["villager_clo
 bpy.context.view_layer.objects.active = rig; path = os.path.join(OUT, f"{NAME}.glb")
 bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_animations=True, export_animation_mode="NLA_TRACKS", export_yup=True, export_skins=True, export_materials="EXPORT", export_force_sampling=False, export_optimize_animation_size=True, export_def_bones=False, export_tangents=False)
 from pack_glb import pack
-pack(path); META["kb"] = os.path.getsize(path) // 1024; print("META", NAME, json.dumps(META))
+from blink import blink
+pack(path); blink(path, bpy.data.filepath.replace(".blend", "_maps.npz")); META["kb"] = os.path.getsize(path) // 1024; print("META", NAME, json.dumps(META))
