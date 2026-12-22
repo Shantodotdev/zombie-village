@@ -19,8 +19,10 @@ from species import ALL
 
 NAME = sys.argv[-1]
 S = ALL[NAME]
-TEX = os.path.join(ROOT, "public/assets/textures", NAME)
-DST = os.path.join(ROOT, "public/assets/models", NAME + ".glb")
+OUT = os.environ.get("ANIMAL_OUT", os.path.join(ROOT, "public/assets"))
+TEX = os.path.join(OUT, "textures", NAME)
+DST = os.path.join(OUT, "models", NAME + ".glb")
+os.makedirs(os.path.dirname(DST), exist_ok=True)
 common.HEAD_O = S["head_o"]
 common.HEAD_D = S["head_d"].normalized()
 common.HEAD_U = Vector((0, common.HEAD_D.z, -common.HEAD_D.y))
@@ -95,8 +97,8 @@ def build_body():
     m = np.clip(1 - np.abs(H[:, 2] - mouth_h(H[:, 1])) / (v * 1.9), 0, 1) * smooth(m0, m0 + 0.03, H[:, 1]) * (P[:, 1] < J["Head"].y)
     P -= N * (m * m * (3 - 2 * m) * v * 1.4)[:, None]
     if NAME == "sheep":  # lumpy fleece
-        wool = thickness(P, N, BODY) / 0.05
-        P += N * ((fbm(P * 16, 2, 5) - 0.45) * 0.030 * np.clip(wool, 0, 1))[:, None]
+        wool = thickness(P, N, BODY) / 0.03
+        P += N * ((0.020 + (fbm(P * 15, 2, 5) - 0.45) * 0.042) * np.clip(wool, 0, 1))[:, None]
     if NAME == "pig":  # rolls of skin behind the jowl
         q = np.clip(1 - ell(P, (0.10, J["Neck1"].y, 0.46), (0.14, 0.12, 0.2)), 0, 1)
         P += N * (np.sin((P[:, 1] + 0.3 * P[:, 2]) * 2 * math.pi / 0.062) * 0.0045 * q)[:, None]
@@ -108,8 +110,18 @@ def build_body():
     q = np.round((1 - keep) * 20) / 20
     for val in np.unique(q):
         g.add([int(i) for i in np.nonzero(q == val)[0]], float(val), "REPLACE")
-    apply_mod(o, "DECIMATE", ratio=S["tris"] / tris(me), vertex_group="dec", vertex_group_factor=9.0 if S["layers"] else 1.0)
+    apply_mod(o, "DECIMATE", ratio=S["tris"] / tris(me), vertex_group="dec", vertex_group_factor=1.5)
     o.vertex_groups.clear()
+    if S["layers"]:  # the woolly part is stacked into shells, so it must be coarse
+        me = o.data
+        P, N = coords(me), np.array([v.normal for v in me.vertices])
+        long = thickness(P, N, BODY) > 0.008
+        n = sum(1 for p in me.polygons if any(long[v] for v in p.vertices))
+        g = o.vertex_groups.new(name="wool")
+        g.add([int(i) for i in np.nonzero(long)[0]], 1.0, "REPLACE")
+        g.add([int(i) for i in np.nonzero(~long)[0]], 0.0, "REPLACE")
+        apply_mod(o, "DECIMATE", ratio=1 - (n - S["wool_tris"]) / len(me.polygons), vertex_group="wool", vertex_group_factor=1000)
+        o.vertex_groups.clear()
     return o
 
 
@@ -122,21 +134,21 @@ def thickness(P, N, part):
     face = smooth(J["Head"].y - 0.03, J["Head"].y + 0.03, y)  # 0 on the face
     if NAME == "sheep":
         if part == TAIL:
-            return np.full(len(P), 0.022)
-        cap = smooth(0.035, 0.0, H[:, 1]) * smooth(-0.05, 0.02, H[:, 2]) * 0.030
-        th = 0.050 * smooth(0.33, 0.42, z + 0.10 * (1 - smooth(0.07, 0.10, ax))) * face
+            return np.full(len(P), 0.018)
+        cap = smooth(0.035, 0.0, H[:, 1]) * smooth(-0.05, 0.02, H[:, 2]) * 0.024
+        th = 0.030 * smooth(0.33, 0.42, z + 0.10 * (1 - smooth(0.07, 0.10, ax))) * face
         th *= 0.75 + 0.25 * smooth(J["Head"].y, J["Neck1"].y, y)
         return np.maximum(th, cap * (1 - face))
     if part == TAIL:
         s = smooth(0.30, 0.40, y) * smooth(0.60, 0.50, y)
-        return 0.010 + 0.040 * s * (0.55 + 0.45 * smooth(0.3, -0.6, N[:, 2]))
-    th = np.full(len(P), 0.017)
-    th = np.maximum(th, 0.040 * np.clip(1.3 - ell(P, (0, -0.24, 0.47), (0.12, 0.13, 0.17)), 0, 1) ** 0.7)  # ruff
-    th = np.maximum(th, 0.028 * smooth(0.36, 0.30, z) * smooth(0.25, 0.27, z))  # belly
-    th = np.maximum(th, 0.036 * smooth(0.27, 0.33, y) * smooth(0.22, 0.32, z))  # breeches
+        return 0.016 + 0.056 * s * (0.55 + 0.45 * smooth(0.3, -0.6, N[:, 2]))
+    th = 0.026 + 0.008 * smooth(0.0, 0.8, N[:, 2])
+    th = np.maximum(th, 0.056 * np.clip(1.35 - ell(P, (0, -0.24, 0.47), (0.12, 0.14, 0.18)), 0, 1) ** 0.7)  # ruff
+    th = np.maximum(th, 0.036 * smooth(0.36, 0.30, z) * smooth(0.25, 0.27, z))  # belly
+    th = np.maximum(th, 0.048 * smooth(0.25, 0.32, y) * smooth(0.22, 0.32, z))  # breeches
     th *= smooth(0.20, 0.31, z)
-    th = np.maximum(th, 0.016 * smooth(0.10, 0.16, z) * smooth(0.2, 0.8, N[:, 1]) * (y < 0) * (z < 0.33))  # feathers
-    cheek = 0.014 * smooth(0.075, 0.03, H[:, 1])
+    th = np.maximum(th, 0.026 * smooth(0.10, 0.17, z) * smooth(0.2, 0.8, N[:, 1]) * (y < 0) * (z < 0.33))  # feathers
+    cheek = 0.018 * smooth(0.080, 0.03, H[:, 1]) * smooth(0.02, -0.01, H[:, 2])
     return th * face + cheek * (1 - face)
 
 
@@ -150,7 +162,10 @@ def build_ear(sx, side):
     if wide.z < 0:
         wide = -wide
     L, W, k = E["L"], E["w"], E["arc"]
-    rows = spline([(0, 0.55, 250 * k), (0.15, 0.68, 215 * k), (0.35, 0.92, 170 * k), (0.55, 1.0, 130 * k), (0.77, 0.78, 105 * k), (0.93, 0.36, 90 * k), (1.0, 0.05, 80 * k)], 1)
+    rows = spline([(0, 0.55, 250 * k), (0.15, 0.68, 215 * k), (0.35, 0.92, 170 * k), (0.55, 1.0, 130 * k), (0.77, 0.78, 105 * k), (0.93, 0.36, 90 * k), (1.0, 0.05, 80 * k)], 1 if NAME == "sheep" else 2)
+    if NAME == "dog":
+        w3 = np.interp(rows[:, 0], [0, 0.15, 0.35, 0.55, 0.77, 0.93, 1.0], [0.80, 0.98, 1.0, 0.84, 0.54, 0.24, 0.03])
+        rows[:, 1] = w3
     nu, verts, faces = 7, [], []
     fold = E.get("fold")
     for thick in (0, 1):
@@ -161,9 +176,9 @@ def build_ear(sx, side):
             c = root + axis * (L * t) + front * (E["droop"] * t * t)
             if E["droop"]:
                 c += Vector((0, 0, -1)) * (E["droop"] * 0.75 * t * t * t)
-            if fold and t > fold:  # tip hangs forward
-                b = (t - fold) * L
-                c = root + axis * (L * fold + b * 0.25) + front * (b * 0.9) - Vector((0, 0, b * 0.35))
+            if fold:  # the tip tips over forwards
+                b = max(0, t - 0.25)
+                c = root + axis * (L * (t - 0.55 * b * b)) + (front * 0.62 - Vector((0, 0, 0.42))) * (L * fold * 1.9 * b * b)
             for u in np.linspace(-1, 1, nu):
                 a = u * arc / 2
                 r = R - thick * 0.10 * W * (1 - 0.85 * abs(u) ** 3) * (1 - 0.5 * t)
@@ -204,7 +219,7 @@ def build_extras(body):
         bm.to_mesh(ball.data)
         bm.free()
         out.append((ball, EYE, "Head"))
-        for name, e0, e1, bone in (("lidu", 32, 100, "Lid" + side), ("lidl", -32, -100, "Head")):
+        for name, e0, e1, bone in (("lidu", 22 if NAME == "dog" else 32, 100, "Lid" + side), ("lidl", -32, -100, "Head")):
             nu, nr, v, f = 9, 4, [], []
             for i in range(nr):
                 k = i / (nr - 1)
@@ -321,6 +336,7 @@ def weigh(o, part, bone, B):
             W[:, ix(n)] = (seg_dist(P, *B[n][:2]) / r + 0.08) ** -5.0
             if n[-1] in "LR" and n[0] in "FB":
                 W[:, ix(n)] *= smooth(-0.01, 0.03, P[:, 0] * (1 if n[-1] == "L" else -1))
+                W[:, ix(n)] *= smooth(r * 1.9, r * 1.1, seg_dist(P, *B[n][:2]))
         W /= W.sum(1, keepdims=True)
         e = np.array([ed.vertices for ed in o.data.edges])
         deg = np.bincount(e.ravel(), minlength=len(P))[:, None]
@@ -339,6 +355,11 @@ def weigh(o, part, bone, B):
                 z1, z2 = J[ch[1]].z, J[ch[2]].z
                 a = smooth(z1 + top * 0.10, z1 - top * 0.10, z)
                 b = smooth(z2 + top * 0.07, z2 - top * 0.05, z)
+                # only the leg itself, not the belly hanging beside it
+                pts = [B[c + s][0] for c in ch] + [B[ch[2] + s][1]]
+                rr = S["radius"][ch[0]]
+                away = np.min([seg_dist(P, p, q) for p, q in zip(pts, pts[1:])], 0)
+                m = m * smooth(rr * 1.75, rr * 1.15, away)
                 L = np.zeros_like(W)
                 L[:, ix(ch[0] + s)] = 1 - a
                 L[:, ix(ch[1] + s)] = a * (1 - b)
@@ -347,9 +368,17 @@ def weigh(o, part, bone, B):
                 k = (smooth(hi, hi - (top - z1) * 0.35, z) * m)[:, None]
                 W = W * (1 - k) + L * k
         H = head_coords(P)
-        hd = smooth(-0.02, 0.03, H[:, 1]) * (y < J["Neck2"].y)
+        chin = max(r[3] for r in S["head"])
+        hd = smooth(-0.02, 0.03, H[:, 1]) * smooth(J["Neck2"].y, J["Neck2"].y - 0.03, y) * smooth(-chin * 1.45, -chin * 1.15, H[:, 2])
         W = W * (1 - hd[:, None])
         W[:, ix("Head")] += hd
+        # no single vertex may run off with a leg or the head
+        soft = (z > J["FLow"].z * 1.25) & ~((H[:, 1] > 0.045) & (y < J["Head"].y))
+        for _ in range(4):
+            acc = np.zeros_like(W)
+            np.add.at(acc, e[:, 0], W[e[:, 1]])
+            np.add.at(acc, e[:, 1], W[e[:, 0]])
+            W[soft] = (0.5 * W + 0.5 * acc / np.maximum(deg, 1))[soft]
         lo = mouth_h(H[:, 1]) - H[:, 2]
         jw = smooth(-0.002, 0.006, lo) * smooth(0.04, S["mouth"][0][0] + 0.02, H[:, 1]) * hd
         W *= 1 - jw[:, None]
@@ -428,7 +457,7 @@ def add_shells(mesh):
         for a, b in vm.items():
             nr = normal[a]
             ln = a[th] * k
-            comb = Vector((0, 0.05, -0.30))
+            comb = Vector((0, 0.02, -0.15))
             if NAME == "dog":
                 comb = Vector((0, 0.8, -0.6)) if a.co.y > 0.33 and a[th] > 0.012 else Vector((0, 0.55, -0.75))
             comb = comb - nr * comb.dot(nr)

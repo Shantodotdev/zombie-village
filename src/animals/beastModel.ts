@@ -109,7 +109,9 @@ vec3 fur = texture2D(uFur, furX).rgb * furW.x + texture2D(uFur, furY).rgb * furW
   + texture2D(uFur, furZ).rgb * furW.z;
 float layer = vShell.x;
 float coatLen = smoothstep(0.004, 0.014, vShell.y);
-if (layer > 0.01 && (vShell.y < 0.005 || fur.r < 0.08 + 0.62 * layer)) discard;
+// frayed tips, so that the layers do not show as steps
+float fray = (beastHash(floor(vRest * 1100.0)) - 0.5) * 0.24 * layer;
+if (layer > 0.01 && (vShell.y < 0.005 || fur.r < 0.06 + 0.60 * layer + fray)) discard;
 
 vec3 beastArm = texture2D(uArm, vMapUv).rgb;
 float hide = beastArm.b;

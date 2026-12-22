@@ -24,7 +24,7 @@ def save(tex, name, arr, q=88):
 def fur_tile(tex, name, n=512):
     r = np.random.default_rng(11)
     if name == "sheep":  # curly locks: spiral ridges inside warped cells
-        cells = r.uniform(0, 1, (170, 2))
+        cells = r.uniform(0, 1, (230, 2))
         yy, xx = np.mgrid[0:n, 0:n] / n
         warp = lambda s, f: sum(np.sin(2 * np.pi * (f * k * xx + (3 - k) * f * yy) + r.uniform(0, 6)) for k in range(4)) * s
         X, Y = xx + warp(0.006, 2), yy + warp(0.006, 2)
@@ -38,7 +38,7 @@ def fur_tile(tex, name, n=512):
             ang = np.where(m, np.arctan2(dy, dx) + cx * 40, ang)
             tw = np.where(m, 1 if cy > 0.5 else -1, tw)
             d1 = np.where(m, d, d1)
-        clump = np.clip((d2 - d1) * 26, 0, 1) ** 0.6
+        clump = np.clip((d2 - d1) * 30, 0, 1) ** 0.6
         curl = 0.5 + 0.5 * np.sin(ang * tw + d1 * 330)
         fine = r.uniform(0, 1, (n, n))
         for _ in range(2):
@@ -147,7 +147,7 @@ def run(mesh, name, S, tex, eyes, mouth_h):
     rough[eye] = 0.06
     hide[eye] = 0
     ring = smooth(1.35, 0.8, near) * (body | lid)
-    col = mix(col, (0.50, 0.33, 0.30) if pig else (0.10, 0.075, 0.07), ring * 0.95)
+    col = mix(col, (0.50, 0.33, 0.30) if pig else (0.10, 0.075, 0.07), smooth(0.0, 0.5, ring) * 0.95)
     hide *= 1 - smooth(0.5, 1.0, ring)
 
     ear = pt == EAR
@@ -170,23 +170,24 @@ def run(mesh, name, S, tex, eyes, mouth_h):
     if pig:
         a, b = blot(P, 3, 4.2, 0.60), blot(P, 8, 7.5, 0.63)
     elif not dog:  # R: bare face and legs, G: stained, dusty wool
-        a = np.maximum(smooth(-0.005, 0.02, t) * (y < J["Head"][1] + 0.02), smooth(0.40, 0.34, z))
+        shank = (ax > 0.05) * (np.minimum(np.abs(y + 0.28), np.abs(y - 0.40)) < 0.09)
+        a = np.maximum(smooth(0.004, 0.022, t) * (y < J["Head"][1] - 0.012), smooth(0.40, 0.34, z) * np.maximum(shank, z < 0.30))
         a = np.maximum(a, (ear | lid) * 1.0)
         b = np.clip(0.5 + (fbm(P * 7, 4, 12) - 0.5) * 2.5 + smooth(0.5, 0.3, z) * 0.3, 0, 1)
     else:  # collie: white blaze, collar, chest, legs, tail tip; tan points
         j = (fbm(P * 30, 3, 4) - 0.5) * 0.035
         w = -9 * np.ones(n)
-        w = np.maximum(w, 0.014 + 0.012 * smooth(0.09, 0.03, t) + 0.020 * smooth(0.11, 0.20, t) - ax + j * 0.4 - 0.2 * ~(t > 0.0))  # blaze, muzzle
+        w = np.maximum(w, 0.014 + 0.012 * smooth(0.09, 0.03, t) + 0.020 * smooth(0.12, 0.19, t) - ax + j * 0.4 - 0.2 * ~(t > 0.0))  # blaze, muzzle
         w = np.maximum(w, 0.055 - np.abs(y + 0.235 - (z - 0.5) * -0.55) + j - 0.05 * smooth(0.50, 0.62, z) - 2.0 * (z < 0.25) - 0.3 * (t > 0.0))  # collar
-        w = np.maximum(w, (0.40 - z) * 0.7 * (y < -0.10) + j - 0.25 * (y > -0.16) * (z > 0.24) - 0.3 * (t > 0.0))  # chest and forelegs
+        w = np.maximum(w, np.where((y < -0.10) & ((t < 0.0) | (z < 0.36)) & ((y < -0.16) | (z < 0.24)), (0.40 - z) * 0.7 + j, -9))  # chest and forelegs
         w = np.maximum(w, 0.13 - z + j - 0.3 * (y < 0.1))  # hind feet
-        w = np.maximum(w, (0.30 - z) * 0.5 * (y > -0.1) * (y < 0.2) * (z > 0.24) - 0.004 + j - 9 * (y > 0.2))
+        w = np.maximum(w, np.where((y > -0.1) & (y < 0.2) & (z > 0.24), (0.295 - z) * 0.6 + j, -9))
         w[ear | lid] = -1
         tail = pt == TAIL
         w[tail] = (y[tail] - 0.505) + j[tail]
         a = np.clip(0.5 + w * 14, 0, 1)
-        g = np.maximum(1 - ell(H, (0.032, 0.078, 0.030), (0.013, 0.013, 0.010)), 0) * 2.5 * head  # brows
-        g = np.maximum(g, smooth(0.115, 0.15, t) * smooth(0.012, 0.020, ax) * smooth(0.0, -0.015, h) * head)
+        g = np.maximum(1 - ell(H, (0.033, 0.080, 0.034), (0.013, 0.012, 0.010)), 0) * 2.5 * head  # brows
+        g = np.maximum(g, smooth(0.10, 0.13, t) * smooth(0.012, 0.022, ax) * smooth(0.002, -0.014, h) * head)
         g = np.maximum(g, smooth(0.24, 0.17, z) * smooth(0.09, 0.14, z) * (N[:, 1] < 0.4))
         g = np.maximum(g, inner * 0.8)
         b = np.clip(g + (fbm(P * 40, 2, 5) - 0.5) * 0.3, 0, 1)

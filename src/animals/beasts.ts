@@ -32,12 +32,14 @@ export const LOOKS: Record<BeastName, BeastLook> = {
 
 export const SHAPES: Record<BeastName, BeastShape> = {
   sheep: {
-    graze: [0.75, 0.5, -0.1],
+    graze: [1.35, 0.45, -1.0],
     alert: [-0.28, -0.16, 0.34],
     face: [-0.67, 0.74],
     eye: [0.92, 0.1, 0.36],
     belly: [0.27, 0.27],
     toe: 0.035,
+    dip: 0.025,
+    stretchNeck: 0.22,
     tail: "hang",
     stretch: false,
     droop: 0.1,
@@ -46,12 +48,14 @@ export const SHAPES: Record<BeastName, BeastShape> = {
     swell: 0.008,
   },
   pig: {
-    graze: [0.5, 0.25, 0.15],
+    graze: [0.62, 0.28, 0.05],
     alert: [-0.14, -0.08, 0.04],
     face: [-0.49, 0.87],
     eye: [0.8, 0.14, 0.58],
     belly: [0.17, 0.17],
     toe: 0.035,
+    dip: 0.02,
+    stretchNeck: 0.05,
     tail: "curl",
     stretch: false,
     droop: 0,
@@ -60,12 +64,14 @@ export const SHAPES: Record<BeastName, BeastShape> = {
     swell: 0.009,
   },
   dog: {
-    graze: [0.7, 0.55, 0.1],
+    graze: [1.2, 0.5, -0.75],
     alert: [-0.3, -0.18, 0.42],
     face: [-0.26, 0.965],
     eye: [0.6, 0.06, 0.79],
     belly: [0.235, 0.255],
     toe: 0.032,
+    dip: 0.02,
+    stretchNeck: 0.15,
     tail: "plume",
     stretch: true,
     droop: 0,
@@ -75,7 +81,7 @@ export const SHAPES: Record<BeastName, BeastShape> = {
   },
 };
 
-const wool = { base: 0xcfc3ab, second: [0x8f7a5c, 0.45], nose: 0.3 } as const;
+const wool = { base: 0xcebfa2, second: [0x8f7a5c, 0.45], nose: 0.3 } as const;
 
 /** Two breeds of sheep: dark faced and pale faced; lambs are cleaner. */
 export const SHEEP: Record<
@@ -143,7 +149,7 @@ export const PIGS: BeastCoat[] = [
 ];
 
 export const DOG: BeastCoat = {
-  base: 0x17120f,
+  base: 0x241c17,
   first: [0xd8cfbf, 1],
   second: [0x86501f, 0.95],
   nose: 0,

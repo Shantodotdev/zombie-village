@@ -25,6 +25,9 @@ export interface BeastShape {
   /** Lowest point of the belly, and of the brisket, above the ground (m). */
   belly: [front: number, back: number];
   toe: number;
+  /** To get its mouth down it lowers the chest (m) and stretches the neck (share). */
+  dip: number;
+  stretchNeck: number;
   tail: "hang" | "curl" | "plume";
   /** Front legs: folded under when lying, or stretched out. */
   stretch: boolean;
@@ -153,6 +156,8 @@ export class BeastRig {
   private pz = 0;
   private pyaw = 0;
   private pitch = 0;
+  /** How far the body tips up to bring the rump to the ground. */
+  private sitAngle = 0;
   private roll = 0;
   private hf = NaN;
   private hr = NaN;
@@ -173,6 +178,7 @@ export class BeastRig {
   private flick = [9, 9];
   private callT = 9;
   private callLen = 1;
+  private neck: RestBone[];
   private lidAxis: THREE.Vector3[] = [];
   private cast = true;
 
@@ -284,6 +290,17 @@ export class BeastRig {
       if (up.y < 0) up.negate();
       this.lidAxis.push(new V().crossVectors(up, look).normalize());
     }
+    const elbow = at("FUpL").pos.y;
+    const hip = at("BUpL").pos.y;
+    while (
+      this.sitAngle < 0.9 &&
+      elbow +
+        (hip - elbow) * Math.cos(this.sitAngle) -
+        (this.zf - this.zr) * Math.sin(this.sitAngle) >
+        hip * 0.32
+    )
+      this.sitAngle += 0.01;
+    this.neck = [at("Neck2"), at("Head")];
     this.fitGraze(young ? 1.28 : 1);
   }
 
@@ -293,16 +310,17 @@ export class BeastRig {
       (n) => this.rest.get(n)!.pos,
     );
     let best = 9;
-    for (let k = 0.2; k < 2; k += 0.02) {
+    for (let k = 0.6; k < 1.25; k += 0.01) {
       let a = 0;
-      let y = p[0]!.y;
+      let y = p[0]!.y - this.shape.dip;
       for (let i = 0; i < 3; i++) {
         a += this.shape.graze[i]! * k;
-        const dy = (p[i + 1]!.y - p[i]!.y) * (i === 2 ? head : 1);
-        const dz = (p[i + 1]!.z - p[i]!.z) * (i === 2 ? head : 1);
+        const long = i === 2 ? head : 1 + this.shape.stretchNeck;
+        const dy = (p[i + 1]!.y - p[i]!.y) * long;
+        const dz = (p[i + 1]!.z - p[i]!.z) * long;
         y += dy * Math.cos(a) - dz * Math.sin(a);
       }
-      const off = Math.abs(y - 0.035);
+      const off = Math.abs(y - 0.06);
       if (off < best) {
         best = off;
         this.grazeFit = k;
@@ -481,7 +499,7 @@ export class BeastRig {
       this.ground.heightAt(leg.x, leg.z) + leg.lift,
       leg.z,
     ).applyMatrix4(this.inv);
-    const reach = (v1.z - leg.home.z) / M;
+    const reach = ((v1.z - leg.home.z) / M) * (1 - this.sitting);
 
     let pitch = 0;
     const moving = u > 0.07;
@@ -512,8 +530,10 @@ export class BeastRig {
       .set(f0.x - leg.home.x / 0.92, f0.y, f0.z - leg.home.z - toe)
       .applyQuaternion(qHoof);
     fet.x += v1.x;
-    fet.y += v1.y;
-    fet.z += v1.z + toe;
+    // the sole stays level while a sitting body is tipped
+    const flat = -this.pitch * this.sitting;
+    fet.y += v1.y - toe * Math.sin(flat);
+    fet.z += v1.z + toe * Math.cos(flat);
 
     const r0 = chain[0]!.pos;
     root.copy(r0);
@@ -658,9 +678,9 @@ export class BeastRig {
     const sit = smoothstep(this.sitting, 0, 1);
     const [bf, br] = shape.belly;
     this.dropF =
-      bf * (0.6 * smoothstep(L, 0.05, 0.4) + 0.4 * smoothstep(L, 0.72, 1));
-    const hip = this.rest.get("BUpL")!.pos.y;
-    this.dropR = br * smoothstep(L, 0.38, 0.86) + sit * hip * 0.66;
+      bf * (0.6 * smoothstep(L, 0.05, 0.4) + 0.4 * smoothstep(L, 0.72, 1)) +
+      shape.dip * this.grazeK * (1 - L);
+    this.dropR = br * smoothstep(L, 0.38, 0.86);
     const down = smoothstep(L, 0.5, 1);
 
     if (L === 0) this.stepFeet(dt);
@@ -690,12 +710,26 @@ export class BeastRig {
     const f = this.hf - p.y - this.dropF * size + bob * beat - sink;
     const r = this.hr - p.y - this.dropR * size - bob * beat * 0.7 - sink;
     const axles = this.zf - this.zr;
-    this.pitch = Math.atan2(r - f, axles * size);
+    this.pitch = lerp(Math.atan2(r - f, axles * size), -this.sitAngle, sit);
     const tilt = this.tilt;
     tilt.position.y =
       f +
       ((r - f) * this.zf) / axles +
       Math.sin(this.pitch) * this.centre * size;
+    tilt.position.z = 0;
+    if (sit > 0) {
+      // sitting turns the body about its elbows, which stay above the front feet
+      const y = this.rest.get("FUpL")!.pos.y;
+      const z = this.zf + this.centre;
+      const sn = Math.sin(this.pitch);
+      const cs = Math.cos(this.pitch);
+      tilt.position.y = lerp(
+        tilt.position.y,
+        this.hf - p.y + (y * (1 - cs) + z * sn) * size,
+        sit,
+      );
+      tilt.position.z = (z * (1 - cs) - y * sn) * size * sit;
+    }
     tilt.rotation.set(
       this.pitch,
       0,
@@ -778,6 +812,8 @@ export class BeastRig {
     const A = shape.alert;
     const fit = g * this.grazeFit;
     const up = Math.max(this.alertK, trot * 0.35);
+    for (const r of this.neck)
+      r.bone.position.copy(r.local).multiplyScalar(1 + shape.stretchNeck * g);
     this.turnEuler(
       "Neck1",
       G[0] * fit + A[0] * up * free + level * 0.6 + nod * 0.5 + x * 0.15,
@@ -872,7 +908,9 @@ export class BeastRig {
       if (shape.tail === "plume") {
         // carried level when it trots, wagging from the root, tucked round when it lies
         const lift = Math.max(trot * 0.55, w * 0.5, this.alertK * 0.45);
-        x = lift * (i === 1 ? 0.75 : 0.28) - sit * (i === 1 ? 0.35 : -0.2);
+        x =
+          lift * (i === 1 ? 0.75 : 0.28) +
+          sit * (i === 1 ? this.sitAngle + 0.3 : 0.12);
         y = Math.sin(time * 11 - i * 0.7) * w * (i === 1 ? 0.42 : 0.2);
         if (down > 0) {
           y = lerp(y, this.lieSide * 0.45, down);
