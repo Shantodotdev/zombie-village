@@ -68,6 +68,8 @@ const GradeShader = {
 export interface PostChain {
   render(dt: number): void;
   setSize(w: number, h: number): void;
+  /** Resolution of the 3D scene as a share of the full one. */
+  setScale(scale: number): void;
   bloom: UnrealBloomPass;
   grade: ShaderPass;
   ao: SceneAoPass;
@@ -121,6 +123,7 @@ export function createPost(
       composer.setPixelRatio(renderer.getPixelRatio());
       composer.setSize(cw, ch);
     },
+    setScale: (scale) => ao.setScale(scale),
     bloom,
     grade,
     ao,

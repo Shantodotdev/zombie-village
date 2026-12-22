@@ -32,9 +32,11 @@ void main() {
 const COMMON = /* glsl */ `
 uniform sampler2D tDepth;
 uniform vec2 uNearFar;
+uniform vec4 uPart;      // share of the scene image that is in use (xy), and its last texel (zw)
 varying vec2 vUv;
+vec2 part( vec2 uv ) { return min( uv * uPart.xy, uPart.zw ); }
 float viewZ( vec2 uv ) {
-  float d = textureLod( tDepth, uv, 0.0 ).x;
+  float d = textureLod( tDepth, part( uv ), 0.0 ).x;
   return uNearFar.x * uNearFar.y / ( uNearFar.y - d * ( uNearFar.y - uNearFar.x ) );
 }`;
 
@@ -99,7 +101,7 @@ void main() {
     vec2 s = vUv + step * ign;
     float w = 1.0;
     for ( int i = 0; i < 14; i ++ ) {
-      if ( textureLod( tDepth, clamp( s, 0.0, 1.0 ), 0.0 ).x >= 0.999999 ) shaft += w;
+      if ( textureLod( tDepth, part( clamp( s, 0.0, 1.0 ) ), 0.0 ).x >= 0.999999 ) shaft += w;
       s += step;
       w *= 0.9;
     }
@@ -137,7 +139,7 @@ uniform float uStrength;
 uniform vec3 uShaftColor;
 
 void main() {
-  vec3 c = min( texture2D( tScene, vUv ).rgb, vec3( 24.0 ) );
+  vec3 c = min( texture2D( tScene, part( vUv ) ).rgb, vec3( 24.0 ) );
   #ifdef USE_AO
   float z = viewZ( vUv );
   vec2 p = vUv * uHalf - 0.5;
@@ -180,6 +182,9 @@ export class SceneAoPass extends Pass {
   private compMat: THREE.ShaderMaterial;
   private quad = new FullScreenQuad();
   private tmp = new THREE.Vector3();
+  private part = new THREE.Vector4(1, 1, 1, 1);
+  private scale = 1;
+  private frame = 0;
 
   constructor(
     private scene: THREE.Scene,
@@ -221,10 +226,12 @@ export class SceneAoPass extends Pass {
       });
     const depth = { value: this.sceneRT.depthTexture };
     const nearFar = { value: new THREE.Vector2() };
+    const part = { value: this.part };
     const T = AO_TUNING;
     this.aoMat = mat(AO_FRAG, {
       tDepth: depth,
       uNearFar: nearFar,
+      uPart: part,
       uFull: { value: new THREE.Vector2() },
       uTan: { value: new THREE.Vector2() },
       uAo: {
@@ -242,6 +249,7 @@ export class SceneAoPass extends Pass {
       {
         tDepth: depth,
         uNearFar: nearFar,
+        uPart: part,
         tScene: { value: this.sceneRT.texture },
         tAo: { value: this.blurRT?.texture ?? null },
         uHalf: { value: new THREE.Vector2() },
@@ -259,19 +267,37 @@ export class SceneAoPass extends Pass {
     const hh = Math.max(1, Math.ceil(h / 2));
     this.aoRT?.setSize(hw, hh);
     this.blurRT?.setSize(hw, hh);
-    this.aoMat.uniforms.uFull.value.set(w, h);
+    // a smaller picture uses a corner of the same image: no memory is moved, so no hitch
+    const vw = Math.max(1, Math.round(w * this.scale));
+    const vh = Math.max(1, Math.round(h * this.scale));
+    this.sceneRT.viewport.set(0, 0, vw, vh);
+    this.part.set(vw / w, vh / h, (vw - 0.5) / w, (vh - 0.5) / h);
+    this.aoMat.uniforms.uFull.value.set(vw, vh);
     this.blurMat.uniforms.uTexel.value.set(1 / hw, 1 / hh);
     this.compMat.uniforms.uHalf.value.set(hw, hh);
+  }
+
+  /** Resolution of the 3D scene as a share of the full one. */
+  setScale(scale: number): void {
+    this.scale = scale;
+    this.setSize(this.sceneRT.width, this.sceneRT.height);
   }
 
   override render(
     renderer: THREE.WebGLRenderer,
     _writeBuffer: THREE.WebGLRenderTarget,
     readBuffer: THREE.WebGLRenderTarget,
+    deltaTime = 0,
   ): void {
     const cam = this.camera;
     renderer.setRenderTarget(this.sceneRT);
+    // Shadows are redrawn every other frame: the map keeps the view it was drawn with, so what
+    // stands still stays put and what moves trails by a sixtieth of a second.
+    const { shadowMap } = renderer;
+    shadowMap.autoUpdate = false;
+    shadowMap.needsUpdate = this.frame++ % 2 === 0 || deltaTime > 0.03;
     renderer.render(this.scene, cam);
+    shadowMap.autoUpdate = true;
 
     this.aoMat.uniforms.uNearFar.value.set(cam.near, cam.far);
     if (this.aoRT && this.blurRT) {

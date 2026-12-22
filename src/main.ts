@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { EventBus } from "./core/events";
 import { CollisionWorld } from "./core/collision";
 import { Assets } from "./core/assets";
+import { warmUp } from "./core/warmup";
+import { skipDarkLights } from "./core/shaderTweaks";
 import type { GameContext, Quality, System } from "./core/types";
 import { PLAY_HALF } from "./world/layout";
 
@@ -55,6 +57,7 @@ function pickQuality(): Quality {
 }
 
 async function boot() {
+  skipDarkLights();
   const canvas = document.getElementById("game") as HTMLCanvasElement;
   const uiRoot = document.getElementById("ui-root") as HTMLElement;
   const quality = pickQuality();
@@ -95,6 +98,7 @@ async function boot() {
     damageables: new Set(),
     solidMeshes: [],
     beforeRender: [],
+    warm: [],
     playing: false,
   } as unknown as GameContext;
   (window as unknown as { __game: GameContext }).__game = ctx;
@@ -149,6 +153,16 @@ async function boot() {
   await load("zombies", () => createZombies(ctx));
   const villagers = await load("villagers", () => createVillagers(ctx));
   if (villagers) ctx.villagers = villagers;
+
+  // everything a first sight would cost, paid while the loading screen is still up
+  try {
+    env?.prepare?.();
+    await warmUp(ctx);
+    for (const f of ctx.beforeRender) f(0);
+    env?.render?.(0);
+  } catch (err) {
+    console.error("[boot] warm-up failed", err);
+  }
   ctx.events.emit("game-start", {});
 
   let width = 0;
@@ -164,7 +178,10 @@ async function boot() {
     env?.resize?.(w, h);
   };
 
-  if (DEBUG) installDebug(ctx);
+  if (DEBUG) {
+    installDebug(ctx);
+    Object.assign(window, { __env: env });
+  }
 
   // The day must not tick behind the start menu or after death.
   // (Debug sessions keep the clock running so scripts can drive it without a click.)
@@ -173,10 +190,7 @@ async function boot() {
     if (ctx.time) ctx.time.timeScale = 0;
   });
 
-  const guard = createQualityGuard(quality.pixelRatio, (ratio) => {
-    renderer.setPixelRatio(ratio);
-    resize();
-  });
+  const guard = createQualityGuard((scale) => env?.setScale?.(scale));
 
   const timer = new THREE.Timer();
   timer.connect(document);
@@ -198,6 +212,7 @@ async function boot() {
   };
 
   renderer.setAnimationLoop((timestamp) => {
+    const began = performance.now();
     // An exception escaping this callback would stop the loop for good.
     try {
       // Compared every frame, not on "resize": the window can change size while
@@ -228,7 +243,8 @@ async function boot() {
       if (env?.render) env.render(dt);
       else renderer.render(scene, camera);
 
-      if (ctx.playing && !document.hidden) guard.frame(raw);
+      if (ctx.playing && !document.hidden)
+        guard.frame(raw, (performance.now() - began) / 1000);
       else guard.reset();
     } catch (err) {
       report("[frame]", err);
@@ -237,61 +253,63 @@ async function boot() {
 }
 
 /**
- * Drops the render resolution when the frame rate stays low, and only raises it
- * again after a long stretch at full speed. A level that proved too slow after a
- * step up is never tried again, so it cannot oscillate.
+ * Lowers the resolution of the 3D scene in small, unnoticeable steps when the graphics card cannot
+ * keep up, and raises it again once there is room. Nothing is reallocated, so a step costs nothing.
+ * When the time goes into the game's own work instead, fewer pixels would not help: left alone.
+ * A level that proved too slow after a step up is not tried again, so it cannot oscillate.
  */
-function createQualityGuard(base: number, apply: (ratio: number) => void) {
-  const FLOOR = Math.min(0.8, base);
-  const STEP = 0.15;
-  let ratio = base;
-  let ceiling = base;
+function createQualityGuard(apply: (scale: number) => void) {
+  const FLOOR = 0.8;
+  const STEP = 0.05;
+  let scale = 1;
+  let ceiling = 1;
   let steppedUp = false;
   let time = 0;
+  let busy = 0;
   let frames = 0;
-  let worst = 0;
   let slow = 0;
   let fast = 0;
   let settle = 3;
 
   const set = (next: number) => {
-    ratio = next;
+    scale = Math.min(ceiling, Math.max(FLOOR, next));
     slow = fast = 0;
-    settle = 3;
-    apply(ratio);
-    console.info(`[quality] pixel ratio ${ratio.toFixed(2)}`);
+    settle = 1;
+    apply(scale);
+    console.info(`[quality] resolution ${Math.round(scale * 100)}%`);
   };
   const reset = () => {
-    time = frames = worst = slow = fast = 0;
+    time = frames = busy = slow = fast = 0;
     settle = Math.max(settle, 1);
   };
 
   return {
     reset,
-    frame(dt: number) {
+    /** `dt`: seconds since the last frame; `work`: seconds of it spent in scripts. */
+    frame(dt: number, work: number) {
       // a long stall (tab switch, debugger, window drag) says nothing about speed
       if (dt > 0.5) return reset();
       time += dt;
+      busy += work;
       frames++;
-      worst = Math.max(worst, dt);
       if (time < 1) return;
       const fps = frames / time;
+      const cpuBound = busy / time > 0.7;
       const span = time;
-      const hitch = worst;
-      time = frames = worst = 0;
+      time = frames = busy = 0;
       if (settle > 0) {
         settle -= span;
         return;
       }
-      slow = fps < 45 ? slow + span : 0;
-      fast = fps > 57 && hitch < 0.034 ? fast + span : 0;
-      if (slow >= 5 && ratio > FLOOR + 1e-3) {
-        if (steppedUp) ceiling = Math.max(FLOOR, ratio - STEP);
+      slow = fps < 50 && !cpuBound ? slow + span : 0;
+      fast = fps > 57 ? fast + span : 0;
+      if (slow >= 3 && scale > FLOOR + 1e-3) {
+        if (steppedUp) ceiling = Math.max(FLOOR, scale - STEP);
         steppedUp = false;
-        set(Math.max(FLOOR, ratio - STEP));
-      } else if (fast >= 30 && ratio < ceiling - 1e-3) {
+        set(scale - STEP);
+      } else if (fast >= 15 && scale < ceiling - 1e-3) {
         steppedUp = true;
-        set(Math.min(ceiling, ratio + STEP));
+        set(scale + STEP);
       }
     },
   };

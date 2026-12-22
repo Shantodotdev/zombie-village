@@ -325,10 +325,10 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       zb.init("walker", 0, -900, true);
       tmp.push(zb);
     }
-    ctx.renderer.compile(ctx.scene, ctx.camera);
     for (let i = 0; i < tmp.length; i++) {
       tmp[i]!.release();
       pools[i]!.push(tmp[i]!);
+      ctx.warm.push(tmp[i]!.root); // drawn once behind the loading screen
     }
     active.length = 0;
   } catch (err) {

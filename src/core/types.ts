@@ -117,6 +117,8 @@ export interface GameContext {
   solidMeshes: THREE.Object3D[];
   /** Post-processing hook set by env: modules can register a callback to run before render. */
   beforeRender: Array<(dt: number) => void>;
+  /** Things not in the scene yet (pooled, spawned later) that the warm-up should draw once. */
+  warm: THREE.Object3D[];
   /** True while pointer is locked and game is running. */
   playing: boolean;
 }
