@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { Body } from "../core/crowd";
 import type { Damageable, GameContext } from "../core/types";
 import type { BeastRig } from "./beastRig";
 import { createGround, type Ground } from "./ground";
@@ -38,6 +39,7 @@ export class Roamer {
   think = Math.random() * 0.3;
   owed = 0;
   skip = 0;
+  body?: Body;
   constructor(
     readonly rig: BeastRig,
     readonly gait: Gait,
@@ -80,6 +82,15 @@ export class Pasture {
   add(r: Roamer, x: number, z: number, yaw: number): void {
     r.skip = this.all.length;
     this.all.push(r);
+    r.body = this.ctx.crowd.add({
+      kind: "beast",
+      at: r.position,
+      radius: r.gait.radius,
+      half: r.gait.half,
+      yaw: () => r.yaw,
+      // lying down it stays put; otherwise a pig is harder to move than a lamb
+      firm: () => (r.rig.lying > 0 ? 6 : r.gait.radius * r.gait.radius * 8),
+    });
     // the wished-for place, or the nearest one with room
     let px = x;
     let pz = z;
@@ -175,7 +186,10 @@ export class Pasture {
     const herd = this.ctx.herd;
     if (herd)
       for (const c of herd) shy(c.position.x, c.position.z, room + 1.1, 0.5);
-    const base = Math.atan2(sx, sz);
+    way.x = sx;
+    way.z = sz;
+    if (r.body) this.ctx.crowd.steer(r.body, way); // round people
+    const base = Math.atan2(way.x, way.z);
     r.aim = base;
     const near = 0.7 + r.v * 0.35;
     for (const off of DETOURS) {
@@ -383,3 +397,4 @@ export class Pasture {
 }
 
 const scan: Danger = { x: 0, y: 0, z: 0, d: 0 };
+const way = { x: 0, z: 0 };

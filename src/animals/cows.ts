@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
+import type { Body } from "../core/crowd";
 import type { Damageable, GameContext, System } from "../core/types";
 import { sfx } from "../player/audio";
 import { createGround } from "./ground";
@@ -58,12 +59,15 @@ export interface HerdMember {
   hold: number;
 }
 
-export interface CowSystem extends System {
+const _dir = { x: 0, z: 0 };
+
+interface CowSystem extends System {
   /** The cows, for villagers who walk up to one. */
   herd: HerdMember[];
 }
 
 interface Cow extends HerdMember {
+  body?: Body;
   rig: CowRig;
   /** Lies down at night; the others doze on their feet. */
   lies: boolean;
@@ -334,7 +338,10 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
         sx += (ox / d) * w;
         sz += (oz / d) * w;
       }
-      const base = Math.atan2(sx, sz);
+      _dir.x = sx;
+      _dir.z = sz;
+      if (cow.body) ctx.crowd.steer(cow.body, _dir); // round people
+      const base = Math.atan2(_dir.x, _dir.z);
       cow.aim = base;
       for (const off of DETOURS) {
         const a = base + off;
@@ -476,24 +483,6 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
     }
   }
 
-  /** Half a ton does not give way: the player goes round. */
-  function blockPlayer(cow: Cow): void {
-    const q = ctx.player?.position;
-    if (!q) return;
-    const p = cow.position;
-    if (Math.abs(q.x - p.x) > 1.6 || Math.abs(q.z - p.z) > 1.6) return;
-    if (q.y - p.y > 3.2) return;
-    const min = T.radius + 0.3;
-    for (let k = -1; k <= 1; k++) {
-      const dx = q.x - (p.x + Math.sin(cow.yaw) * (T.half + 0.1) * k);
-      const dz = q.z - (p.z + Math.cos(cow.yaw) * (T.half + 0.1) * k);
-      const d = Math.hypot(dx, dz);
-      if (d >= min || d < 1e-4) continue;
-      q.x += (dx / d) * (min - d);
-      q.z += (dz / d) * (min - d);
-    }
-  }
-
   // ---------------------------------------------------------------- start
 
   for (let i = 0; i < T.count; i++) {
@@ -522,6 +511,14 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
       skip: i,
     };
     herd.push(cow);
+    cow.body = ctx.crowd.add({
+      kind: "cow",
+      at: cow.position,
+      radius: T.radius,
+      half: T.half + 0.1,
+      yaw: () => cow.yaw,
+      firm: () => Infinity, // half a ton does not give way: one goes round
+    });
     // the wished-for place, or the nearest one with room
     const [sx, sz] = START[i % START.length]!;
     cow.tx = sx;
@@ -596,7 +593,6 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
       for (const cow of herd) {
         const rig = cow.rig;
         const p = cow.position;
-        blockPlayer(cow);
         const dx = p.x - cp.x;
         const dz = p.z - cp.z;
         const d = Math.hypot(dx, dz);

@@ -292,6 +292,15 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       vel.x *= Math.max(0, 1 - 3 * dt);
       vel.z *= Math.max(0, 1 - 3 * dt);
     }
+    if (ctx.crowd.block(tmpP, PLAYER.radius, feetY, 1.4)) {
+      // slides off at most as fast as it came
+      const step = Math.hypot(tmpP.x - position.x, tmpP.z - position.z);
+      const most = Math.max(3 * dt, Math.hypot(vel.x, vel.z) * dt);
+      if (step > most && step < 0.5) {
+        tmpP.x = position.x + ((tmpP.x - position.x) / step) * most;
+        tmpP.z = position.z + ((tmpP.z - position.z) / step) * most;
+      }
+    }
     ctx.collision.resolve(tmpP, PLAYER.radius);
     if (Math.abs(tmpP.x - ox) > 1e-5 || Math.abs(tmpP.z - oz) > 1e-5) {
       // slide: keep the velocity component along the surface

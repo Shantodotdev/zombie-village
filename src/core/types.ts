@@ -1,6 +1,7 @@
 import type * as THREE from "three";
 import type { EventBus } from "./events";
 import type { CollisionWorld } from "./collision";
+import type { Crowd } from "./crowd";
 import type { Assets } from "./assets";
 import type { Physics } from "../physics/physics";
 import type { Doors } from "../world/village/doors";
@@ -94,6 +95,8 @@ export interface GameContext {
   events: EventBus;
   assets: Assets;
   collision: CollisionWorld;
+  /** Everybody that moves and takes up room. */
+  crowd: Crowd;
   /** Rigid bodies (loose props, ragdolls). Missing if the physics engine failed to load. */
   physics?: Physics;
   /** Front doors of the homes. */

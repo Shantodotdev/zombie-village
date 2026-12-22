@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
+import type { Body } from "../core/crowd";
 import type { Damageable, GameContext } from "../core/types";
 import { ZOMBIE_KINDS, type ZombieKind } from "../core/config";
 import type { ClipKey, Template } from "./models";
@@ -81,6 +82,8 @@ function angDiff(a: number, b: number): number {
   return d;
 }
 
+const _side = { x: 0, z: 0 };
+
 export class Zombie implements Damageable {
   readonly id = NEXT_ID++;
   kind: ZombieKind = "walker";
@@ -93,6 +96,7 @@ export class Zombie implements Damageable {
   active = false;
   debug = false;
 
+  private solid: Body;
   private model: THREE.Object3D;
   private mixer: THREE.AnimationMixer;
   private actions: Partial<Record<ClipKey, THREE.AnimationAction>> = {};
@@ -218,6 +222,14 @@ export class Zombie implements Damageable {
       this.hitMeshes.push(p);
     }
     this.root.visible = false;
+    this.solid = this.sh.ctx.crowd.add({
+      kind: "zombie",
+      at: this.root.position,
+      radius: TUNE.bodyRadius,
+      half: 0,
+      yaw: () => this.yaw,
+      firm: () => (this.alive && this.active ? 1 : 0),
+    });
   }
 
   /* ------------------------------------------------------------ lifecycle */
@@ -1095,8 +1107,12 @@ export class Zombie implements Damageable {
     let tvz = 0;
     const atDoor = want <= 0.01 && !!this.prey?.isDoor;
     if (want > 0.01 || atDoor) {
-      tvx = this.dx * want;
-      tvz = this.dz * want;
+      _side.x = this.dx;
+      _side.z = this.dz;
+      sh.ctx.crowd.steer(this.solid, _side); // round the cattle
+      const wl = Math.max(1, Math.hypot(_side.x, _side.z));
+      tvx = (_side.x / wl) * want;
+      tvz = (_side.z / wl) * want;
       // separation
       const zs = sh.zombies;
       for (let i = 0; i < zs.length; i++) {

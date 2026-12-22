@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { EventBus } from "./core/events";
 import { CollisionWorld } from "./core/collision";
+import { Crowd } from "./core/crowd";
 import { Assets } from "./core/assets";
 import { warmUp } from "./core/warmup";
 import { texturePress } from "./core/texturePress";
@@ -91,13 +92,15 @@ async function boot() {
   );
   scene.add(camera); // so weapon view-models parented to the camera render
 
+  const collision = new CollisionWorld(PLAY_HALF);
   const ctx = {
     renderer,
     scene,
     camera,
     events: new EventBus(),
     assets: new Assets(renderer),
-    collision: new CollisionWorld(PLAY_HALF),
+    collision,
+    crowd: new Crowd(collision),
     quality,
     uiRoot,
     damageables: new Set(),
@@ -171,6 +174,7 @@ async function boot() {
   } catch (err) {
     console.error("[boot] warm-up failed", err);
   }
+  systems.push(ctx.crowd); // after everybody has moved
   ctx.events.emit("game-start", {});
 
   let width = 0;

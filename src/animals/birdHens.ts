@@ -101,6 +101,31 @@ export class Hen {
     this.tx = p.x;
     this.tz = p.z;
     this.sync();
+    const at = this.position;
+    ctx.crowd.add({
+      kind: "bird",
+      at: {
+        get x() {
+          return rig.x;
+        },
+        set x(v) {
+          rig.x = v;
+        },
+        get z() {
+          return rig.z;
+        },
+        set z(v) {
+          rig.z = v;
+        },
+        get y() {
+          return at.y;
+        },
+      },
+      radius: 0.13,
+      half: 0,
+      yaw: () => rig.yaw,
+      firm: () => (rig.air > 0.25 ? 0 : 0.03),
+    });
     if (this.dark()) this.toBed(true);
   }
 
