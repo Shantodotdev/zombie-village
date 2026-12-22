@@ -1,11 +1,12 @@
 import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { GameContext } from "../core/types";
-import { HOUSES } from "../world/layout";
+import { CROP_FIELD, HOUSES, PASTURE } from "../world/layout";
 
 /**
  * Dark figures far out in the fields, nearly human: the arms are too long, the backs bent, some
- * have horns. They come with the thick fog and are
+ * have horns. They keep to the open land
+ * far from the houses, come with the thick fog and are
  * no more than shadows in it. They stand and look, or walk by, one alone or a few in a
  * row, for some seconds, and then there is nobody. They do nothing, cannot be hit, are on no map
  * and never let anyone come near.
@@ -13,9 +14,11 @@ import { HOUSES } from "../world/layout";
 
 const SHADES = {
   /** How far from the player they show themselves (m), and how close anyone gets to one. */
-  near: 30,
-  far: 47,
-  shy: 23,
+  near: 46,
+  far: 105,
+  shy: 36,
+  /** ... and how far they keep from every house. */
+  home: 34,
   /** Seconds one stays, and the pause between two sightings, while the fog is thick. */
   stay: [4, 9],
   pause: [4, 11],
@@ -52,6 +55,18 @@ const SHAPES: Shape[] = [
   { who: "farmer", size: 1.24, arm: 1.6, leg: 1.28, neck: 1.35, thin: 0.68, claw: 2.6, hunch: 0.2, tilt: -0.5 },
   // prettier-ignore
   { who: "heavy", size: 1.24, arm: 1.6, leg: 1.0, neck: 1.1, thin: 1, claw: 2.4, hunch: 0.5, tilt: 0.15, horns: "horns", spines: true },
+];
+
+/** The open land round the village: the field, the pasture and the meadows. x0, x1, z0, z1. */
+const LAND: [number, number, number, number][] = [
+  [CROP_FIELD.x0, CROP_FIELD.x1, CROP_FIELD.z0, CROP_FIELD.z1],
+  [CROP_FIELD.x0, CROP_FIELD.x1, CROP_FIELD.z0, CROP_FIELD.z1],
+  [PASTURE.x0, PASTURE.x1, PASTURE.z0, PASTURE.z1],
+  [PASTURE.x0, PASTURE.x1, PASTURE.z0, PASTURE.z1],
+  [-70, 60, 86, 122],
+  [80, 122, -28, 34],
+  [-122, -68, -40, 28],
+  [-45, 34, -122, -82],
 ];
 
 const between = (a: number, b: number) => a + Math.random() * (b - a);
@@ -111,6 +126,7 @@ interface Shade {
   mat: THREE.MeshBasicMaterial;
   /** 0 = nobody there. */
   shown: number;
+  size: number;
   /** Seconds until it goes. */
   left: number;
   /** Seconds until it comes: the ones in a row do not all appear at once. */
@@ -238,6 +254,7 @@ export async function createShades(ctx: GameContext) {
       color: 0x020203,
       alphaHash: true,
       opacity: 0,
+      fog: false, // it would swallow them: see below
       side: THREE.DoubleSide,
     });
     const body = clone(gl.scene);
@@ -267,6 +284,7 @@ export async function createShades(ctx: GameContext) {
       shown: 0,
       left: 0,
       wait: 0,
+      size: shape.size,
       warp: misshape(body, shape, mat),
       vx: 0,
       vz: 0,
@@ -279,17 +297,23 @@ export async function createShades(ctx: GameContext) {
     if (Math.max(Math.abs(x), Math.abs(z)) > 142) return false;
     if (!ctx.collision.isFree(x, z, 0.7)) return false;
     if (ctx.terrain.waterAt(x, z) !== null) return false;
-    return HOUSES.every((h) => Math.hypot(h.x - x, h.z - z) > 15);
+    return HOUSES.every((h) => {
+      const lived = h.style === "cottage" || h.style === "thatched";
+      return (
+        Math.hypot(h.x - x, h.z - z) > (lived ? SHADES.home : SHADES.home * 0.7)
+      );
+    });
   };
   const inSight = (x: number, z: number): boolean => {
     const e = ctx.camera.position;
     const y = ctx.terrain.heightAt(x, z) + 1.2;
     const n = Math.ceil(Math.hypot(x - e.x, z - e.z) / 1.5);
+    let trunks = 0;
     for (let i = 1; i < n; i++) {
       const t = i / n;
       const px = e.x + (x - e.x) * t;
       const pz = e.z + (z - e.z) * t;
-      if (!ctx.collision.isFree(px, pz, 0.15)) return false;
+      if (!ctx.collision.isFree(px, pz, 0.15) && ++trunks > 1) return false;
       if (ctx.terrain.heightAt(px, pz) > e.y + (y - e.y) * t) return false;
     }
     return true;
@@ -325,12 +349,18 @@ export async function createShades(ctx: GameContext) {
     // of the places that will do, the one with the most open ground behind it
     let best: { a: number; d: number } | null = null;
     let most = -1;
-    for (let k = 0, found = 0; k < 70 && found < 6; k++) {
-      // mostly where the player is looking, or just beside it
-      const a = look + between(-0.75, 0.75) * (k < 45 ? 1 : 3);
-      const d = between(SHADES.near, SHADES.far);
-      const x = e.x + Math.sin(a) * d;
-      const z = e.z + Math.cos(a) * d;
+    for (let k = 0, found = 0; k < 36 && found < 2; k++) {
+      const [x0, x1, z0, z1] = LAND[Math.floor(Math.random() * LAND.length)]!;
+      const x = between(x0, x1);
+      const z = between(z0, z1);
+      const d = Math.hypot(x - e.x, z - e.z);
+      if (d < SHADES.near || d > SHADES.far) continue;
+      const a = Math.atan2(x - e.x, z - e.z);
+      // where the player is looking, or just beside it
+      const aside = Math.abs(
+        Math.atan2(Math.sin(a - look), Math.cos(a - look)),
+      );
+      if (aside > (k < 24 ? 0.85 : 2)) continue;
       if (!good(x, z) || !inSight(x, z)) continue;
       found++;
       let open = 1;
@@ -343,7 +373,7 @@ export async function createShades(ctx: GameContext) {
         )
       )
         open += 2;
-      const score = open + 0.4 * (SHADES.far - d);
+      const score = open + 0.25 * (SHADES.far - d);
       if (score > most) [most, best] = [score, { a, d }];
     }
     if (best) {
@@ -392,7 +422,7 @@ export async function createShades(ctx: GameContext) {
         next -= dt;
         if (next <= 0 && !busy) {
           came = appear(h < 0.3 ? 2 : h < 0.6 ? 3 : 5);
-          next = came ? between(SHADES.pause[0]!, SHADES.pause[1]!) : 1;
+          next = came ? between(SHADES.pause[0]!, SHADES.pause[1]!) : 0.15;
         }
       } else next = Math.min(next, 1);
       const e = ctx.camera.position;
@@ -419,6 +449,17 @@ export async function createShades(ctx: GameContext) {
         p.x += s.vx * dt;
         p.z += s.vz * dt;
         p.y = ctx.terrain.heightAt(p.x, p.z) - 0.03;
+        // shadows in the fog: paler with distance, but never quite lost in it
+        const far = Math.hypot(p.x - e.x, p.z - e.z);
+        const fog = ctx.scene.fog as THREE.FogExp2 | null;
+        if (fog)
+          s.mat.color
+            .copy(fog.color)
+            .multiplyScalar(0.1 + 0.42 * Math.min(1, far / SHADES.far));
+        // and drawn a little larger than they are
+        s.root.scale.setScalar(
+          s.size * (1 + 0.45 * Math.min(1, far / SHADES.far)),
+        );
         s.warp.undo();
         s.mixer.update(dt);
         s.warp.bend(dt);

@@ -8,7 +8,25 @@ import {
   moveEar,
   pinkNoise,
   play,
+  within,
 } from "../audio/engine";
+
+/**
+ * How far off (m) each sound of theirs is lost: the dead are heard when they are near, not from
+ * across the village. A chase carries further than a shuffle, but no sound of theirs is loud.
+ */
+const REACH = {
+  walk: 14,
+  run: 19,
+  drag: 11,
+  bent: 13,
+  groan: 18,
+  chase: 24,
+  scream: 34,
+  blow: 20,
+  hurt: 32,
+  bones: 12,
+};
 
 interface VoiceSpec {
   f0: number;
@@ -60,6 +78,8 @@ export class ZombieAudio {
       for (let i = 0; i < 256; i++)
         this.curve[i] = Math.tanh(((i / 255) * 2 - 1) * 2.6);
     }
+    const vol = s.vol * 0.35 * within(this.away(x, y, z), REACH.chase);
+    if (vol < 0.004) return;
     this.voices++;
     const t = ac.currentTime;
     const end = t + s.dur;
@@ -113,8 +133,8 @@ export class ZombieAudio {
     const env = ac.createGain();
     const atk = s.attack ?? 0.09;
     env.gain.setValueAtTime(0.0001, t);
-    env.gain.linearRampToValueAtTime(s.vol, t + atk);
-    env.gain.setValueAtTime(s.vol, t + Math.max(atk, s.dur * 0.55));
+    env.gain.linearRampToValueAtTime(vol, t + atk);
+    env.gain.setValueAtTime(vol, t + Math.max(atk, s.dur * 0.55));
     env.gain.exponentialRampToValueAtTime(0.0001, end);
 
     const pan = ac.createPanner();
@@ -149,23 +169,30 @@ export class ZombieAudio {
 
   groan(x: number, y: number, z: number, kind: string, chasing: boolean): void {
     if (chasing) alarm(this.away(x, y, z));
-    const loudest = chasing ? 0.85 : 0.6;
+    const loudest = chasing ? 0.3 : 0.2;
+    const reach = chasing ? REACH.chase : REACH.groan;
     const at = { x, y, z };
     if (kind === "bent") {
       // clicks from deep in the throat, and now and then a joint that goes back into place
-      play("croak", { at, gain: loudest * 1.15, ref: 4, echo: 0.25 });
+      play("croak", { at, gain: loudest * 1.15, reach, echo: 0.2 });
       if (Math.random() < 0.5)
-        play("bones", { at, gain: 0.7, delay: 0.3 + Math.random() * 0.8 });
+        play("bones", {
+          at,
+          gain: 0.24,
+          reach: REACH.bones,
+          delay: 0.3 + Math.random() * 0.8,
+        });
       return;
     }
     if (kind === "runner") {
       const name = chasing || Math.random() < 0.5 ? "z_chase" : "z_groan";
-      if (play(name, { at, gain: loudest, rate: 1.08 })) return;
+      if (play(name, { at, gain: loudest, reach, rate: 1.08 })) return;
     } else if (kind === "crawler") {
-      if (play("z_rasp", { at, gain: loudest * 0.9, rate: 0.95 })) return;
+      if (play("z_rasp", { at, gain: loudest * 0.9, reach, rate: 0.95 }))
+        return;
     } else {
       const name = chasing && Math.random() < 0.35 ? "z_chase" : "z_groan";
-      if (play(name, { at, gain: loudest, rate: 0.94 })) return;
+      if (play(name, { at, gain: loudest, reach, rate: 0.94 })) return;
     }
     const r = Math.random();
     const loud = chasing ? 1.0 : 0.65;
@@ -213,14 +240,27 @@ export class ZombieAudio {
   scream(x: number, y: number, z: number, kind: string): void {
     const d = this.away(x, y, z);
     alarm(d * 0.5);
-    if (d < 45) duck(0.5 * (1 - d / 60), 1.6);
+    if (d < 25) duck(0.35 * (1 - d / 25), 1.4);
     if (
       kind === "bent" &&
-      play("shriek", { at: { x, y, z }, gain: 1, ref: 6, echo: 0.3 })
+      play("shriek", {
+        at: { x, y, z },
+        gain: 0.28,
+        reach: REACH.scream,
+        echo: 0.25,
+      })
     )
       return;
     const rate = kind === "runner" ? 1.12 : kind === "crawler" ? 0.86 : 0.97;
-    if (play("z_scream", { at: { x, y, z }, gain: 0.95, rate, ref: 5 })) return;
+    if (
+      play("z_scream", {
+        at: { x, y, z },
+        gain: 0.28,
+        rate,
+        reach: REACH.scream,
+      })
+    )
+      return;
     const base = kind === "crawler" ? 200 : kind === "runner" ? 330 : 260;
     this.voice(x, y, z, {
       f0: base,
@@ -250,12 +290,13 @@ export class ZombieAudio {
 
   /** Joints that go where they should not. */
   bones(at: THREE.Vector3, gain = 0.8): void {
-    play("bones", { at, gain });
+    play("bones", { at, gain: gain * 0.4, reach: REACH.bones });
   }
 
   /**
    * A foot, or a hand, comes down there. These are what gives the dead away before they are seen,
-   * so they are placed exactly, carry further than they would, and sound dull from behind a wall.
+   * so they are placed exactly and sound dull from behind a wall; but they are soft, softer than
+   * the player's own, and only heard close by.
    */
   step(
     at: { x: number; y: number; z: number },
@@ -267,8 +308,9 @@ export class ZombieAudio {
     const o = {
       at,
       dull: hidden ? 0.8 : 0,
-      crisp: 13,
-      ref: gait === "run" ? 6 : gait === "bent" ? 5 : 4.5,
+      crisp: 7,
+      reach: REACH[gait],
+      echo: 0.03,
     };
     const loud = (hidden ? 0.6 : 1) * (0.8 + r() * 0.4);
     const soft = ground === "wood" || ground === "water";
@@ -278,26 +320,27 @@ export class ZombieAudio {
         ? (`run_${ground}` as const)
         : (`step_${ground}` as const);
     if (gait === "bent") {
-      play("slap", { ...o, gain: 1.5 * loud });
-      if (ground !== "dirt") play(name, { ...o, gain: 0.7 * loud, rate: 1.25 });
+      play("slap", { ...o, gain: 0.22 * loud });
+      if (ground !== "dirt") play(name, { ...o, gain: 0.2 * loud, rate: 1.25 });
       return;
     }
     if (gait === "drag") {
-      play(name, { ...o, gain: 0.9 * loud, rate: 0.62 });
+      play(name, { ...o, gain: 0.28 * loud, rate: 0.62 });
       return;
     }
     play(name, {
       ...o,
-      gain: (gait === "run" ? 2.1 : 1.5) * loud,
+      gain: (gait === "run" ? 0.55 : 0.34) * loud,
       rate: gait === "run" ? 0.96 : 0.84,
     });
     // the other foot is dragged after
     if (gait === "walk" && r() < 0.35)
-      play(name, { ...o, gain: 0.6 * loud, rate: 0.58, delay: 0.2 });
+      play(name, { ...o, gain: 0.16 * loud, rate: 0.58, delay: 0.2 });
   }
 
   attack(x: number, y: number, z: number): void {
-    if (play("z_attack", { at: { x, y, z }, gain: 0.95 })) return;
+    if (play("z_attack", { at: { x, y, z }, gain: 0.36, reach: REACH.blow }))
+      return;
     this.voice(x, y, z, {
       f0: 150,
       f1: 110,
@@ -313,7 +356,8 @@ export class ZombieAudio {
   }
 
   hurt(x: number, y: number, z: number): void {
-    if (play("z_hurt", { at: { x, y, z }, gain: 0.9 })) return;
+    if (play("z_hurt", { at: { x, y, z }, gain: 0.38, reach: REACH.hurt }))
+      return;
     this.voice(x, y, z, {
       f0: 170,
       f1: 120,
@@ -329,7 +373,8 @@ export class ZombieAudio {
   }
 
   death(x: number, y: number, z: number): void {
-    if (play("z_death", { at: { x, y, z }, gain: 0.95 })) return;
+    if (play("z_death", { at: { x, y, z }, gain: 0.4, reach: REACH.hurt }))
+      return;
     this.voice(x, y, z, {
       f0: 140,
       f1: 80,

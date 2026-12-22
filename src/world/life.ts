@@ -1,11 +1,12 @@
 import * as THREE from "three";
 import type { GameContext, System } from "../core/types";
+import { createSkyBirds } from "./skyBirds";
 import { HOUSES, PLAY_HALF, POND } from "./layout";
 
 /**
- * Small signs of life: chimney smoke, a circling flock, butterflies over the meadow,
- * drifting leaves and, after dark, fireflies. All motion runs in vertex shaders from one
- * clock, so the CPU cost is a handful of uniforms and five draw calls.
+ * Small signs of life: chimney smoke, birds in the sky, butterflies over the meadow,
+ * drifting leaves and, after dark, fireflies. But for the birds all motion runs in
+ * vertex shaders from one clock, so the CPU cost is a handful of uniforms and six draw calls.
  */
 
 const HASH = /* glsl */ `
@@ -163,25 +164,9 @@ export async function createLife(ctx: GameContext): Promise<System> {
     add(new THREE.Mesh(g, m), 4);
   };
 
-  // a loose flock that wheels over the village
-  flyer(
-    26,
-    wings(0.16),
-    /* glsl */ `
-      float lead = uT * 0.085 + aD.z * 0.35;
-      float rad = 48.0 + 20.0 * sin(uT * 0.05 + aD.z) + aD.x * 9.0;
-      c = vec3(cos(lead) * rad + aD.y * 6.0, 27.0 + 6.0 * sin(uT * 0.11) + aD.x * 4.0 + sin(uT * 0.9 + id) * 0.8, sin(lead) * rad);
-      dir = vec3(-sin(lead), 0.0, cos(lead));
-      // a few beats, then a glide
-      float beat = smoothstep(-0.2, 0.5, sin(uT * 0.8 + id * 2.1));
-      float flap = sin(uT * 13.0 + id * 1.7) * 0.75 * beat + 0.18;
-      p = position * 0.62;
-      p.y += abs(position.x) * flap * 0.62;
-    `,
-    "vec3(0.03, 0.03, 0.035)",
-    day,
-    (i) => [r() * 2 - 1, r() * 2 - 1, (i % 2) * 7 + r(), i],
-  );
+  const birds = createSkyBirds(ctx);
+  root.add(birds.mesh);
+
   // butterflies stay near whoever walks through the meadow
   const flutterAt: [number, number, number, number][] = [];
   for (let k = 0; k < 400 && flutterAt.length < 34; k++) {
@@ -295,8 +280,10 @@ export async function createLife(ctx: GameContext): Promise<System> {
   }
 
   const size = new THREE.Vector2();
+  if (new URLSearchParams(location.search).has("debug"))
+    Object.assign(window, { __skyBirds: birds });
   return {
-    update(_dt, time) {
+    update(dt, time) {
       clock.value = time;
       const n = ctx.time?.nightFactor ?? 0;
       day.value = Math.max(0, 1 - n * 1.6);
@@ -308,9 +295,11 @@ export async function createLife(ctx: GameContext): Promise<System> {
         if (c.renderOrder === 4) c.visible = day.value > 0.03;
         if (c.renderOrder === 6) c.visible = night.value > 0.03;
       });
+      birds.update(dt, time, day.value);
     },
     dispose() {
       ctx.scene.remove(root);
+      birds.dispose();
     },
   };
 }

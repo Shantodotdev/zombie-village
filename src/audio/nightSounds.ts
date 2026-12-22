@@ -50,7 +50,7 @@ const distant = (far: number, turn = Math.random() * Math.PI * 2) => ({
 export function farScream(h: number): void {
   play("z_scream", {
     ...distant(between(85, 130)),
-    gain: between(0.16, 0.3) * (0.7 + 0.5 * h),
+    gain: between(0.07, 0.13) * (0.7 + 0.5 * h),
     rate: between(0.55, 0.72),
   });
 }
@@ -63,7 +63,7 @@ export function farWoman(): void {
   for (let i = 0; i < n; i++) {
     play("cry_woman", {
       ...distant(100 + i * 14, turn + i * 0.12),
-      gain: 0.32 - i * 0.06,
+      gain: 0.17 - i * 0.03,
       rate: 0.8 - i * 0.04,
       delay: t,
     });

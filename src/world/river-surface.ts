@@ -128,7 +128,7 @@ if (foamK > 0.03) {
   float g1 = texture2D(uNoise, p1 * vec2(0.8, 1.5) + 0.2).a;
   float lace = mix(1.0 - abs(f0 * 2.0 - 1.0) * 1.6, 1.0 - abs(f1 * 2.0 - 1.0) * 1.6, w1);
   float grain = mix(g0, g1, w1);
-  foam = smoothstep(1.12 - foamK, 1.6 - foamK * 0.8, lace + (grain - 0.5) * 0.9 + 0.12);
+  foam = smoothstep(1.08 - foamK, 1.95 - foamK * 0.8, lace + (grain - 0.5) * 0.9 + 0.12);
   // far off the threads are finer than a pixel: a thin veil of them, not a crust
   foam = mix(foam, foamK * foamK * (0.25 + 0.5 * f0), smoothstep(0.05, 0.3, px));
 }
@@ -170,7 +170,7 @@ const COMPOSE = /* glsl */ `
   vec3 col = refl * F + wGlint + (1.0 - F) * body;
   float al = 1.0 - (1.0 - F) * T * 0.74;
   // air in the water scatters the daylight back
-  float froth = foam * (0.40 + 0.3 * lee) * (1.0 - 0.5 * uNight);
+  float froth = foam * (0.30 + 0.3 * lee) * (1.0 - 0.5 * uNight);
   col = mix(col, vec3(0.74, 0.78, 0.77) * all_ * (1.0 + 0.4 * uNight), froth);
   al = mix(al, 1.0, froth);
   diffuseColor.a = clamp(al * edge, 0.0, 1.0);

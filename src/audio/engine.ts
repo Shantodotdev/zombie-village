@@ -33,6 +33,8 @@ export interface PlayOptions {
   scaled?: boolean;
   /** Distance in metres at which a placed sound starts to fade. */
   ref?: number;
+  /** Not heard at all from this far on (m); it fades out gently on the way there. */
+  reach?: number;
   /** 0..1 how much of it echoes; by default it grows with distance. */
   echo?: number;
   /** Treat it as being this far away when dulling it (for sounds placed near for direction). */
@@ -291,6 +293,13 @@ export function moveEar(e: ArrayLike<number>): void {
 export const airCutoff = (d: number): number =>
   Math.max(700, 18000 * Math.exp(-d / 38) + 500);
 
+/** 1 close by, 0 from `reach` metres on. */
+export function within(d: number, reach?: number): number {
+  if (reach === undefined) return 1;
+  const q = Math.min(1, d / reach);
+  return (1 - q * q) ** 1.5;
+}
+
 const REST: PlayOptions = {};
 
 /** Play a random take. False if there is no recording (yet) or no room for it. */
@@ -309,7 +318,7 @@ export function play(name: SoundName, o: PlayOptions = REST): boolean {
   const at = o.at;
   const near = at ? Math.hypot(at.x - ear.x, at.y - ear.y, at.z - ear.z) : 0;
   const d = o.far ?? near;
-  const gain = def.gain * (o.gain ?? 1);
+  const gain = def.gain * (o.gain ?? 1) * within(d, o.reach);
   const ref = o.ref ?? 3;
   const heard =
     at && !o.scaled ? (gain * ref) / (ref + 1.3 * Math.max(0, d - ref)) : gain;
