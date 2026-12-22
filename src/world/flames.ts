@@ -184,7 +184,7 @@ function createSparks(ctx: GameContext) {
         vec2 v = (viewMatrix * vec4(aVel, 0.0)).xy;
         float sp = length(v);
         vec2 y = sp > 0.05 ? v / sp : vec2(0.0, 1.0);
-        float r = 0.007 + 0.0009 * -mv.z;
+        float r = 0.0035 + 0.0013 * -mv.z;
         mv.xy += vec2(y.y, -y.x) * position.x * r + y * position.y * (r + sp * 0.012);
         gl_Position = projectionMatrix * mv;
       }`,

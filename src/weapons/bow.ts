@@ -205,9 +205,10 @@ export function createBow(
       }
     } else if (state === "draw") {
       if (input.loose) eager = true;
-      if (!input.draw || !input.canAct) cancel();
-      else if (eager && drawTime > 0.18)
+      // the shot counts even if the string is let go of in the same instant
+      if (eager && input.canAct && drawTime > 0.18)
         loose(clamp01(drawTime / BOW.maxDrawTime));
+      else if (!input.draw || !input.canAct) cancel();
       else {
         const before = drawTime;
         drawTime += dt;

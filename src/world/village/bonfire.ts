@@ -34,7 +34,8 @@ export function createBonfire(ctx: GameContext, mats: Mats): System {
   const y = ctx.terrain.heightAt(FIRE.x, FIRE.z);
   group.position.set(FIRE.x, y, FIRE.z);
   ctx.scene.add(group);
-  const hearth = { x: FIRE.x, y, z: FIRE.z, r: 0.8, hot: () => glowing > 0.3 };
+  // right up against the stones, which keep one out of the fire itself
+  const hearth = { x: FIRE.x, y, z: FIRE.z, r: 1.4, hot: () => glowing > 0.3 };
   hearths.push(hearth);
 
   // charred logs leaning together
