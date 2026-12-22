@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { fetchFile } from "../core/fetchFile";
 import { texturePress } from "../core/texturePress";
 import type { GameContext, System } from "../core/types";
 import { MAP_HALF, PATHS } from "./layout";
@@ -40,7 +41,7 @@ async function buildArrays(ctx: GameContext) {
     // decoded and scaled on other threads
     const load = async (n: string) => {
       const url = `/assets/textures/${n}/${file}.jpg`;
-      const res = await fetch(url);
+      const res = await fetchFile(url);
       if (!res.ok) throw new Error(`${url}: ${res.status}`);
       return createImageBitmap(await res.blob(), {
         resizeWidth: TEX_RES,

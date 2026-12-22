@@ -7,6 +7,7 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 
+import { insist } from "./fetchFile";
 import { texturePress } from "./texturePress";
 
 /** A PBR texture set as produced by tools/: diff.jpg (sRGB), nor.jpg (OpenGL normal), arm.jpg (R=AO, G=rough, B=metal). */
@@ -63,19 +64,19 @@ export class Assets {
 
   gltf(path: string): Promise<GLTF> {
     return this.track("gltf:" + path, () =>
-      this.gltfLoader.loadAsync("/assets/" + path),
+      insist(() => this.gltfLoader.loadAsync("/assets/" + path)),
     );
   }
 
   fbx(path: string): Promise<THREE.Group> {
     return this.track("fbx:" + path, () =>
-      this.fbxLoader.loadAsync("/assets/" + path),
+      insist(() => this.fbxLoader.loadAsync("/assets/" + path)),
     );
   }
 
   texture(path: string, srgb = false, repeat = 1): Promise<THREE.Texture> {
     return this.track(`tex:${path}:${srgb}:${repeat}`, async () => {
-      const t = await this.texLoader.loadAsync("/assets/" + path);
+      const t = await insist(() => this.texLoader.loadAsync("/assets/" + path));
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.repeat.set(repeat, repeat);

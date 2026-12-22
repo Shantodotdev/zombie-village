@@ -1,3 +1,4 @@
+import { fetchFile } from "../core/fetchFile";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { GameContext } from "../core/types";
@@ -227,7 +228,7 @@ interface Entry {
 let manifestPromise: Promise<unknown> | null = null;
 function loadManifest(): Promise<unknown> {
   if (!manifestPromise)
-    manifestPromise = fetch("/assets/manifest.json")
+    manifestPromise = fetchFile("/assets/manifest.json")
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null);
   return manifestPromise;

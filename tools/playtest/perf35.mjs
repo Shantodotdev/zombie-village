@@ -13,6 +13,7 @@ const browser = await puppeteer.launch({
     "--enable-gpu",
     "--mute-audio",
     "--no-first-run",
+    "--disk-cache-size=30000000",
     "--disable-frame-rate-limit",
     "--disable-gpu-vsync",
     "--window-size=1600,900",

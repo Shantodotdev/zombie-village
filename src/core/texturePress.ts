@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { fetchFile } from "./fetchFile";
 
 /**
  * Compresses finished textures to BC7 on the graphics card itself, while the loading screen is up.
@@ -404,7 +405,7 @@ async function createTexturePress(
     const img = tex.image as HTMLImageElement | ImageBitmap;
     if (img instanceof ImageBitmap) return img;
     // from the file, not the element: only then is it decoded on another thread
-    const file = await (await fetch(img.src)).blob();
+    const file = await (await fetchFile(img.src)).blob();
     // sheen and shading of people and the dead: half the size cannot be told apart
     const k = /_(skin|cloth)_arm\./.test(img.src) && img.width >= 2048 ? 2 : 1;
     return createImageBitmap(file, {

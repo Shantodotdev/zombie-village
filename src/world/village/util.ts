@@ -1,3 +1,4 @@
+import { fetchFile } from "../../core/fetchFile";
 import * as THREE from "three";
 import type { GameContext } from "../../core/types";
 
@@ -471,7 +472,9 @@ async function manifest(): Promise<string[]> {
     manifestP = (async () => {
       const out: string[] = [];
       try {
-        const res = await fetch("/assets/manifest.json", { cache: "no-cache" });
+        const res = await fetchFile("/assets/manifest.json", {
+          cache: "no-cache",
+        });
         if (res.ok) {
           const walk = (o: unknown) => {
             if (typeof o === "string") out.push(o);

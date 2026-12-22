@@ -1,3 +1,4 @@
+import { fetchFile } from "../core/fetchFile";
 import { BANK, type Sound, type SoundName } from "./bank";
 
 /**
@@ -202,7 +203,7 @@ export async function loadBank(): Promise<void> {
     while (next < jobs.length) {
       const { name, file } = jobs[next++]!;
       try {
-        const res = await fetch(`/assets/sounds/${file}.ogg`);
+        const res = await fetchFile(`/assets/sounds/${file}.ogg`);
         if (!res.ok) throw new Error(String(res.status));
         const buf = await ctx.decodeAudioData(await res.arrayBuffer());
         const list = takes.get(name);

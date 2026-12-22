@@ -12,6 +12,7 @@ export async function open(query = "debug", size = [1600, 900]) {
       "--enable-gpu",
       "--mute-audio",
       "--no-first-run",
+      "--disk-cache-size=30000000",
       "--autoplay-policy=no-user-gesture-required",
       `--window-size=${size[0]},${size[1]}`,
     ],

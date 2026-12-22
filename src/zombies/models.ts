@@ -1,3 +1,4 @@
+import { fetchFile } from "../core/fetchFile";
 import * as THREE from "three";
 import type { GameContext } from "../core/types";
 import { clone as SkeletonUtilsClone } from "three/examples/jsm/utils/SkeletonUtils.js";
@@ -511,7 +512,7 @@ async function loadMixamo(
 
 export async function loadModelSet(ctx: GameContext): Promise<ModelSet> {
   try {
-    const res = await fetch("/assets/mixamo/manifest.json", {
+    const res = await fetchFile("/assets/mixamo/manifest.json", {
       cache: "no-cache",
     });
     if (res.ok) {
