@@ -4,6 +4,7 @@ import { dread, shudder } from "../audio/dread";
 import * as sound from "../audio/nightSounds";
 import { unrest } from "../world/village/unrest";
 import { createCrows } from "./crows";
+import { callFog, fogBank, liftFog, updateFog } from "./fogBank";
 import { createShades } from "./shades";
 import { calmStorm, strikeFar } from "./storm";
 import { createWatcher } from "./watcher";
@@ -42,6 +43,12 @@ const TURNS: { at: number; bell?: boolean; lines: [string, string][] }[] = [
       ["Red moon", "They are not afraid of anything now."],
     ],
   },
+];
+
+/** Said when the first fog of a night rolls in. */
+const FOGGY: [string, string][] = [
+  ["Fog is rolling in", "Something is standing in it."],
+  ["The fog is back", "So are they. Do not go and look."],
 ];
 
 interface Event {
@@ -198,6 +205,8 @@ export async function createHorror(ctx: GameContext): Promise<System> {
   let lastU = 0;
   let calm = true;
   let ready = false;
+  /** The fog has come in tonight. */
+  let foggy = false;
 
   function reset(): void {
     calm = true;
@@ -211,6 +220,8 @@ export async function createHorror(ctx: GameContext): Promise<System> {
     crows.clear();
     watcher.clear();
     shades.clear();
+    liftFog();
+    foggy = false;
     calmStorm();
   }
 
@@ -242,6 +253,7 @@ export async function createHorror(ctx: GameContext): Promise<System> {
         crows,
         watcher,
         shades,
+        fog: callFog,
       },
     });
 
@@ -263,7 +275,8 @@ export async function createHorror(ctx: GameContext): Promise<System> {
         if (!calm) reset();
         unrest.level = t.horror * 0.6;
         lastU = 0;
-        shades.update(dt, 0, true);
+        updateFog(dt, 0);
+        shades.update(dt, 0, fogBank.thick, true);
         return;
       }
       calm = false;
@@ -288,7 +301,12 @@ export async function createHorror(ctx: GameContext): Promise<System> {
 
       // in the middle of a fight nobody would notice, and it would not be fair
       const busy = dread.level > 0.72;
-      shades.update(dt, h, busy);
+      if (updateFog(dt, h) && !foggy) {
+        foggy = true;
+        const [title, text] = FOGGY[(t.nightNumber - 1) % FOGGY.length]!;
+        ctx.events.emit("notice", { title, text, tone: "info" });
+      }
+      shades.update(dt, h, fogBank.thick, busy);
       voiceIn -= dt;
       if (voiceIn <= 0) {
         voiceIn = mix(34, 11, h) * between(0.6, 1.5);

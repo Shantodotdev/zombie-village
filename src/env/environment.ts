@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import type { GameContext, System } from "../core/types";
 import { TimeSystem, lerp, smoothstep } from "./timeOfDay";
+import { fogBank } from "./fogBank";
 import { aimMoon, createNightDome, moonLowness, patchSkyForFog } from "./skyfx";
 import { createClouds } from "./clouds";
 import { createPost, type PostChain } from "./post";
@@ -33,6 +34,8 @@ export const ENV_TUNING = {
   fogNight: 0.0075,
   /** ... and at the worst of the night, with a knee-high mist over the ground. */
   fogHorror: 0.0135,
+  /** ... and while a bank of thick fog lies over the fields (fogBank.ts). */
+  fogThick: 0.031,
   mistHorror: 1,
   /** Bloom strength / threshold (threshold is pre-exposure HDR). */
   bloomStrengthDay: 0.05,
@@ -61,6 +64,7 @@ export const ENV_TUNING = {
   shadowLookAhead: 0.55,
   /** Aerial perspective starts this many metres from the camera. */
   fogStart: 28,
+  fogStartThick: 11,
   /** Ambient occlusion opacity, day and night. */
   aoDay: 1.0,
   aoNight: 0.55,
@@ -132,7 +136,8 @@ export async function createEnvironment(
   // clear air nearby: the exponential fog only starts some way out (all materials)
   THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace(
     "float fogFactor = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );",
-    `float fogD = max( vFogDepth - ${T.fogStart.toFixed(1)}, 0.0 );
+    `float fogNear = mix( ${T.fogStart.toFixed(1)}, ${T.fogStartThick.toFixed(1)}, smoothstep( ${T.fogHorror}, ${T.fogThick}, fogDensity ) );
+		float fogD = max( vFogDepth - fogNear, 0.0 );
 		float fogFactor = 1.0 - exp( - fogDensity * fogDensity * fogD * fogD );`,
   );
   const fogColor = FOG_DAY.clone();
@@ -276,16 +281,18 @@ export async function createEnvironment(
     const bad = t.horror;
     const blood = smoothstep(0.3, 0.95, bad);
     const { flash } = storm;
+    const thick = fogBank.thick * nightSky;
 
     // fog colour + density
     fogColor.copy(FOG_DAY).lerp(FOG_GOLD, gold);
     fogColor.lerp(FOG_TWI, tw);
     fogColor.lerp(FOG_NIGHT, smoothstep(-0.04, -0.2, sunY));
     fogColor.lerp(FOG_BLOOD, blood * nightSky);
+    fogColor.multiplyScalar(1 - 0.25 * thick);
     fogColor.lerp(FLASH_FOG, flash);
     fog.density = lerp(
       lerp(T.fogDay, T.fogGold, gold),
-      lerp(T.fogNight, T.fogHorror, bad),
+      lerp(lerp(T.fogNight, T.fogHorror, bad), T.fogThick, thick),
       nightSky,
     );
 
@@ -298,7 +305,8 @@ export async function createEnvironment(
     const moonI =
       T.moonIntensity *
       smoothstep(-0.02, -0.2, sunY) *
-      smoothstep(0, 0.15, moonY);
+      smoothstep(0, 0.15, moonY) *
+      (1 - 0.35 * thick);
     if (sunI >= moonI) {
       lightDir.copy(t.sunDir);
       light.intensity = sunI;
@@ -349,7 +357,9 @@ export async function createEnvironment(
     du.uTwilight.value = twilight;
     const moonR = aimMoon(dome, t.moonDir, moonBehind, blood);
     du.uFlash.value.copy(FLASH_FOG).multiplyScalar(flash * 0.7);
-    const moonVis = smoothstep(-0.02, 0.06, moonY) * nightSky;
+    const moonVis =
+      smoothstep(-0.02, 0.06, moonY) * nightSky * (1 - 0.6 * thick);
+    du.uVeil.value = 0.9 * thick;
     du.uMoonVis.value = moonVis;
     du.uTime.value = elapsed;
 
@@ -377,7 +387,7 @@ export async function createEnvironment(
         .lerp(CLOUD_SHADE_GOLD, gold)
         .lerp(CLOUD_SHADE_NIGHT, nightSky)
         .lerp(CLOUD_SHADE_BLOOD, nightSky * blood);
-      clouds.setOpacity(lerp(1, 0.86, nightSky));
+      clouds.setOpacity(lerp(1, 0.86, nightSky) * (1 - 0.88 * thick));
       moonAura
         .copy(MOON_AURA)
         .lerp(MOON_AURA_BLOOD, blood)
@@ -396,7 +406,8 @@ export async function createEnvironment(
         .copy(SHAFT_DAY)
         .lerp(SHAFT_GOLD, gold)
         .multiplyScalar(smoothstep(-0.02, 0.08, sunY));
-      post.ao.mist = nightSky * smoothstep(0.12, 0.9, bad) * T.mistHorror;
+      post.ao.mist =
+        nightSky * Math.max(smoothstep(0.12, 0.9, bad), thick) * T.mistHorror;
       post.ao.mistTime = elapsed;
       // droplets are white: the mist is paler than the fog behind it
       post.ao.mistColor.copy(fogColor).lerp(light.color, 0.045 * nightSky);

@@ -71,6 +71,7 @@ uniform float uTwilight;  // 0..1 amount of afterglow
 uniform float uMoonVis;
 uniform float uTime;
 uniform float uHorizonMix;
+uniform float uVeil;      // 0 .. 1: thick fog in front of all of it
 uniform float uBlood;     // 0 .. 1: the sky of a bad night
 uniform vec3 uFlash;      // far lightning
 varying vec3 vDir;
@@ -165,27 +166,29 @@ void main() {
   vec2 gx = dFdx( q ), gy = dFdy( q );
   float r = theta < 0.5 ? length( q ) : 9.0;
   float open_ = 1.0; // little of the blue air in front of the disc, it would bleach the gold
-  if ( uMoonVis > 0.0 && r < 1.1 ) {
+  if ( uMoonVis > 0.0 && r < 1.25 ) {
     float edge = length( gx );
-    float disc = 1.0 - smoothstep( 0.995 - edge - 0.03 * uMoonLow, 1.0 + 0.3 * edge, r );
-    // the thick air near the horizon takes the finest detail
-    float blur = 0.48 * ( 0.8 + 0.9 * uMoonLow );
+    float disc = 1.0 - smoothstep( 0.8 - edge - 0.05 * uMoonLow, 1.16 + 0.3 * edge, r );
+    // far away behind hazy air: only the large seas show, and thin veils drift across
+    float blur = 0.48 * ( 4.5 + 3.0 * uMoonLow );
     float s = textureGrad( uMoonMap, q * 0.48 + 0.5, gx * blur, gy * blur ).r;
-    vec3 ground = uMoonCol * pow( vec3( pow( s, 1.35 ) ), uMoonGamma );
+    s = mix( 0.72, s, 0.6 );
+    float haze = 0.5 + 0.5 * smoothstep( 0.25, 0.75, fbm( d * vec3( 26.0, 60.0, 26.0 ) + uTime * 0.02 ) );
+    vec3 ground = uMoonCol * haze * 0.8 * pow( vec3( pow( s, 1.35 ) ), uMoonGamma );
     ground *= mix( vec3( 1.0 ), vec3( 0.95, 0.8, 0.66 ), uMoonLow * ( 0.5 - 0.5 * q.y ) );
     open_ -= 0.64 * disc * uMoonVis;
     col = col * open_ + ground * disc * uMoonVis;
   }
   float off = max( theta - uMoonR, 0.0 );
   vec3 far = mix( uMoonGlow, mix( vec3( 0.46, 0.64, 1.0 ), vec3( 0.7, 0.3, 0.26 ), uBlood ), 0.72 );
-  col += ( uMoonGlow * ( 0.2 * exp( - off * 46.0 ) + 0.06 * exp( - off * 11.0 ) )
+  col += ( uMoonGlow * ( 0.2 * exp( - off * 38.0 ) + 0.06 * exp( - off * 11.0 ) )
          + far * 0.026 * exp( - off * 1.9 ) ) * uMoonVis * open_;
 
   col += uFlash * exp( - up * 3.0 );
 
   // blend the horizon into fog so the sky meets the distant terrain
   float hz = 1.0 - smoothstep( 0.0, 0.2, d.y );
-  col = mix( col, uFogColor, hz * uHorizonMix );
+  col = mix( col, uFogColor, max( hz * uHorizonMix, uVeil * ( 1.0 - 0.45 * smoothstep( 0.1, 0.8, d.y ) ) ) );
 
   // twilight afterglow around the sunset/sunrise azimuth
   vec2 sh = normalize( uSunDir.xz + 1e-5 );
@@ -202,8 +205,8 @@ void main() {
 const rgb = (r: number, g: number, b: number) =>
   new THREE.Color().setRGB(r, g, b);
 /** Apparent radius in radians: larger than life, and a little larger near the horizon. */
-const MOON_R_HIGH = 0.031;
-const MOON_R_LOW = 0.037;
+const MOON_R_HIGH = 0.018;
+const MOON_R_LOW = 0.021;
 // pale gold high up, amber through the thick air near the horizon (linear HDR; the night's
 // exposure and tone curve turn these into yellow without burning out the surface)
 const MOON_GROUND_HIGH = rgb(1.42, 0.74, 0.032);
@@ -291,6 +294,7 @@ export function createNightDome(fogColor: THREE.Color): THREE.Mesh {
       uMoonVis: { value: 0 },
       uTime: { value: 0 },
       uHorizonMix: { value: 0.92 },
+      uVeil: { value: 0 },
       uBlood: { value: 0 },
       uFlash: { value: new THREE.Color(0, 0, 0) },
     },

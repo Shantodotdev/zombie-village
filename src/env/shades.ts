@@ -4,49 +4,103 @@ import type { GameContext } from "../core/types";
 import { HOUSES } from "../world/layout";
 
 /**
- * Dark figures far out in the fields. They stand and look, or walk by, one alone or a few in a
+ * Dark figures far out in the fields, nearly human: the arms are too long, the backs bent, some
+ * have horns. They come with the thick fog and are
+ * no more than shadows in it. They stand and look, or walk by, one alone or a few in a
  * row, for some seconds, and then there is nobody. They do nothing, cannot be hit, are on no map
  * and never let anyone come near.
  */
 
 const SHADES = {
   /** How far from the player they show themselves (m), and how close anyone gets to one. */
-  near: 33,
-  far: 60,
-  shy: 26,
-  /** Seconds one stays, and the pause between two sightings early and late in the night. */
+  near: 30,
+  far: 47,
+  shy: 23,
+  /** Seconds one stays, and the pause between two sightings, while the fog is thick. */
   stay: [4, 9],
-  pause: [45, 20],
-  /** Not before the night is this bad. */
-  from: 0.05,
-  walk: 1.15,
-  /** A little too tall and thin. */
-  shape: new THREE.Vector3(1.02, 1.27, 1.02),
+  pause: [4, 11],
+  /** They come when the fog is at least this thick, and go when it lifts. */
+  fog: 0.8,
+  lift: 0.45,
+  walk: 1.05,
 };
-const WHO = ["osric", "marta", "bram", "elsa", "osric"];
+
+/** How each is out of shape: once people, but it has been a long time. */
+interface Shape {
+  who: string;
+  size: number;
+  /** Lengths of the limbs and the neck, and how thin they are. */
+  arm: number;
+  leg: number;
+  neck: number;
+  thin: number;
+  claw: number;
+  /** Radians: how far the back is bent and the head hangs to the side. */
+  hunch: number;
+  tilt: number;
+  horns?: "antlers" | "horns";
+  spines?: boolean;
+}
+const SHAPES: Shape[] = [
+  // prettier-ignore
+  { who: "lean", size: 1.24, arm: 1.55, leg: 1.12, neck: 1.25, thin: 0.78, claw: 2.6, hunch: 0.3, tilt: 0.12, horns: "antlers" },
+  // prettier-ignore
+  { who: "woman", size: 1.2, arm: 1.7, leg: 1.2, neck: 1.6, thin: 0.72, claw: 3, hunch: 0.12, tilt: 0.75 },
+  // prettier-ignore
+  { who: "lean", size: 1.3, arm: 1.85, leg: 0.95, neck: 1, thin: 0.95, claw: 2.8, hunch: 0.5, tilt: -0.2, spines: true },
+  // prettier-ignore
+  { who: "farmer", size: 1.24, arm: 1.6, leg: 1.28, neck: 1.35, thin: 0.68, claw: 2.6, hunch: 0.2, tilt: -0.5 },
+  // prettier-ignore
+  { who: "heavy", size: 1.24, arm: 1.6, leg: 1.0, neck: 1.1, thin: 1, claw: 2.4, hunch: 0.5, tilt: 0.15, horns: "horns", spines: true },
+];
 
 const between = (a: number, b: number) => a + Math.random() * (b - a);
 
-/** Soft and uneven, with nothing at the rim. */
-function mistTexture(): THREE.Texture {
-  const c = document.createElement("canvas");
-  c.width = c.height = 128;
-  const g = c.getContext("2d");
-  if (g)
-    for (let i = 0; i < 26; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const q = Math.random() * 26;
-      const x = 64 + Math.cos(a) * q * 1.2;
-      const y = 66 + Math.sin(a) * q * 0.8;
-      const r = 22 + Math.random() * 12;
-      const gr = g.createRadialGradient(x, y, 0, x, y, r);
-      gr.addColorStop(0, "rgba(255,255,255,0.11)");
-      gr.addColorStop(0.5, "rgba(255,255,255,0.045)");
-      gr.addColorStop(1, "rgba(255,255,255,0)");
-      g.fillStyle = gr;
-      g.fillRect(0, 0, 128, 128);
+/** A bent, tapering thorn through the points; `r` is its thickness at the root. */
+function thorn(pts: number[][], r: number): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(
+    pts.map((p) => new THREE.Vector3(p[0], p[1], p[2])),
+  );
+  const N = 8;
+  const g = new THREE.TubeGeometry(curve, N, r, 5, false);
+  const p = g.getAttribute("position");
+  const c = new THREE.Vector3();
+  for (let i = 0; i <= N; i++) {
+    curve.getPointAt(i / N, c);
+    const k = 1 - 0.93 * (i / N);
+    for (let j = 0; j <= 5; j++) {
+      const n = i * 6 + j;
+      p.setXYZ(
+        n,
+        c.x + (p.getX(n) - c.x) * k,
+        c.y + (p.getY(n) - c.y) * k,
+        c.z + (p.getZ(n) - c.z) * k,
+      );
     }
-  return new THREE.CanvasTexture(c);
+  }
+  return g;
+}
+
+/** What grows out of the head, in its own frame: y up, z forward. */
+function hornParts(kind: "antlers" | "horns"): THREE.BufferGeometry[] {
+  const out: THREE.BufferGeometry[] = [];
+  for (const s of [1, -1]) {
+    // no two sides alike
+    const q = s > 0 ? 1 : 0.82;
+    if (kind === "horns") {
+      // prettier-ignore
+      out.push(thorn([[0.07 * s, 0.14, 0.03], [0.2 * s, 0.24 * q, 0], [0.25 * s, 0.4 * q, -0.02], [0.16 * s, 0.56 * q, 0.05]], 0.034));
+      continue;
+    }
+    // prettier-ignore
+    out.push(
+      thorn([[0.05 * s, 0.15, 0], [0.17 * s, 0.32 * q, -0.06], [0.36 * s, 0.5 * q, -0.07], [0.4 * s, 0.78 * q, 0.02]], 0.026),
+      thorn([[0.17 * s, 0.32 * q, -0.06], [0.2 * s, 0.48 * q, 0.06], [0.17 * s, 0.62 * q, 0.1]], 0.017),
+      thorn([[0.3 * s, 0.44 * q, -0.07], [0.27 * s, 0.62 * q, -0.1], [0.24 * s, 0.76 * q, -0.06]], 0.016),
+      thorn([[0.37 * s, 0.54 * q, -0.06], [0.52 * s, 0.62 * q, -0.02], [0.58 * s, 0.75 * q, 0.03]], 0.015),
+    );
+  }
+  return out;
 }
 
 interface Shade {
@@ -55,17 +109,118 @@ interface Shade {
   walk: THREE.AnimationAction | null;
   idle: THREE.AnimationAction | null;
   mat: THREE.MeshBasicMaterial;
-  /** A breath of moonlit mist behind it, or it would be lost against the dark of the trees. */
-  mist: THREE.Sprite;
   /** 0 = nobody there. */
   shown: number;
   /** Seconds until it goes. */
   left: number;
   /** Seconds until it comes: the ones in a row do not all appear at once. */
   wait: number;
+  /** Bends the bones out of shape, after the clip has set them; `undo` first, before the clip. */
+  warp: { bend(dt: number): void; undo(): void };
   vx: number;
   vz: number;
   hurry: boolean;
+}
+
+const X = new THREE.Vector3(1, 0, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+
+/** Hangs horns and spines on the bones and returns what keeps them out of shape. */
+function misshape(
+  body: THREE.Object3D,
+  s: Shape,
+  mat: THREE.Material,
+): Shade["warp"] {
+  const bone = (n: string) => body.getObjectByName(n);
+  body.updateMatrixWorld(true);
+  const turn = new THREE.Quaternion();
+  /** Fixes `parts`, given upright with +z forward, to a bone at `up` metres above it. */
+  const wear = (n: string, parts: THREE.BufferGeometry[], up = 0) => {
+    const b = bone(n);
+    if (!b) return;
+    const at = b.getWorldPosition(new THREE.Vector3());
+    b.getWorldQuaternion(turn).invert();
+    for (const g of parts) {
+      const m = new THREE.Mesh(g, mat);
+      m.quaternion.copy(turn);
+      m.position.set(0, up, 0).applyQuaternion(turn);
+      m.frustumCulled = false;
+      m.name = `shade_growth_${at.y.toFixed(1)}`;
+      b.add(m);
+    }
+  };
+  if (s.horns) wear("head", hornParts(s.horns));
+  if (s.spines)
+    for (const [n, k] of [
+      ["spine_01", 0.7],
+      ["spine_02", 0.9],
+      ["spine_03", 1.2],
+      ["neck_01", 0.8],
+    ] as const)
+      wear(n, [
+        // prettier-ignore
+        thorn([[0, 0.06, -0.06], [0.02, 0.12, -0.2 * k], [-0.01, 0.24 * k, -0.34 * k]], 0.034),
+      ]);
+
+  const long = (n: string, w: number, l: number) => {
+    const b = bone(n);
+    return b ? { b, w, l } : null;
+  };
+  const scaled = [
+    ...["l", "r"].flatMap((e, i) => [
+      // one arm reaches lower than the other
+      long("upperarm_" + e, s.thin, s.arm * (i ? 1 : 0.92)),
+      long("lowerarm_" + e, 0.92, 1.12),
+      long("hand_" + e, 1.15, 0.75),
+      ...["index", "middle", "ring", "pinky", "thumb"].map((f) =>
+        long(`${f}_01_${e}`, 0.9, f === "thumb" ? s.claw * 0.6 : s.claw),
+      ),
+      long("thigh_" + e, s.thin, s.leg),
+    ]),
+    long("neck_01", 0.62, s.neck),
+    // the head keeps its size on the long neck, but is drawn out
+    long("head", 0.9 / 0.62, 1.08 / s.neck),
+  ].filter((q) => q !== null);
+  const pelvis = bone("pelvis");
+  const back = ["spine_01", "spine_02", "spine_03"].map(bone);
+  const neck = bone("neck_01");
+  const head = bone("head");
+  let twitch = 0;
+  let to = 0;
+  let wait = 1;
+  // the clip writes a bone only when its value changes, so what was bent is put back by hand
+  const bent = [...back, neck, head, pelvis].flatMap((b) =>
+    b ? [{ b, q: b.quaternion.clone(), p: b.position.clone() }] : [],
+  );
+  const undo = () => {
+    for (const { b, q, p } of bent) {
+      b.quaternion.copy(q);
+      b.position.copy(p);
+    }
+  };
+  const bend = (dt: number) => {
+    for (const { b, q, p } of bent) {
+      q.copy(b.quaternion);
+      p.copy(b.position);
+    }
+    for (const { b, w, l } of scaled) b.scale.set(w, l, w);
+    if (pelvis) pelvis.position.y += 0.86 * (s.leg - 1);
+    for (const b of back)
+      b?.quaternion.multiply(turn.setFromAxisAngle(X, s.hunch / 3));
+    // the face stays on whoever it is looking at
+    neck?.quaternion.multiply(turn.setFromAxisAngle(X, -s.hunch * 0.2));
+    wait -= dt;
+    if (wait <= 0) {
+      // the head snaps over, holds, and snaps back
+      to = to ? 0 : (Math.random() < 0.5 ? -1 : 1) * between(0.25, 0.6);
+      wait = to ? between(0.15, 0.9) : between(0.6, 2.6);
+    }
+    twitch += (to - twitch) * Math.min(1, dt * 22);
+    head?.quaternion
+      .multiply(turn.setFromAxisAngle(X, -s.hunch * 0.3))
+      .multiply(turn.setFromAxisAngle(Z, s.tilt + twitch));
+  };
+  return { bend, undo };
 }
 
 export async function createShades(ctx: GameContext) {
@@ -73,16 +228,16 @@ export async function createShades(ctx: GameContext) {
   const group = new THREE.Group();
   group.name = "shades";
   ctx.scene.add(group);
-  const puff = mistTexture();
-  for (const who of WHO) {
-    const gl = await ctx.assets.gltf(`villagers/${who}.glb`).catch(() => null);
+  for (const shape of SHAPES) {
+    const gl = await ctx.assets
+      .gltf(`zombies/human/human_${shape.who}.glb`)
+      .catch(() => null);
     if (!gl) continue;
     // it comes and goes grain by grain, like smoke
     const mat = new THREE.MeshBasicMaterial({
       color: 0x020203,
       alphaHash: true,
       opacity: 0,
-      fog: false, // the mist in front of it is enough: the outline must hold
       side: THREE.DoubleSide,
     });
     const body = clone(gl.scene);
@@ -95,22 +250,9 @@ export async function createShades(ctx: GameContext) {
     });
     const root = new THREE.Group();
     root.add(body);
-    root.scale.copy(SHADES.shape);
+    root.scale.setScalar(shape.size);
     root.visible = false;
     group.add(root);
-    const mist = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: puff,
-        transparent: true,
-        depthWrite: false,
-        fog: false,
-        opacity: 0,
-      }),
-    );
-    mist.name = "pond_shade_mist"; // keeps it out of the water's mirror
-    mist.scale.set(8.5, 5.2, 1);
-    mist.visible = false;
-    group.add(mist);
     const mixer = new THREE.AnimationMixer(body);
     const act = (name: string) => {
       const c = gl.animations.find((a) => a.name === name);
@@ -122,10 +264,10 @@ export async function createShades(ctx: GameContext) {
       walk: act("walk"),
       idle: act("idle"),
       mat,
-      mist,
       shown: 0,
       left: 0,
       wait: 0,
+      warp: misshape(body, shape, mat),
       vx: 0,
       vz: 0,
       hurry: false,
@@ -157,6 +299,7 @@ export async function createShades(ctx: GameContext) {
     const e = ctx.camera.position;
     const going = vx !== 0 || vz !== 0;
     s.root.position.set(x, ctx.terrain.heightAt(x, z) - 0.03, z);
+    s.warp.undo();
     s.root.rotation.y = going
       ? Math.atan2(vx, vz)
       : Math.atan2(e.x - x, e.z - z) + between(-0.25, 0.25);
@@ -168,7 +311,7 @@ export async function createShades(ctx: GameContext) {
     if (a) {
       a.reset().play();
       a.time = Math.random() * a.getClip().duration;
-      a.timeScale = going ? 0.88 : 0.35;
+      a.timeScale = going ? 1 : 0.3;
     }
   };
 
@@ -237,21 +380,21 @@ export async function createShades(ctx: GameContext) {
     return false;
   }
 
-  let next = 14;
+  let next = 1;
   return {
     appear,
     shades,
-    /** `h` is how bad the night is, 0 by day. True when somebody comes into view. */
-    update(dt: number, h: number, busy: boolean): boolean {
+    rules: SHADES,
+    /** `h` is how bad the night is, `thick` the fog. True when somebody comes into view. */
+    update(dt: number, h: number, thick: number, busy: boolean): boolean {
       let came = false;
-      if (h >= SHADES.from) {
+      if (thick >= SHADES.fog) {
         next -= dt;
         if (next <= 0 && !busy) {
-          const [early, late] = SHADES.pause as [number, number];
-          came = appear(h < 0.3 ? 1 : h < 0.6 ? 2 : 5);
-          next = came ? (early + (late - early) * h) * between(0.6, 1.5) : 2;
+          came = appear(h < 0.3 ? 2 : h < 0.6 ? 3 : 5);
+          next = came ? between(SHADES.pause[0]!, SHADES.pause[1]!) : 1;
         }
-      }
+      } else next = Math.min(next, 1);
       const e = ctx.camera.position;
       for (const s of shades) {
         if (s.left <= 0 && s.shown <= 0) continue;
@@ -265,46 +408,33 @@ export async function createShades(ctx: GameContext) {
           s.left = Math.min(s.left, 0);
           s.hurry = true;
         }
-        if (h <= 0) s.left = Math.min(s.left, 0);
+        if (thick < SHADES.lift) s.left = Math.min(s.left, 0);
         s.shown =
           s.left > 0
             ? Math.min(1, s.shown + dt / 1.3)
             : Math.max(0, s.shown - dt / (s.hurry ? 0.35 : 1.6));
         s.root.visible = s.shown > 0.01;
         s.mat.opacity = s.shown;
-        s.mist.visible = s.root.visible;
         if (!s.root.visible) continue;
         p.x += s.vx * dt;
         p.z += s.vz * dt;
         p.y = ctx.terrain.heightAt(p.x, p.z) - 0.03;
+        s.warp.undo();
         s.mixer.update(dt);
-        // just behind it, seen from here
-        const d = Math.hypot(p.x - e.x, p.z - e.z) || 1;
-        s.mist.position.set(
-          p.x + ((p.x - e.x) / d) * 1.6,
-          p.y + 1.5,
-          p.z + ((p.z - e.z) / d) * 1.6,
-        );
-        s.mist.material.opacity = 0.75 * s.shown;
-        const fog = ctx.scene.fog as THREE.FogExp2 | null;
-        if (fog) s.mist.material.color.copy(fog.color).multiplyScalar(1.25);
+        s.warp.bend(dt);
       }
       return came;
     },
     clear(): void {
-      next = between(8, 20);
+      next = 1;
       for (const s of shades) {
         s.shown = s.left = s.wait = s.mat.opacity = 0;
-        s.root.visible = s.mist.visible = false;
+        s.root.visible = false;
       }
     },
     dispose(): void {
       group.removeFromParent();
-      puff.dispose();
-      for (const s of shades) {
-        s.mat.dispose();
-        s.mist.material.dispose();
-      }
+      for (const s of shades) s.mat.dispose();
     },
   };
 }
