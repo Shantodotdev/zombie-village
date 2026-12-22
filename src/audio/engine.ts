@@ -1,4 +1,5 @@
 import { fetchFile } from "../core/fetchFile";
+import { keepVolume, volume, volumeGain } from "./volume";
 import { BANK, type Sound, type SoundName } from "./bank";
 
 /**
@@ -6,7 +7,7 @@ import { BANK, type Sound, type SoundName } from "./bank";
  * space and mixes them.
  *
  *   effects ─┐
- *   world ───┼─ master ─ limiter ─ soft clip ─ speakers
+ *   world ───┼─ master ─ limiter ─ soft clip ─ volume ─ speakers
  *   ambience ┤ (ducked by loud events)
  *   outdoors ┘ (echo off the houses and the forest)
  *
@@ -67,10 +68,13 @@ let ac: BaseAudioContext | null = null;
 let buses: Buses | null = null;
 let master: GainNode | null = null;
 let duckGain: GainNode | null = null;
+/** The player's own volume knob, behind everything else. */
+let knob: GainNode | null = null;
 let loading = false;
 let loaded = false;
 let paused = false;
 let suspendTimer = 0;
+let sampleTimer = 0;
 
 const takes = new Map<SoundName, AudioBuffer[]>();
 const lastTake = new Map<SoundName, number>();
@@ -147,7 +151,10 @@ export function useContext(ctx: BaseAudioContext): void {
       a < 0.7 ? x : Math.sign(x) * (0.7 + 0.25 * Math.tanh((a - 0.7) / 0.25));
   }
   clip.curve = curve;
-  master.connect(limiter).connect(trim).connect(clip).connect(ctx.destination);
+  knob = ctx.createGain();
+  knob.gain.value = volumeGain();
+  master.connect(limiter).connect(trim).connect(clip).connect(knob);
+  knob.connect(ctx.destination);
 
   const effects = ctx.createGain();
   effects.connect(master);
@@ -255,6 +262,24 @@ function hush(): void {
   master.gain.setTargetAtTime(0, c.currentTime, 0.04);
   clearTimeout(suspendTimer);
   suspendTimer = window.setTimeout(() => void c.suspend().catch(() => {}), 200);
+}
+
+/**
+ * Set the player's volume (0..1) or mute it. In a paused game the sound comes back for a moment, so
+ * that the change can be heard.
+ */
+export function setVolume(level: number, muted: boolean): void {
+  volume.level = Math.max(0, Math.min(1, level));
+  volume.muted = muted;
+  keepVolume();
+  if (!knob || !ac) return;
+  knob.gain.setTargetAtTime(volumeGain(), ac.currentTime, 0.03);
+  if (!paused || document.hidden) return;
+  wake();
+  clearTimeout(sampleTimer);
+  sampleTimer = window.setTimeout(() => {
+    if (paused) hush();
+  }, 1100);
 }
 
 export function pauseAudio(p: boolean): void {

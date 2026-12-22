@@ -1,6 +1,8 @@
 import type { GameContext } from "../core/types";
 import { playerStatus as ps, setSensitivity } from "../player/status";
 import { noise, resumeAudio, tone } from "../player/audio";
+import { setVolume } from "../audio/engine";
+import { volume } from "../audio/volume";
 
 /** Menu screens: loading, start, pause and death, plus the controls and settings pages. */
 export type MenuScreen = "loading" | "start" | "pause" | "death";
@@ -103,6 +105,7 @@ export const MENU_HTML = `
       <span>${key("1")}${key("2")}</span><span>Bow or knife, or turn the wheel</span>
       <span>${key("E")}</span><span>Pick up arrows<span class="vod-ifolk">, talk, mend a door, light arrows</span></span>
       <span>${key("T")}</span><span>Map. Click on it to mark a place</span>
+      <span>${key("M")}</span><span>Sound off and on</span>
       <span>${key("Esc")}</span><span>Pause</span>
     </div>
   </div>
@@ -110,6 +113,10 @@ export const MENU_HTML = `
   <div class="vod-page" id="vod-p-settings">
     <h2>Settings</h2>
     <div class="vod-rule"></div>
+    <label class="vod-row vod-sens"><span>Volume</span><output id="vod-volval"></output>
+      <input id="vod-vol" type="range" min="0" max="100" step="5" />
+    </label>
+    <button class="vod-row" id="vod-mute"><span>Sound</span><b></b></button>
     <label class="vod-row vod-sens"><span>Mouse sensitivity</span><output id="vod-sensval"></output>
       <input id="vod-sens" type="range" min="0.2" max="3" step="0.05" />
     </label>
@@ -199,6 +206,49 @@ export function createMenu(ctx: GameContext, wrap: HTMLElement) {
     showSens();
     tick();
   });
+  const vol = $<HTMLInputElement>("vod-vol");
+  const mute = $("vod-mute");
+  const showVol = () => {
+    const pc = Math.round(volume.level * 100);
+    vol.value = String(pc);
+    $("vod-volval").textContent = volume.muted ? "Muted" : `${pc}%`;
+    (mute.lastElementChild as HTMLElement).textContent = volume.muted
+      ? "Off"
+      : "On";
+  };
+  showVol();
+  vol.addEventListener("input", () => {
+    const v = Number(vol.value) / 100;
+    // whoever moves the slider wants to hear something
+    setVolume(v, v === 0);
+    showVol();
+    tick();
+  });
+  const toggleSound = () => {
+    // back on from a slider that stands at nothing: loud enough to be heard
+    setVolume(
+      volume.muted && !volume.level ? 0.5 : volume.level,
+      !volume.muted,
+    );
+    showVol();
+  };
+  mute.addEventListener("click", () => {
+    toggleSound();
+    thud();
+  });
+  addEventListener("keydown", (e) => {
+    if (e.code !== "KeyM" || e.repeat || e.ctrlKey || e.metaKey || e.altKey)
+      return;
+    if (current === "loading") return;
+    toggleSound();
+    if (!current)
+      ctx.events.emit("notice", {
+        title: volume.muted ? "Sound off" : "Sound on",
+        text: "Press M to change it. The volume is in the settings.",
+        tone: "info",
+      });
+  });
+  const sliders = [vol, sens];
   const full = $("vod-full");
   full.addEventListener("click", () => {
     thud();
@@ -253,7 +303,9 @@ export function createMenu(ctx: GameContext, wrap: HTMLElement) {
     if (!current || current === "loading" || e.ctrlKey || e.metaKey || e.altKey)
       return;
     resumeAudio();
-    const onSlider = document.activeElement === sens;
+    const onSlider = sliders.includes(
+      document.activeElement as HTMLInputElement,
+    );
     switch (e.code) {
       case "ArrowUp":
       case "KeyW":
@@ -265,9 +317,9 @@ export function createMenu(ctx: GameContext, wrap: HTMLElement) {
         break;
       case "ArrowLeft":
       case "ArrowRight":
-        // the slider moves even when it is not focused
+        // the first slider moves even when none is focused
         if (page !== "settings" || onSlider) return;
-        sens.focus();
+        vol.focus();
         return;
       case "Enter":
       case "NumpadEnter":
@@ -284,7 +336,7 @@ export function createMenu(ctx: GameContext, wrap: HTMLElement) {
       default:
         return;
     }
-    sens.blur();
+    for (const s of sliders) s.blur();
     e.preventDefault();
   });
 
@@ -295,7 +347,7 @@ export function createMenu(ctx: GameContext, wrap: HTMLElement) {
       el.classList.toggle("show", k === next);
     if (page) openPage(page);
     disarm();
-    sens.blur();
+    for (const s of sliders) s.blur();
     if (next !== "loading") clearInterval(tipTimer);
     items = next
       ? [...screens[next].querySelectorAll<HTMLButtonElement>(".vod-item")]

@@ -17,6 +17,7 @@ Double-click `play.sh` (or run it in a terminal). It starts the game and opens i
 | Left click       | Shoot the drawn arrow; quick stab with the knife                   |
 | E                | Pick up arrows, talk, lead someone home, mend a door, light arrows |
 | T                | Map: wheel zooms, drag moves it, click sets or removes your mark   |
+| M                | Sound off and on; the volume is in the settings                    |
 | Esc              | Pause                                                              |
 | R                | Start again after death                                            |
 

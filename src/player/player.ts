@@ -162,7 +162,7 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     }
   };
   const onClick = (e: MouseEvent) => {
-    // dragging the pause-menu sensitivity slider must not grab the mouse
+    // dragging a slider of the pause menu must not grab the mouse
     if ((e.target as Element | null)?.closest?.(".vod-sens")) return;
     requestLock();
   };
