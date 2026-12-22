@@ -45,3 +45,5 @@ Add `?debug` to the address: F1-F4 jump to day, dusk, night, dawn; F6 speeds tim
 `npm run build` writes a version to `dist/` that any web server can host. Credits for all free assets are in `public/assets/CREDITS.md`, `public/assets/sounds/CREDITS.md` and `public/assets/villagers/CREDITS.md`.
 
 The painting and modelling tools save large, nearly lossless pictures. Run `npm i --no-save sharp && node tools/shrink/shrink.mjs` after them: it makes the pictures about a third of the size without a visible loss, so that the game loads quickly online.
+
+Every model has a Blender file in `blender/`; its [README](blender/README.md) tells how to edit one and put it back into the game.
