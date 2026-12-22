@@ -48,6 +48,10 @@ Processed (decimated, re-packed foliage cards, merged, resized) by `tools/assets
 
 - Cow (Animated Animal Pack): https://poly.pizza/m/26zM1outCr, author Quaternius (https://quaternius.com) -> skeleton and animation clips of `models/cow.glb`; the mesh and `textures/cow/` are own work (CC0), made by `tools/cows/`.
 
+## NASA (public domain, https://svs.gsfc.nasa.gov/4720)
+
+- `textures/moon/disc.webp`: the visible side of the moon, from the CGI Moon Kit (LRO LROC colour map and LOLA elevation map; NASA's Scientific Visualization Studio), projected, lit and reduced to one channel by `tools/sky/bake_moon.py`.
+
 ## Own work (CC0 1.0)
 
 - `models/arms/`: first-person arms from the MPFB / MakeHuman base mesh (CC0), posed and textured by `tools/weapons/`.

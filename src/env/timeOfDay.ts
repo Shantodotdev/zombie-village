@@ -71,6 +71,26 @@ function sunAzimuth(phase: DayPhase, u: number): number {
   }
 }
 
+/**
+ * Moon elevation (degrees). It comes up over the trees as dusk ends, climbs quickly and then
+ * rides low, so it stays in view above the roofs for most of the night. Its azimuth is
+ * opposite the sun: up in the east along the river, over the village, down in the west.
+ */
+const MOON_EDGE = 5;
+const MOON_PEAK = 35;
+function moonElevation(phase: DayPhase, u: number): number {
+  switch (phase) {
+    case "day":
+      return -sunElevation(phase, u);
+    case "dusk":
+      return lerp(-E1, MOON_EDGE, u);
+    case "night":
+      return lerp(MOON_PEAK, MOON_EDGE, (1 - Math.sin(Math.PI * u)) ** 2);
+    case "dawn":
+      return lerp(MOON_EDGE, -E0, u);
+  }
+}
+
 /** Owns the TimeOfDay state machine. */
 export class TimeSystem {
   readonly state: TimeOfDay;
@@ -128,7 +148,9 @@ export class TimeSystem {
     const az = sunAzimuth(t.phase, u) * DEG;
     const ce = Math.cos(el);
     t.sunDir.set(ce * Math.sin(az), Math.sin(el), ce * Math.cos(az));
-    t.moonDir.copy(t.sunDir).negate();
+    const me = moonElevation(t.phase, u) * DEG;
+    const mc = Math.cos(me);
+    t.moonDir.set(-mc * Math.sin(az), Math.sin(me), -mc * Math.cos(az));
     t.nightFactor =
       t.phase === "day"
         ? 0

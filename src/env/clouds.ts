@@ -233,7 +233,7 @@ const MARCH_FRAG = /* glsl */ `
 const DOME_VERT = /* glsl */ `
   varying vec3 vDir;
   void main() {
-    vDir = position;
+    vDir = ( modelMatrix * vec4( position, 1.0 ) ).xyz - cameraPosition;
     gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
     gl_Position.z = gl_Position.w;
   }`;
@@ -248,6 +248,9 @@ const DOME_FRAG = /* glsl */ `
   uniform vec3 uLit;
   uniform vec3 uShade;
   uniform float uOpacity;
+  uniform float uMoonR;   // radius of the moon's disc, 0 by day
+  uniform vec3 uMoonAura; // light of the moon drawn through thin cloud
+  uniform vec3 uBehind;   // the sky behind the clouds
   varying vec3 vDir;
   ${DOME_LIB}
   vec4 dome( sampler2D map, vec3 p, vec2 shift ) {
@@ -269,7 +272,19 @@ const DOME_FRAG = /* glsl */ `
     vec3 col = uLit * ( c.r * phase + c.g * 0.78 ) + uShade * c.b;
     // distance haze: far clouds sink into the sky behind them
     float haze = exp( - length( p ) / 26.0 ) * smoothstep( 0.012, 0.11, d.y ) * uOpacity;
-    gl_FragColor = vec4( col, c.a ) * haze;
+    vec4 outc = vec4( col, c.a ) * haze;
+    if ( uMoonR > 0.0 && mu > 0.8 ) {
+      float x = sqrt( max( 0.0, 2.0 - 2.0 * mu ) ) / uMoonR;
+      // corona: a pale disc of light with a rust-brown rim and a faint second ring
+      vec3 ring = exp( - x * x / vec3( 13.0, 10.0, 7.5 ) );
+      vec3 k = ( x - vec3( 5.9, 5.5, 5.1 ) ) / 0.75;
+      ring += 0.1 * exp( - k * k );
+      outc.rgb += uMoonAura * ring * c.a * ( 1.0 - 0.85 * c.a ) * uOpacity;
+      // haze lets the sky through, but never the moon itself: it is behind the cloud
+      float inside = 1.0 - smoothstep( 1.0, 1.12, x );
+      outc += vec4( uBehind, 1.0 ) * ( c.a * ( 1.0 - haze ) * inside );
+    }
+    gl_FragColor = outc;
   }`;
 
 const PERIOD = 4; // seconds between two domes
@@ -288,6 +303,8 @@ export interface Clouds {
   lit: THREE.Color;
   shade: THREE.Color;
   setOpacity(v: number): void;
+  /** The moon's apparent radius (0 hides it), its glow in thin cloud and the sky behind. */
+  setMoon(radius: number, aura: THREE.Color, behind: THREE.Color): void;
   /** Draws the tiles that are due. Call before the scene is rendered. */
   update(time: number, lightDir: THREE.Vector3): void;
   dispose(): void;
@@ -429,6 +446,9 @@ export function createClouds(
     uLit: { value: new THREE.Color(1, 1, 1) },
     uShade: { value: new THREE.Color(0.5, 0.5, 0.5) },
     uOpacity: { value: 1 },
+    uMoonR: { value: 0 },
+    uMoonAura: { value: new THREE.Color(0, 0, 0) },
+    uBehind: { value: new THREE.Color(0, 0, 0) },
   };
   const mesh = new THREE.Mesh(
     new THREE.BoxGeometry(1, 1, 1),
@@ -460,6 +480,11 @@ export function createClouds(
     shade: uniforms.uShade.value,
     setOpacity: (v) => {
       uniforms.uOpacity.value = v;
+    },
+    setMoon: (radius, aura, behind) => {
+      uniforms.uMoonR.value = radius;
+      uniforms.uMoonAura.value.copy(aura);
+      uniforms.uBehind.value.copy(behind);
     },
 
     update(time, lightDir) {

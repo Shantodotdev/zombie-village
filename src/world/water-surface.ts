@@ -198,6 +198,8 @@ const COMPOSE = /* glsl */ `
   float n1 = texture2D(uNoise, wp * 0.83 + uTime * 0.002).a;
   float film = smoothstep(0.52, 0.8, n0 * 0.6 + g1 * 0.45) * smoothstep(0.35, 0.75, n1) * (1.0 - gust) * (1.0 - smoothstep(0.3, 1.1, d)) * smoothstep(0.06, 0.3, wV.y) * 0.22;
 
+  // the moon's path on the water keeps the moon's gold instead of burning out to white
+  wGlint /= 1.0 + max(wGlint.r, max(wGlint.g, wGlint.b)) * 3.0 * uNight;
   vec3 col = refl * F + wGlint + (1.0 - F) * body;
   // soaked ground is darker than dry ground
   float a = 1.0 - (1.0 - F) * T * 0.66;

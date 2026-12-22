@@ -2,15 +2,19 @@ import * as THREE from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import type { GameContext, System } from "../core/types";
 import { TimeSystem, lerp, smoothstep } from "./timeOfDay";
-import { createNightDome, patchSkyForFog } from "./skyfx";
+import { aimMoon, createNightDome, moonLowness, patchSkyForFog } from "./skyfx";
 import { createClouds } from "./clouds";
 import { createPost, type PostChain } from "./post";
 import { Ambience } from "./ambience";
 
 /** The environment owns final rendering (post-processing) through render(). */
 export interface EnvironmentSystem extends System {
+  /** Light, shadow frustum, sky light and clouds as in the first frame, without drawing it. */
+  prepare?(): void;
   render?(dt: number): void;
   resize?(w: number, h: number): void;
+  /** Resolution of the 3D scene as a share of the full one, changed without a hitch. */
+  setScale?(scale: number): void;
 }
 
 /** Tuning knobs (linear-light colours). Edit here to change the look. */
@@ -21,7 +25,7 @@ export const ENV_TUNING = {
   exposureNight: 2.7,
   /** Sun / moon light intensity (three physical units). */
   sunIntensity: 5.4,
-  moonIntensity: 0.6,
+  moonIntensity: 0.68,
   /** FogExp2 density: clear day, golden hour, night. */
   fogDay: 0.0027,
   fogGold: 0.0036,
@@ -65,10 +69,13 @@ const FOG_TWI = C(0.12, 0.1, 0.17);
 const FOG_NIGHT = C(0.018, 0.028, 0.055);
 const SUN_DAY = C(1.0, 0.91, 0.76);
 const SUN_GOLD = C(1.0, 0.58, 0.3);
-const MOON_COL = C(0.55, 0.68, 1.0);
+// pale gold key against the blue sky fill; amber while the moon is low
+const MOON_COL = C(1.0, 0.81, 0.53);
+const MOON_COL_LOW = C(1.0, 0.7, 0.4);
+const MOON_AURA = C(0.46, 0.3, 0.13);
 const HEMI_SKY_DAY = C(0.6, 0.68, 0.86);
 const HEMI_SKY_GOLD = C(0.6, 0.45, 0.55);
-const HEMI_SKY_NIGHT = C(0.11, 0.15, 0.3);
+const HEMI_SKY_NIGHT = C(0.1, 0.15, 0.33);
 const HEMI_GND_DAY = C(0.32, 0.25, 0.15);
 // clouds: sunlit side and shaded base (linear HDR)
 const CLOUD_LIT_DAY = C(1.55, 1.48, 1.38);
@@ -79,7 +86,7 @@ const ZENITH_DAY = C(0.68, 0.8, 0.97);
 const ZENITH_GOLD = C(0.92, 0.94, 1.0);
 const CLOUD_LIT_GLOW = C(0.62, 0.24, 0.17);
 const CLOUD_LIT_NIGHT = C(0.02, 0.022, 0.04);
-const CLOUD_LIT_MOON = C(0.05, 0.062, 0.09);
+const CLOUD_LIT_MOON = C(0.074, 0.07, 0.068);
 const CLOUD_SHADE_NIGHT = C(0.014, 0.02, 0.04);
 const SHAFT_DAY = C(0.09, 0.075, 0.05);
 const SHAFT_GOLD = C(0.3, 0.14, 0.05);
@@ -229,6 +236,8 @@ export async function createEnvironment(
   const sr = new THREE.Vector3();
   const su3 = new THREE.Vector3();
   const cloudLight = new THREE.Vector3(0, 1, 0);
+  const moonAura = new THREE.Color();
+  const moonBehind = new THREE.Color();
   let elapsed = 0;
   let gold = 0;
   let nightSky = 0;
@@ -266,7 +275,7 @@ export async function createEnvironment(
     } else {
       lightDir.copy(t.moonDir);
       light.intensity = moonI;
-      light.color.copy(MOON_COL);
+      light.color.copy(MOON_COL).lerp(MOON_COL_LOW, moonLowness(moonY));
     }
     if (lightDir.y < 0.1) {
       lightDir.y = 0.1;
@@ -301,10 +310,11 @@ export async function createEnvironment(
     su.sunPosition.value.copy(t.sunDir);
     su.time.value = elapsed;
     du.uSunDir.value.copy(t.sunDir);
-    du.uMoonDir.value.copy(t.moonDir);
     du.uNight.value = nightSky;
     du.uTwilight.value = twilight;
-    du.uMoonVis.value = smoothstep(-0.02, 0.06, moonY) * nightSky;
+    const moonR = aimMoon(dome, t.moonDir, moonBehind);
+    const moonVis = smoothstep(-0.02, 0.06, moonY) * nightSky;
+    du.uMoonVis.value = moonVis;
     du.uTime.value = elapsed;
 
     // clouds and sky
@@ -329,6 +339,9 @@ export async function createEnvironment(
         .lerp(CLOUD_SHADE_GOLD, gold)
         .lerp(CLOUD_SHADE_NIGHT, nightSky);
       clouds.setOpacity(lerp(1, 0.86, nightSky));
+      moonAura.copy(MOON_AURA).multiplyScalar(moonVis);
+      const moonLit = moonVis > 0 && sunY <= -0.115;
+      clouds.setMoon(moonLit ? moonR : 0, moonAura, moonBehind);
       cloudLight.copy(sunY > -0.115 ? t.sunDir : t.moonDir);
       cloudLight.y = Math.max(cloudLight.y, 0.02);
       cloudLight.normalize();
@@ -408,6 +421,15 @@ export async function createEnvironment(
       ambience?.update(dt);
     },
 
+    prepare() {
+      updateLighting();
+      followCamera();
+      updateShadowFrustum();
+      clouds?.update(elapsed, cloudLight);
+      refreshEnvironment(elapsed, envForced);
+      envForced = false;
+    },
+
     render(dt: number) {
       ambience?.setPaused(dt === 0); // the main loop passes 0 while paused
       try {
@@ -435,6 +457,10 @@ export async function createEnvironment(
         }
       }
       renderer.render(scene, camera);
+    },
+
+    setScale(scale: number) {
+      post?.setScale(scale);
     },
 
     resize(w: number, h: number) {

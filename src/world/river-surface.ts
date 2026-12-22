@@ -158,6 +158,8 @@ const COMPOSE = /* glsl */ `
   float net = pow(max(1.0 - wNet * 0.55, 0.0), 3.0);
   body += sun * net * T * vec3(0.036, 0.034, 0.018) * smoothstep(0.03, 0.2, d);
 
+  // the moon's path on the water keeps the moon's gold instead of burning out to white
+  wGlint /= 1.0 + max(wGlint.r, max(wGlint.g, wGlint.b)) * 3.0 * uNight;
   vec3 col = refl * F + wGlint + (1.0 - F) * body;
   float al = 1.0 - (1.0 - F) * T * 0.74;
   // air in the water scatters the daylight back

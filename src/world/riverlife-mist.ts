@@ -124,7 +124,7 @@ export function createMist(ctx: GameContext) {
   mesh.visible = false;
   ctx.scene.add(mesh);
 
-  const MOON = new THREE.Color().setRGB(0.05, 0.066, 0.1);
+  const MOON = new THREE.Color().setRGB(0.075, 0.07, 0.068);
   const SUN = new THREE.Color().setRGB(0.34, 0.24, 0.14);
   const PALE = new THREE.Color();
   let level = -1;
