@@ -1,3 +1,4 @@
+import { currentAt } from "../world/ground/current";
 import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { Body } from "../core/crowd";
@@ -163,6 +164,8 @@ export class Zombie implements Damageable {
   private variantIdx = 0;
   private speedJitter = 1;
   private inWater = false;
+  /** What the river does to it. */
+  private drift = { x: 0, z: 0 };
   /** Metres to wade until the next ring on the water. */
   private wadeT = 0;
   private lunged = false;
@@ -1138,6 +1141,14 @@ export class Zombie implements Damageable {
     this.kbz *= kd;
     p.x += (this.vx + this.kbx) * dt;
     p.z += (this.vz + this.kbz) * dt;
+    if (this.inWater) {
+      // the current pulls at the legs, and carries off whoever crawls
+      const deep = (ctx.terrain.waterAt(p.x, p.z) ?? p.y) - p.y;
+      const pull = Math.min(1, deep / (this.kind === "crawler" ? 0.5 : 1.8));
+      currentAt(p.x, p.z, this.drift);
+      p.x += this.drift.x * pull * 0.8 * dt;
+      p.z += this.drift.z * pull * 0.8 * dt;
+    }
     // never stand inside the player: keep them at arm's length, in view
     if (ctx.player.alive) {
       const px = p.x - P.x;

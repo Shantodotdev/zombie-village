@@ -45,8 +45,8 @@ vec2 fc = vec2(-fd.y, fd.x);
 float u = clamp(abs(vCourse.y) / vCourse.z, 0.0, 1.2);
 float deep = smoothstep(0.0, 0.55, wDepth);
 float riffle = (1.0 - smoothstep(0.16, 0.46, wDepth)) * smoothstep(0.015, 0.1, wDepth) * (1.0 - smoothstep(0.75, 1.0, u));
-// metres per second
-float speed = mix(0.12, 0.85, deep) * (1.0 - 0.45 * u * u) + riffle * 0.5;
+// metres per second; as in ground/current.ts
+float speed = mix(0.2, 1.5, deep) * (1.0 - 0.6 * u * u) + riffle * 0.6;
 
 // stones: a cushion in front, a V of ripples, broken water and foam in the lee
 vec2 wake = vec2(0.0);
@@ -73,7 +73,7 @@ for (int i = 0; i < ${STONES}; i++) {
 speed *= 1.0 - 0.6 * lee;
 
 // two copies of the moving surface; the start is scattered so that they never all jump at once
-const float SPAN = 3.4;
+const float SPAN = 2.4;
 float cyc = uTime / SPAN + texture2D(uNoise, vCourse.xy * vec2(0.013, 0.04)).r * 1.7;
 float t0 = fract(cyc);
 float t1 = fract(cyc + 0.5);
@@ -82,7 +82,7 @@ vec2 p0 = vec2(vCourse.x - speed * SPAN * (t0 - 0.5) + floor(cyc) * 3.71, vCours
 vec2 p1 = vec2(vCourse.x - speed * SPAN * (t1 - 0.5) + floor(cyc + 0.5) * 3.71 + 1.9, vCourse.y);
 
 // smooth tongues and rough lanes drift down between each other
-float drift = vCourse.x - uTime * 0.5;
+float drift = vCourse.x - uTime * 1.0;
 float n0 = texture2D(uNoise, vec2(drift * 0.017, vCourse.y * 0.075)).g;
 float n1 = texture2D(uNoise, vec2(drift * 0.05, vCourse.y * 0.21 + 0.4)).b;
 float lane = smoothstep(0.30, 0.72, n0 * 0.6 + n1 * 0.4);

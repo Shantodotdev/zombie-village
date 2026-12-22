@@ -75,8 +75,8 @@ export const RIVER = {
   ] as [number, number][],
   /** Mean width at the water line, in metres; riverShape.ts varies it along the way. */
   width: 9,
-  /** Mid-stream depth: wading depth, so people, cattle and the dead can all cross slowly. */
-  depth: 0.85,
+  /** Mid-stream depth: over it in the pools a person floats, on the riffles between it is a ford. */
+  depth: 1.35,
 };
 
 /** Timber bridge where the lane crosses the river. Local +z runs along the lane (south). */

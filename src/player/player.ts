@@ -5,6 +5,7 @@ import { PLAYER_SPAWN } from "../world/layout";
 import { cameraKick, playerStatus as st } from "./status";
 import { resumeAudio, sfx } from "./audio";
 import { impact } from "../world/impact";
+import { currentAt } from "../world/ground/current";
 
 const EYE_STAND = 1.65;
 const EYE_CROUCH = 1.05;
@@ -71,6 +72,13 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
   let breathTimer = 0;
   let started = false;
   let now = 0;
+  /** What the water does: its speed here, and how much of that has taken hold of the player. */
+  const flow = { x: 0, z: 0 };
+  const carry = { x: 0, z: 0 };
+  let swimming = false;
+  /** 0 = firm on the ground, 1 = off the feet. */
+  let afloat = 0;
+  let wake = 0;
 
   const forward = new THREE.Vector3(0, 0, -1);
   const tmpP = { x: 0, z: 0 };
@@ -224,6 +232,17 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     const depth = water !== null ? Math.max(0, water - ground) : 0;
     const wading = depth > 0.15 && feetY < water! + 0.05;
     const wadeF = wading ? Math.min(1, depth / 0.9) : 0;
+    /** How deep the player stands in it, and how well the water can pull. */
+    const under = water === null ? 0 : Math.max(0, water - feetY);
+    const g01 = Math.max(0, Math.min(1, (under - 0.22) / 0.75));
+    const grip = swimming ? 1 : g01 * g01 * (3 - 2 * g01) * 0.85;
+    if (under > 0) currentAt(gx, gz, flow);
+    else flow.x = flow.z = 0;
+    // it takes a moment to be swept along, and feet on the ground stop at once
+    const take = Math.min(1, dt * (under > 0.15 ? 1.7 : grounded ? 10 : 0.3));
+    carry.x += (flow.x * grip - carry.x) * take;
+    carry.z += (flow.z * grip - carry.z) * take;
+    afloat += ((swimming ? 1 : 0) - afloat) * Math.min(1, dt * 3);
 
     // ---- stamina / sprint
     const wantSprint =
@@ -232,8 +251,7 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       fwd > 0.1 &&
       !wantCrouch &&
       !exhausted &&
-      stamina > 0 &&
-      depth < 0.5;
+      stamina > 0;
     if (wantSprint) {
       stamina -= STAMINA_DRAIN * dt;
       sprintCooldown = 0.9;
@@ -250,10 +268,12 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
         );
       if (exhausted && stamina > 25) exhausted = false;
     }
-    const sprinting = wantSprint;
+    // in deep water the same effort goes into strong strokes
+    const strokes = wantSprint && depth >= 0.5;
+    const sprinting = wantSprint && !strokes;
 
     // ---- crouch / eye height
-    const eyeTarget = wantCrouch ? EYE_CROUCH : EYE_STAND;
+    const eyeTarget = wantCrouch && !swimming ? EYE_CROUCH : EYE_STAND;
     eye += (eyeTarget - eye) * Math.min(1, dt * 10);
 
     // ---- horizontal velocity
@@ -262,14 +282,16 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       : wantCrouch
         ? PLAYER.crouchSpeed
         : PLAYER.walkSpeed;
-    maxSpeed *= 1 - 0.5 * wadeF;
+    maxSpeed *= (1 - 0.5 * wadeF) * (strokes ? 1.45 : 1);
     const sy = Math.sin(yaw);
     const cy = Math.cos(yaw);
     // forward = (-sin, -cos), right = (cos, -sin)
     const tx = (-sy * fwd + cy * strafe) * maxSpeed * (fwd < 0 ? 0.8 : 1);
     const tz = (-cy * fwd - sy * strafe) * maxSpeed * (fwd < 0 ? 0.8 : 1);
     const hasInput = il > 0.01;
-    const accel = grounded ? (hasInput ? 22 : 14) : 3;
+    // water gives no hold: slow to get going, and a long glide
+    const wet = 1 - 0.78 * Math.min(1, under / 0.9);
+    const accel = grounded ? (hasInput ? 22 : 14) * wet : 3;
     let dx = tx - vel.x;
     let dz = tz - vel.z;
     const dl = Math.hypot(dx, dz);
@@ -283,8 +305,8 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     }
 
     // ---- move + collide
-    tmpP.x = position.x + vel.x * dt;
-    tmpP.z = position.z + vel.z * dt;
+    tmpP.x = position.x + (vel.x + carry.x) * dt;
+    tmpP.z = position.z + (vel.z + carry.z) * dt;
     const ox = tmpP.x;
     const oz = tmpP.z;
     if (ctx.physics?.shove(tmpP, feetY, vel.x, vel.z, MOVER)) {
@@ -295,7 +317,10 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     if (ctx.crowd.block(tmpP, PLAYER.radius, feetY, 1.4)) {
       // slides off at most as fast as it came
       const step = Math.hypot(tmpP.x - position.x, tmpP.z - position.z);
-      const most = Math.max(3 * dt, Math.hypot(vel.x, vel.z) * dt);
+      const most = Math.max(
+        3 * dt,
+        Math.hypot(vel.x + carry.x, vel.z + carry.z) * dt,
+      );
       if (step > most && step < 0.5) {
         tmpP.x = position.x + ((tmpP.x - position.x) / step) * most;
         tmpP.z = position.z + ((tmpP.z - position.z) / step) * most;
@@ -306,8 +331,18 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       // slide: keep the velocity component along the surface
       dx = (tmpP.x - position.x) / Math.max(dt, 1e-4);
       dz = (tmpP.z - position.z) / Math.max(dt, 1e-4);
-      vel.x = dx;
-      vel.z = dz;
+      // held by a pier or a stone, the current has no more of you than gets past it
+      const cc = carry.x * carry.x + carry.z * carry.z;
+      if (cc > 1e-4) {
+        const s = Math.max(
+          0,
+          Math.min(1, ((dx - vel.x) * carry.x + (dz - vel.z) * carry.z) / cc),
+        );
+        carry.x *= s;
+        carry.z *= s;
+      }
+      vel.x = dx - carry.x;
+      vel.z = dz - carry.z;
     }
     position.x = tmpP.x;
     position.z = tmpP.z;
@@ -315,6 +350,15 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
 
     // ---- vertical
     const g2 = floorAt(position.x, position.z);
+    const w2 = waterAt(position.x, position.z);
+    const bed = heightAt(position.x, position.z);
+    const swam = swimming;
+    swimming =
+      w2 !== null &&
+      bed < w2 - MAX_WADE - (swam ? 0 : 0.04) &&
+      feetY < w2 - (swam ? 0.2 : 0.7);
+    if (swimming) swim(dt, time, w2!, bed, swam, playing && k("Space"));
+    else if (swam) velY = Math.min(velY, 0.5);
     if (
       grounded &&
       playing &&
@@ -329,7 +373,9 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       sprintCooldown = Math.max(sprintCooldown, 0.6);
       sfx.jump();
     }
-    if (!grounded) {
+    if (swimming) {
+      // done: the water carries
+    } else if (!grounded) {
       velY -= PLAYER.gravity * dt;
       feetY += velY * dt;
       if (feetY <= g2) {
@@ -342,7 +388,11 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
           sfx.land(Math.min(1, hit / 8));
           const w = waterAt(position.x, position.z);
           if (w !== null)
-            impact.splash(new THREE.Vector3(position.x, w, position.z), 1.1, 1);
+            impact.splash(
+              new THREE.Vector3(position.x, w, position.z),
+              0.6 + hit * 0.12,
+              1,
+            );
           vel.x *= 0.7;
           vel.z *= 0.7;
         }
@@ -374,10 +424,31 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       stepCount = sc;
       if (moving) {
         const vol = sprinting ? 1 : wantCrouch ? 0.25 : 0.55;
-        if (wading) {
+        if (swimming) {
+          // a stroke, not a step
+          impact.ring(position.x, position.z, 0.5);
+          if (stepCount % 2)
+            sfx.splash(strokes ? 0.6 : 0.32, {
+              x: position.x,
+              y: water!,
+              z: position.z,
+            });
+        } else if (wading) {
           const at = new THREE.Vector3(position.x, water!, position.z);
           impact.splash(at, 0.25 + vol * 0.5, vol * 0.9);
         } else sfx.footstep(vol, sprinting);
+      }
+    }
+    // rings where the water breaks on the body
+    if (under > 0.25) {
+      const run = Math.hypot(
+        vel.x + carry.x - flow.x,
+        vel.z + carry.z - flow.z,
+      );
+      wake += dt * Math.min(2.2, run);
+      if (wake > 0.75) {
+        wake = 0;
+        impact.ring(position.x, position.z, 0.22 + 0.2 * Math.min(1, run / 2));
       }
     }
     // noise level for zombies
@@ -423,6 +494,44 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     rawDX = rawDY = 0;
 
     applyCamera(dt, time, strafe, speed, sprinting);
+  }
+
+  /** Off the feet: the water bears the body up, slows a fall and lets it bob. */
+  function swim(
+    dt: number,
+    time: number,
+    level: number,
+    bed: number,
+    already: boolean,
+    kick: boolean,
+  ) {
+    if (!already) {
+      const hit = grounded ? 0 : -velY;
+      if (hit > 1.5) {
+        impact.splash(
+          new THREE.Vector3(position.x, level, position.z),
+          Math.min(1.5, 0.7 + hit * 0.12),
+          1,
+        );
+        landVel -= Math.min(hit, 10) * 0.25;
+      }
+      velY *= 0.6;
+    }
+    grounded = true;
+    const rest =
+      level -
+      MAX_WADE +
+      Math.sin(time * 1.9) * 0.035 +
+      Math.sin(time * 3.1 + 1) * 0.012 +
+      (kick ? 0.22 : 0);
+    velY += ((rest - feetY) * 30 - velY * 5.5) * dt;
+    feetY += velY * dt;
+    // the eyes stay above the water
+    const lowest = Math.max(bed, level - eye + 0.16);
+    if (feetY < lowest) {
+      feetY = lowest;
+      velY = Math.max(0, velY);
+    }
   }
 
   function applyCamera(
@@ -472,6 +581,10 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       (-strafe * Math.min(1, speed / 3) * 0.018 - strafeRoll) *
       Math.min(1, dt * 6);
 
+    // the river turns and rocks whoever it carries
+    const rock =
+      afloat * (Math.sin(time * 1.15) * 0.016 + Math.sin(time * 2.3) * 0.006);
+
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
     cam.position.set(
@@ -482,7 +595,7 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     cam.rotation.set(
       pitch + sx + pitchKick + jolt.x + landOff * 0.12 + bobY * 0.15,
       yaw + sy2 + jolt.y,
-      bobRoll + strafeRoll + sz + rollKick + jolt.z,
+      bobRoll + rock + strafeRoll + sz + rollKick + jolt.z,
     );
     forward.set(0, 0, -1).applyEuler(cam.rotation);
   }

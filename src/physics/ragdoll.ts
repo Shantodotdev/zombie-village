@@ -421,7 +421,7 @@ export class Ragdoll {
   }
 
   /** Falls asleep once it has lain still for a while. */
-  settle(dt: number): void {
+  settle(dt: number, adrift = false): void {
     if (this.asleep || this.gone) return;
     let fastest = 0;
     for (const b of this.bodies) {
@@ -429,7 +429,7 @@ export class Ragdoll {
       fastest = Math.max(fastest, Math.hypot(v.x, v.y, v.z));
     }
     this.still = fastest < 0.12 ? this.still + dt : 0;
-    if (this.still > 0.7 || this.age > 14) {
+    if (this.still > 0.7 || this.age > (adrift ? 45 : 14)) {
       this.asleep = true;
       for (const b of this.bodies) b.sleep();
     }

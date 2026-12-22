@@ -26,6 +26,7 @@ Double-click `play.sh` (or run it in a terminal). It starts the game and opens i
 - The day lasts 3 minutes. Collect arrows, learn the paths, visit Tomas (arrows) and Marta (treats wounds). Each helps once by day and once by night. Owalis, who gathers flowers and tends the lamps, gives you a flower charm once a day; it slowly mends your wounds until dawn.
 - The evening bell sends everyone home. One person always stays out too long: find them, press E, and walk them back.
 - The night lasts 8 minutes. The dead attack homes that have people in them. Pull them away with an arrow, clear the doorstep, then mend the door with E. Once a door breaks, whoever is inside has only seconds.
+- The river carries you off where it is deep. Swim across the current to the bank (Shift for strong strokes), or cross at a shallow place or by the bridge. The dead are swept along too.
 - The fire in the square lights five arrows at a time. Burning zombies set others alight. Water puts them out.
 - The dead burn at dawn. Whoever lives comes out again; whoever died stays dead, and their house stays dark.
 

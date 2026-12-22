@@ -5,6 +5,7 @@ import type { Collider as Flat } from "../core/collision";
 import { PLAY_HALF } from "../world/layout";
 import { sfx } from "../player/audio";
 import { impact } from "../world/impact";
+import { currentAt } from "../world/ground/current";
 import { GROUP } from "./groups";
 import { MOVABLE, movables, type Movable, type MovableSpec } from "./movables";
 import { Ragdoll, type RagdollRig } from "./ragdoll";
@@ -313,15 +314,19 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
         .setCollisionGroups(GROUP.arrow),
       body,
     );
+    sticks.add(body);
     return body;
   }
 
   /* --------------------------------------------------------------- step */
 
   const dolls = new Set<Ragdoll>();
+  /** Arrows that glanced off something. */
+  const sticks = new Set<RAPIER.RigidBody>();
   const eye = ctx.camera.position;
 
-  /** Upward push and drag for whatever is in the pond. */
+  const flow = { x: 0, z: 0 };
+  /** Upward push for whatever is in the water, and the pull of the water that runs past it. */
   function float(
     body: RAPIER.RigidBody,
     half: number,
@@ -337,11 +342,12 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
     const v = body.linvel();
     const a = body.angvel();
     const k = 2.2 * under * dt;
+    currentAt(t.x, t.z, flow);
     body.applyImpulse(
       {
-        x: -v.x * m * k,
+        x: (flow.x - v.x) * m * k,
         y: m * ((9.81 * under * dt) / density) - v.y * m * k * 1.6,
-        z: -v.z * m * k,
+        z: (flow.z - v.z) * m * k,
       },
       true,
     );
@@ -363,6 +369,7 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
         d.muscles(h);
         for (const b of d.bodies) float(b, 0.12, 0.97, h);
       }
+      for (const b of sticks) if (!b.isSleeping()) float(b, 0.02, 0.7, h);
       world.step();
     }
     for (const p of props) {
@@ -405,7 +412,13 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
         sfx.knock((Math.min(1, knock / 5) * 0.8) / (1 + d * 0.12), t);
       }
     }
-    for (const d of dolls) d.settle(dt);
+    for (const d of dolls) {
+      const b = d.bodies[0];
+      const t = b?.translation();
+      // what drifts does not come to rest
+      const w = t ? ctx.terrain.waterAt(t.x, t.z) : null;
+      d.settle(dt, w !== null && t!.y < w + 0.1);
+    }
   }
 
   const physics: Physics = {
@@ -415,6 +428,7 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
     shove,
     looseArrow,
     remove(body) {
+      sticks.delete(body);
       world.removeRigidBody(body);
     },
     ragdoll(rig, scale) {
