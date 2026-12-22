@@ -263,7 +263,7 @@ def strands(im, nm, arm, d, L, seed, person, res):
 
 
 for n, c in PEOPLE.items():
-    if (WHICH == "all" or n in WHICH.split(",")) and os.path.exists(os.path.join(WORK, n + "_maps.npz")):
+    if not c.get("own") and (WHICH == "all" or n in WHICH.split(",")) and os.path.exists(os.path.join(WORK, n + "_maps.npz")):
         d = np.load(os.path.join(WORK, n + "_maps.npz")); s = int(d["seed"])
         if PART != "cloth": paint_skin(n, d, c["look"], s, c)
         if PART != "skin": paint_cloth(n, d, c["look"], s, c)

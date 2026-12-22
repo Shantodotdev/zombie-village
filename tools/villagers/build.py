@@ -449,12 +449,16 @@ def belt(K, parts, waist, rope=False):
 
 def band_over_shoulder(K, tree, waist, x0, x1, a0, a1, width, gid, n=22, lift=0.006, name="strap"):
     """A strip cast onto whatever is worn: from the front waist (a0) over the shoulder to the back (a1)."""
-    cand = K.is_("spine", "clavicle", "pelvis", "upperarm", "neck"); yc = K.H["spine_02"][1]; zc = waist + 0.20; rows = []
+    cand = K.is_("spine", "clavicle", "pelvis", "upperarm", "neck"); yc = K.H["spine_02"][1]; zc = waist + 0.20
+    O, D, r = np.zeros((n, 2, 3)), np.zeros((n, 2, 3)), np.full((n, 2), np.nan)
     for i in range(n):
-        t = i / (n - 1); a = math.radians(a0 + (a1 - a0) * t); x = x0 + (x1 - x0) * float(ss(0.45, 1.0, t)); row = []
-        for dx in (-width / 2, width / 2):
-            d = Vector((0, -math.cos(a), math.sin(a))); o = Vector((x + dx, yc, zc)) + d * 0.75; hit = tree.ray_cast(o, -d); row.append(np.array((hit[0] if hit[0] else Vector((x + dx, yc, zc)) + d * 0.15) + d * lift))
-        rows.append(row)
+        t = i / (n - 1); a = math.radians(a0 + (a1 - a0) * t); x = x0 + (x1 - x0) * float(ss(0.45, 1.0, t))
+        for j, dx in enumerate((-width / 2, width / 2)):
+            D[i, j] = (0, -math.cos(a), math.sin(a)); O[i, j] = (x + dx, yc, zc); hit = tree.ray_cast(Vector(O[i, j] + D[i, j] * 0.75), Vector(-D[i, j]))
+            if hit[0]: r[i, j] = 0.75 - hit[3]
+    for j in (0, 1):                                                          # a ray that fell through the neck opening is no place for a strap
+        med = np.array([np.nanmedian(r[max(0, i - 5):i + 6, j]) for i in range(n)]); ok = ~np.isnan(r[:, j]) & (r[:, j] > med - 0.035); r[:, j] = np.interp(np.arange(n), np.nonzero(ok)[0], r[ok, j]); print("STRAP", name, "bridged", int((~ok).sum()))
+    rows = O + D * (r + lift)[..., None]
     R = np.array(rows); R[1:-1] = (R[:-2] + 2 * R[1:-1] + R[2:]) / 4
     for q in R.reshape(-1, 3):
         loc, nn, _, _ = tree.find_nearest(Vector(q)); d = (Vector(q) - loc).dot(nn)
@@ -882,7 +886,7 @@ def build(name, c):
             if gid != lower or upper not in hi: continue
             T, hd = bvh_of([hi[upper]]), border_dist(hi[upper]); q = co(l); gone = np.zeros(len(q), bool); polys = [list(p.vertices) for p in hi[upper].data.polygons]
             for i, x in enumerate(q):
-                loc, _, k, dist = T.find_nearest(Vector(x)); gone[i] = loc is not None and dist < far and hd[polys[k]].mean() > (0.045 if upper > 100 else 0.020) and (upper != APRON or x[2] < waist - 0.02)
+                loc, _, k, dist = T.find_nearest(Vector(x)); gone[i] = loc is not None and dist < far and hd[polys[k]].mean() > (0.045 if upper > 100 else 0.009 if upper == APRON else 0.020) and (upper != APRON or x[2] < waist - 0.02)
             bm = bmesh.new(); bm.from_mesh(l.data); bm.faces.ensure_lookup_table(); bmesh.ops.delete(bm, geom=[f for f in bm.faces if all(gone[v.index] for v in f.verts)], context="FACES"); bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS"); bm.to_mesh(l.data); bm.free(); l.data.update()
         decimate(l, TRIS.get(gid % 100, 700) if gid < 100 else 620); push_out(l, K.bvh, 0.0034 if gid == BEARD else 0.0016) if gid in (CAP, BEARD) else None; lows.append(l); h.name = f"hi_{gid}"
     # ---- drop what nobody can ever see: skin under clothes, shirt under waistcoat, scalp under hair
@@ -1047,4 +1051,4 @@ def tie(K, tree, z, h, gid):
 
 
 for n, c in PEOPLE.items():
-    if WHICH == "all" or n in WHICH.split(","): build(n, c)
+    if (WHICH == "all" or n in WHICH.split(",")) and not c.get("own"): build(n, c)
