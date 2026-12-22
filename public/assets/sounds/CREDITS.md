@@ -6,7 +6,7 @@ The recordings were published on Freesound under CC0 and taken from FSD50K (Free
 
 They were cut, filtered, levelled, pitched and in part layered, then saved as mono Ogg Vorbis. Synthesised in code, with no file: the heartbeat, the tension bed, leaf hiss, nocking, pickup, holster, menu sounds and all fallbacks.
 
-The river loops (`bed_river1`, `bed_river2`) are not one field recording: thousands of short pieces of the water recordings below, slowed or sped up, laid over shaped noise and small synthesised bubbles on a closed ring, so that the loop has no seam.
+The river loops (`bed_river1`, `bed_river2`) are mostly a real river: two stretches of [Sea and river wave sounds](https://opengameart.org/content/sea-and-river-wave-sounds) (the Vistula) by RandomMind, CC0 1.0, from OpenGameArt. Under it, quieter, lie thousands of short pieces of the water recordings below, shaped noise and small synthesised bubbles. Both are closed into rings, so the loops have no seam.
 
 | Freesound id                              | Title                                                       | Author                    | Licence | Used in                                                                |
 | ----------------------------------------- | ----------------------------------------------------------- | ------------------------- | ------- | ---------------------------------------------------------------------- |
