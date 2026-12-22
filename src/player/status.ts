@@ -29,6 +29,18 @@ export const playerStatus = {
   noise: 0,
 };
 
+/**
+ * Angular speed given to the view by a blow (rad/s); the player's camera springs back from it.
+ * Positive pitch looks up, positive yaw left, positive roll tips the view to the left.
+ */
+export const cameraKick = { pitch: 0, yaw: 0, roll: 0 };
+
+export function kickCamera(pitch: number, yaw: number, roll: number): void {
+  cameraKick.pitch += pitch;
+  cameraKick.yaw += yaw;
+  cameraKick.roll += roll;
+}
+
 export const weaponStatus = {
   weapon: "bow" as "bow" | "knife",
   /** Bow draw progress 0..1. */

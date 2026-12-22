@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { GameContext, System } from "../core/types";
 import { PLAYER } from "../core/config";
 import { PLAYER_SPAWN } from "../world/layout";
-import { playerStatus as st } from "./status";
+import { cameraKick, playerStatus as st } from "./status";
 import { resumeAudio, sfx } from "./audio";
 import { impact } from "../world/impact";
 
@@ -11,7 +11,8 @@ const EYE_CROUCH = 1.05;
 const MOUSE_BASE = 0.0022;
 const STAMINA_DRAIN = 22;
 const STAMINA_REGEN = 15;
-const STEP_LEN = { walk: 0.78, sprint: 1.05, crouch: 0.6 };
+/** Metres per step: about 2.4 steps a second walking, 3.2 running. */
+const STEP_LEN = { walk: 1.35, sprint: 1.9, crouch: 0.95 };
 /** Leaning into loose objects: a barrel gives way slowly, a bucket flies. */
 const MOVER = { mass: 60, radius: PLAYER.radius, height: 1.5 };
 /** Deepest the feet go below a water surface; past this the player floats. */
@@ -60,6 +61,8 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
   let rollKick = 0;
   let rollKickVel = 0;
   let pitchKick = 0;
+  /** Jolt of a blow with the knife: angle and speed per axis. */
+  const jolt = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
   let landOff = 0;
   let landVel = 0;
   let stepCount = 0;
@@ -428,6 +431,21 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
     rollKickVel += (-60 * rollKick - 9 * rollKickVel) * dt;
     rollKick += rollKickVel * dt;
     pitchKick *= Math.max(0, 1 - dt * 7);
+    // jolts from the weapon hand: a stiff, well damped spring
+    jolt.vx += cameraKick.pitch;
+    jolt.vy += cameraKick.yaw;
+    jolt.vz += cameraKick.roll;
+    cameraKick.pitch = cameraKick.yaw = cameraKick.roll = 0;
+    const jn = Math.max(1, Math.ceil(dt / 0.008));
+    const jh = dt / jn;
+    for (let i = 0; i < jn; i++) {
+      jolt.vx += (-190 * jolt.x - 22 * jolt.vx) * jh;
+      jolt.vy += (-190 * jolt.y - 22 * jolt.vy) * jh;
+      jolt.vz += (-190 * jolt.z - 22 * jolt.vz) * jh;
+      jolt.x += jolt.vx * jh;
+      jolt.y += jolt.vy * jh;
+      jolt.z += jolt.vz * jh;
+    }
     trauma = Math.max(0, trauma - dt * 1.5);
     const sh = trauma * trauma;
     const sx = (Math.sin(time * 53) + Math.sin(time * 31.7)) * 0.5 * sh * 0.05;
@@ -453,9 +471,9 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       position.z - sy * bobX,
     );
     cam.rotation.set(
-      pitch + sx + pitchKick + landOff * 0.12 + bobY * 0.15,
-      yaw + sy2,
-      bobRoll + strafeRoll + sz + rollKick,
+      pitch + sx + pitchKick + jolt.x + landOff * 0.12 + bobY * 0.15,
+      yaw + sy2 + jolt.y,
+      bobRoll + strafeRoll + sz + rollKick + jolt.z,
     );
     forward.set(0, 0, -1).applyEuler(cam.rotation);
   }

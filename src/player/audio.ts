@@ -9,6 +9,7 @@ import {
   type Point,
 } from "../audio/engine";
 import { pathMask } from "../world/ground/ground";
+import { deckAt } from "../world/ground/decks";
 
 /**
  * The player's side of the sound: recordings where there are any (see src/audio), and small
@@ -430,12 +431,20 @@ let mooAt = 0;
 export const sfx = {
   /** vol 0..1. The ground is looked up under the listener unless given. */
   footstep(vol: number, sprint: boolean, ground?: Ground) {
-    const g = ground ?? (pathMask(ear.x, ear.z) > 0.45 ? "dirt" : "grass");
+    const g =
+      ground ??
+      (deckAt(ear.x, ear.z) !== null
+        ? "wood"
+        : pathMask(ear.x, ear.z) > 0.45
+          ? "dirt"
+          : "grass");
     foot = -foot;
-    const gain = 0.25 + 0.75 * vol;
-    if (
-      !play(`step_${g}`, { gain, rate: sprint ? 1.08 : 0.98, pan: foot * 0.13 })
-    )
+    const gain = (0.25 + 0.75 * vol) * (0.86 + Math.random() * 0.28);
+    // running has its own, heavier recordings on open ground
+    const own = sprint && (g === "grass" || g === "dirt");
+    const name = own ? (`run_${g}` as const) : (`step_${g}` as const);
+    const rate = sprint && !own ? 0.93 : 1;
+    if (!play(name, { gain, rate, pan: foot * 0.09 }))
       synth.footstep(vol, sprint);
   },
   splash(vol: number, at?: Point) {

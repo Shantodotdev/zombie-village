@@ -20,8 +20,10 @@ const s = (takes: number, gain: number, vary = 0.06, rank = 1): Sound => ({
 
 /** In the order they are loaded: what is needed first comes first. */
 export const BANK = {
-  step_grass: s(6, 0.55, 0.09, 1),
-  step_dirt: s(6, 0.5, 0.08, 1),
+  step_grass: s(8, 0.42, 0.04, 1),
+  step_dirt: s(8, 0.42, 0.04, 1),
+  run_grass: s(8, 0.5, 0.04, 1),
+  run_dirt: s(8, 0.5, 0.04, 1),
   bed_wind1: s(0, 1, 0, 3),
   bed_wind2: s(0, 1, 0, 3),
   bed_birds1: s(0, 1, 0, 3),
