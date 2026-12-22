@@ -157,11 +157,11 @@ export const PEOPLE: Person[] = [
     walk: 1.35,
     run: 3.8,
     day: [
-      at(43.5, -52, [60, -56], "idle2", 26),
+      at(44.5, -53, [60, -56], "pet", 40),
       at(37.4, 0.5, [40, -8], "idle", 14, { tool: "bucket" }),
       at(48.6, -13.5, [58, -18], "work", 20),
     ],
-    far: at(62, -60, [80, -64], "idle2", 60, { where: "with the cows" }),
+    far: at(58, -58, [80, -64], "pet", 60, { where: "with the cows" }),
   },
   {
     id: "bram",

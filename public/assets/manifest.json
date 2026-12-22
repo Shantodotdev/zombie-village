@@ -579,8 +579,8 @@
       "Kick"
     ],
     "bytes": 2664700,
-    "orientation": "Skinned mesh (1 skeleton, 29 joints). Faces +Z, feet on y=0, about 1.45 m tall and 2.75 m nose to tail. Animation clips are in-place loops: use THREE.AnimationMixer. Realistic dairy cow with 2k diffuse/normal/ARM textures (Holstein); textures/cow/diff_b.jpg is a Jersey coat for the same UVs.",
+    "orientation": "Skinned mesh (1 skeleton, 29 joints). Faces +Z, feet on y=0, about 1.45 m tall and 2.75 m nose to tail. Animation clips are in-place loops: use THREE.AnimationMixer. Legs are moved by src/animals/cowRig.ts; seven coats are mixed from textures/cow/.",
     "license": "CC0-1.0",
-    "source": "Mesh and textures: tools/assets/realistic_cow.py (own work). Skeleton and clips: https://poly.pizza/m/26zM1outCr (Quaternius, 'Cow', Animated Animal Pack)"
+    "source": "Mesh and textures: tools/cows/ (own work). Skeleton: https://poly.pizza/m/26zM1outCr (Quaternius, 'Cow', Animated Animal Pack)"
   }
 ]

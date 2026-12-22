@@ -601,6 +601,11 @@ export class Villager implements Prey {
       if (leaving && this.seated <= 0) this.goTo(this.pick());
       return;
     }
+    if (s.act === "pet" && this.tendCow(dt)) {
+      if (this.t > this.stay && !(this.strays && s === this.who.far))
+        this.goTo(this.pick());
+      return;
+    }
     const near = p.distanceTo(player.position) < 4.5;
     const calm = s.act === "idle" || s.act === "idle2";
     if (near && !this.greeted) {
@@ -621,6 +626,41 @@ export class Villager implements Prey {
     if (this.t > this.stay && !(this.strays && s === this.who.far))
       this.goTo(this.pick());
   }
+
+  /** Walk up to the flank of the nearest cow and stroke it. False if none is within reach. */
+  private tendCow(dt: number): boolean {
+    const { herd, nav } = this.w.ctx;
+    const p = this.position;
+    let cow: { position: THREE.Vector3; yaw: number } | null = null;
+    let bd = 18;
+    for (const c of herd ?? []) {
+      const d = c.position.distanceTo(p) - (c === this.cow ? 4 : 0);
+      if (d < bd) {
+        bd = d;
+        cow = c;
+      }
+    }
+    this.cow = cow;
+    if (!cow) return false;
+    // level with the shoulder, on the side one comes from
+    const fx = Math.sin(cow.yaw);
+    const fz = Math.cos(cow.yaw);
+    const side =
+      (p.x - cow.position.x) * fz - (p.z - cow.position.z) * fx > 0 ? 1 : -1;
+    const x = cow.position.x + fx * 0.35 + fz * side * 0.95;
+    const z = cow.position.z + fz * 0.35 - fx * side * 0.95;
+    const gap = Math.hypot(x - p.x, z - p.z);
+    if (gap > (this.cur === "pet" ? 0.7 : 0.3)) {
+      if (!nav?.clear(p.x, p.z, x, z)) return false;
+      this.walk(dt, null, x, z, Math.min(this.who.walk, 0.5 + gap), 0.25);
+      return true;
+    }
+    const to = Math.atan2(cow.position.x - p.x, cow.position.z - p.z);
+    this.yaw = turn(this.yaw, to, dt * 4);
+    this.play("pet");
+    return true;
+  }
+  private cow: { position: THREE.Vector3; yaw: number } | null = null;
 
   /** The axe bites once per swing, the hoe once per stroke. */
   private toolSound(act: Act): void {

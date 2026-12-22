@@ -128,7 +128,8 @@ async function boot() {
   await load("flames", async () => createFlames(ctx));
   const doors = await load("doors", () => createDoors(ctx));
   if (doors) ctx.doors = doors;
-  await load("cows", () => createCows(ctx));
+  const cows = await load("cows", () => createCows(ctx));
+  if (cows) ctx.herd = cows.herd;
   await load("player", () => createPlayer(ctx));
   const weapons = await load("weapons", () => createWeapons(ctx));
   await load("zombies", () => createZombies(ctx));

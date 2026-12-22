@@ -5,6 +5,7 @@ import type { Assets } from "./assets";
 import type { Physics } from "../physics/physics";
 import type { Doors } from "../world/village/doors";
 import type { NavField } from "../zombies/navfield";
+import type { HerdMember } from "../animals/cows";
 import type { Villagers } from "../villagers/villagers";
 
 /** Anything updated every frame. `dt` is seconds since last frame (clamped), `time` is seconds since start. */
@@ -99,6 +100,8 @@ export interface GameContext {
   doors?: Doors;
   /** Walking routes, set by the zombies module. */
   nav?: NavField;
+  /** The cows, for whoever wants to walk up to one. */
+  herd?: HerdMember[];
   /** The people to protect. */
   villagers?: Villagers;
   quality: Quality;

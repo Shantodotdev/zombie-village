@@ -46,7 +46,7 @@ Processed (decimated, re-packed foliage cards, merged, resized) by `tools/assets
 
 ## Quaternius via Poly Pizza (CC0 1.0)
 
-- Cow (Animated Animal Pack): https://poly.pizza/m/26zM1outCr, author Quaternius (https://quaternius.com) -> skeleton and animation clips of `models/cow.glb`; the mesh and `textures/cow/` are own work (CC0), made by `tools/assets/realistic_cow.py`.
+- Cow (Animated Animal Pack): https://poly.pizza/m/26zM1outCr, author Quaternius (https://quaternius.com) -> skeleton and animation clips of `models/cow.glb`; the mesh and `textures/cow/` are own work (CC0), made by `tools/cows/`.
 
 ## Own work (CC0 1.0)
 
