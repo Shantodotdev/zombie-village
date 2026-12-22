@@ -21,7 +21,7 @@ with bpy.data.libraries.load(f"{WORK}/sculpt.blend") as (a, b): b.objects = ["mi
 src = b.objects[0]; bpy.context.collection.objects.link(src)
 for m in list(src.modifiers): src.modifiers.remove(m)
 src.parent = None
-MATS, BONES = poses(f"{WORK}/poses.json"); H = {b.name: np.array(b.head_local) for b in rig.data.bones}
+H = {b.name: np.array(b.head_local) for b in rig.data.bones}; MATS, BONES = poses(f"{WORK}/poses.json", H)
 fb = lambda P, f, s=0, o=3: noise3.fbm(P.astype(np.float32), (f,) * 3, s, o)
 
 # ---------------------------------------------------------------- the pattern: a shell of the trunk
@@ -90,7 +90,9 @@ bk = BVHTree.FromPolygons(co(skin.data).tolist(), [p.vertices[:] for p in skin.d
 noarm = np.array([0. if b.startswith(("upperarm", "lowerarm", "hand", "head", "neck", "calf", "foot", "ball", "index", "middle", "ring", "pinky", "thumb", "Root")) else 1. for b in BONES])
 
 
-parent = {b.name: b.parent.name for b in rig.data.bones if b.parent}; girth = lambda M: full(sk0, skw, M, BONES, H, parent)
+KEY = {}
+for k in ("spider", "bridge"): a = np.zeros(len(sk0) * 3, np.float32); skin.data.shape_keys.key_blocks[k].data.foreach_get("co", a); KEY[k] = a.reshape(-1, 3).astype(float)
+stand = lambda name: pose(KEY[name], skw, MATS[name + "Idle@0"])                       # her body in that pose, joints and all (joints.py)
 
 
 def near_weights(Q, S):
@@ -98,7 +100,7 @@ def near_weights(Q, S):
     t = BVHTree.FromPolygons(S.tolist(), skf); W = np.zeros((len(Q), len(BONES)), np.float32); D = np.zeros(len(Q))
     w2 = skw.copy()
     for s in "lr":                                                                    # the shoulder strap goes with the collar bone, the knee with the thigh
-        w2[:, BONES.index("clavicle_" + s)] += w2[:, BONES.index("upperarm_" + s)]; w2[:, BONES.index("thigh_" + s)] += w2[:, BONES.index("calf_" + s)]
+        w2[:, BONES.index("clavicle_" + s)] += sum(w2[:, BONES.index(f"upperarm_{r}{s}")] for r in ("", "root0_", "root1_")); w2[:, BONES.index("thigh_" + s)] += w2[:, BONES.index("calf_" + s)]
     w2 *= noarm; w2 /= np.maximum(w2.sum(1, keepdims=True), 1e-6)
     for i, q in enumerate(Q.tolist()):
         _, _, f, d = t.find_nearest(q); W[i] = w2[list(skf[f])].mean(0); D[i] = d
@@ -158,7 +160,7 @@ for name, pz in (("spider", "spiderIdle@0"), ("bridge", "bridgeIdle@0")):
     s.quality = 9; s.mass = .22; s.tension_stiffness = 16; s.compression_stiffness = 12; s.shear_stiffness = 4; s.bending_stiffness = .12; s.air_damping = 1.5; s.tension_damping = 8; s.compression_damping = 8; s.shear_damping = 5; s.vertex_group_mass = "pin"; s.pin_stiffness = .8; s.shrink_min = -.07
     m.collision_settings.distance_min = .004; m.collision_settings.collision_quality = 5; m.collision_settings.use_self_collision = False; m.point_cache.frame_start = F0; m.point_cache.frame_end = F2
     for f in range(F0, F2 + 1): sc.frame_set(f)
-    dg = bpy.context.evaluated_depsgraph_get(); q = np.empty(n * 3); sim.evaluated_get(dg).data.vertices.foreach_get("co", q); Q = q.reshape(-1, 3); S = girth(MATS[pz])
+    dg = bpy.context.evaluated_depsgraph_get(); q = np.empty(n * 3); sim.evaluated_get(dg).data.vertices.foreach_get("co", q); Q = q.reshape(-1, 3); S = stand(name)
     ev = col.evaluated_get(dg); cq = np.empty(len(ev.data.vertices) * 3); ev.data.vertices.foreach_get("co", cq); print(name, "rig agrees with the game to", round(float(np.abs(cq.reshape(-1, 3) - pose(sk0, skw, MATS[pz])[skk]).max()), 4), "time", round(time.time() - t0))
     # out of the skin where the simulation left a point inside
     t = BVHTree.FromPolygons(S.tolist(), skf); inside = 0
@@ -196,16 +198,13 @@ for name, (Q, W) in result.items():
         gown.hide_render = False; gown.select_set(True); bake("EMIT", "border", 1, use_selected_to_active=True, cage_extrusion=.012, max_ray_distance=.03); hn.links.new(hn.nodes["Principled BSDF"].outputs[0], hn.nodes["Material Output"].inputs[0])
     Ql, Wl = take(Q), take(W); hi = gown; set_co(hi.data, Q); set_co(lo.data, Ql); hi.hide_render = lo.hide_render = False; select_only(lo); hi.select_set(True)
     bake("NORMAL", "normal_" + name, 1, use_selected_to_active=True, cage_extrusion=.012, max_ray_distance=.03)
-    body = bpy.data.objects.new("b", skin.data.copy()); bpy.context.collection.objects.link(body); body.modifiers.clear(); set_co(body.data, girth(MATS["spiderIdle@0" if name == "spider" else "bridgeIdle@0"])); body.hide_render = True
+    body = bpy.data.objects.new("b", skin.data.copy()); bpy.context.collection.objects.link(body); body.modifiers.clear(); body.shape_key_clear(); set_co(body.data, stand(name)); body.hide_render = True
     bake("AO", "ao_" + name, 32, 1, use_selected_to_active=True, cage_extrusion=.012, max_ray_distance=.03)
     M_ = MATS["spiderIdle@0" if name == "spider" else "bridgeIdle@0"]; set_weights(lo, BONES, Wl); Wl = weights(lo, BONES); R = unpose(Ql, Wl, M_); err = np.linalg.norm(pose(R, Wl, M_) - Ql, axis=1).max(); print(name, "back at rest", R.min(0).round(2), R.max(0).round(2), "error", err)
     set_co(lo.data, L); lo.shape_key_add(name="Basis"); k = lo.shape_key_add(name="hang"); k.data.foreach_set("co", R.astype(np.float32).ravel()); k.value = 0
     lo.modifiers.new("Armature", "ARMATURE").object = rig; hi.hide_render = lo.hide_render = True; out.append(lo); bpy.data.objects.remove(body)
 np.savez(f"{WORK}/cloth_maps.npz", **maps)
 rig.animation_data_clear(); sc.frame_set(1)
-skin.shape_key_add(name="Basis")                                                     # shoulders and hips keep their girth in each pose
-for name in ("spider", "bridge"):
-    M_ = MATS[name + "Idle@0"]; R = unpose(girth(M_), skw, M_); d = np.linalg.norm(R - sk0, axis=1); print("skin", name, "corrected by", d.max().round(3)); R = sk0 + (R - sk0) * np.minimum(1, .09 / np.maximum(d, 1e-9))[:, None]; k = skin.shape_key_add(name=name); k.data.foreach_set("co", R.astype(np.float32).ravel()); k.value = 0
 for b in rig.pose.bones: b.matrix_basis = Matrix()
 for o in list(bpy.data.objects):
     if o not in out and o not in (rig, skin): bpy.data.objects.remove(o)

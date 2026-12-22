@@ -50,6 +50,95 @@ const underSky =
       );
   };
 
+const HALF = new THREE.Quaternion();
+const TURN = new THREE.Quaternion();
+
+/**
+ * A bone between a limb and the one above it, that keeps itself in place: it swings with the limb,
+ * but turns about its length only by a share of the limb's turn. She has her thighs or upper arms
+ * turned back to front, and without these the skin is wrung to a stalk at the joint. The names and
+ * shares are those of ROOTS in tools/possessed/common.py.
+ */
+class LimbRoot extends THREE.Bone {
+  share = 0;
+  /** The limb's rest rotation, and this bone's own. */
+  readonly limb0 = new THREE.Quaternion();
+  readonly own0 = new THREE.Quaternion();
+  /** The way the limb points at rest, in the space of the bone above. */
+  readonly along = new THREE.Vector3();
+  private limb: THREE.Object3D | null = null;
+
+  /** Of `thigh_root1_l`: `thigh_l`. */
+  private get limbName(): string {
+    return this.name.replace(/_root\d/, "");
+  }
+
+  /** Take the place of a plain bone of the file; the skeleton must be at rest. */
+  static replace(old: THREE.Object3D): LimbRoot | null {
+    const up = old.parent;
+    const b = new LimbRoot();
+    b.name = old.name;
+    const limb = up?.children.find((c) => c.name === b.limbName);
+    const next = limb?.children.find((c) => /^(calf|lowerarm)_/.test(c.name));
+    if (!up || !limb || !next) return null;
+    b.position.copy(old.position);
+    b.quaternion.copy(old.quaternion);
+    b.share = old.name.includes("_root1") ? 0.5 : 0;
+    b.limb0.copy(limb.quaternion);
+    b.own0.copy(old.quaternion);
+    b.along.copy(next.position).applyQuaternion(limb.quaternion).normalize();
+    up.add(b);
+    old.removeFromParent();
+    return b;
+  }
+
+  override copy(source: this, recursive?: boolean): this {
+    super.copy(source, recursive);
+    this.share = source.share;
+    this.limb0.copy(source.limb0);
+    this.own0.copy(source.own0);
+    this.along.copy(source.along);
+    this.limb = null;
+    return this;
+  }
+
+  override updateMatrix(): void {
+    if (this.limb?.parent !== this.parent)
+      this.limb =
+        this.parent?.children.find((c) => c.name === this.limbName) ?? null;
+    if (this.limb) {
+      // the limb's movement from rest: first the turn about its length, then the swing
+      TURN.copy(this.limb.quaternion).multiply(HALF.copy(this.limb0).invert());
+      let a = 2 * Math.atan2(this.along.dot(TURN), TURN.w);
+      if (a > Math.PI) a -= 2 * Math.PI;
+      else if (a < -Math.PI) a += 2 * Math.PI;
+      // more than a quarter and a bit: always the same way round, outwards
+      const way = this.name.endsWith("_l") ? -1 : 1;
+      if (Math.abs(a) > 1.7 && Math.sign(a) !== way) a += way * 2 * Math.PI;
+      HALF.setFromAxisAngle(this.along, -(1 - this.share) * a);
+      this.quaternion.copy(TURN).multiply(HALF).multiply(this.own0);
+    }
+    super.updateMatrix();
+  }
+}
+
+/** Put those bones into the skeleton that came with the file. */
+function driveRoots(scene: THREE.Object3D): void {
+  const plain: THREE.Object3D[] = [];
+  scene.traverse((o) => {
+    if (/_root\d_[lr]$/.test(o.name) && !(o instanceof LimbRoot)) plain.push(o);
+  });
+  for (const old of plain) {
+    const b = LimbRoot.replace(old);
+    if (!b) continue;
+    scene.traverse((o) => {
+      const bones = (o as THREE.SkinnedMesh).skeleton?.bones;
+      const i = bones?.indexOf(old as THREE.Bone) ?? -1;
+      if (i >= 0) bones![i] = b;
+    });
+  }
+}
+
 /** The same shape with only the morph target of this pose, or none. */
 function only(g: THREE.BufferGeometry, target: number): THREE.BufferGeometry {
   const c = new THREE.BufferGeometry();
@@ -90,6 +179,7 @@ export async function possessed(
       t.anisotropy = 8;
       t.needsUpdate = true;
     }
+    driveRoots(gl.scene);
     const clips: Partial<Record<ClipKey, THREE.AnimationClip>> = weirdClips(
       gl.scene,
     );

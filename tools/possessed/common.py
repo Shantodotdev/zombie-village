@@ -128,11 +128,48 @@ def clay(ob, col=(.55, .5, .47), rough=.55):
 YUP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]])          # blender -> glTF
 
 
-def poses(path):
-    """name -> matrices (bones x 4 x 4) in Blender's axes, and the names of the bones."""
+NEXT = {"thigh": "calf", "upperarm": "lowerarm"}
+LIMBS = [k + s for k in ("thigh_", "upperarm_") for s in "lr"]
+ABOVE = {"thigh_l": "pelvis", "thigh_r": "pelvis", "upperarm_l": "clavicle_l", "upperarm_r": "clavicle_r"}
+# Bones between a limb and the one above it: they swing with the limb, but turn about its length only by this share of its turn
+# (in the game: LimbRoot in src/zombies/possessed.ts).
+ROOTS = [(b.replace("_", f"_root{i}_"), b, f) for b in LIMBS for i, f in ((0, 0.0), (1, 0.5))]
+
+
+def quat(r):
+    from mathutils import Matrix
+    m = Matrix(np.asarray(r).tolist()).to_quaternion(); return np.array([m.w, m.x, m.y, m.z])
+
+
+def axis_turn(d, a):
+    c, s, k = np.cos(a), np.sin(a), 1 - np.cos(a); x, y, z = d; return np.array([[c + x * x * k, x * y * k - z * s, x * z * k + y * s], [y * x * k + z * s, c + y * y * k, y * z * k - x * s], [z * x * k - y * s, z * y * k + x * s, c + z * z * k]])
+
+
+def along(H, b):
+    d = H[NEXT[b[:-2]] + b[-2:]] - H[b]; return d / np.linalg.norm(d)
+
+
+def wring(M, bones, H, b):
+    """How far a limb is turned about its own length against the bone above it (radians); far turns always go the same way round."""
+    q = quat(M[bones.index(ABOVE[b])][:3, :3].T @ M[bones.index(b)][:3, :3]); a = 2 * np.arctan2(q[1:] @ along(H, b), q[0]); a = (a + np.pi) % (2 * np.pi) - np.pi; way = -1 if b.endswith("l") else 1
+    return a + way * 2 * np.pi if abs(a) > 1.7 and np.sign(a) != way else a
+
+
+def with_roots(M, bones, H):
+    """The matrices of a pose with those of the bones in ROOTS behind them."""
+    out = list(M)
+    for _, b, f in ROOTS:
+        m = M[bones.index(b)]; R = np.eye(4); R[:3, :3] = axis_turn(along(H, b), -(1 - f) * wring(M, bones, H, b)); R[:3, 3] = H[b] - R[:3, :3] @ H[b]; out.append(m @ R)
+    return np.array(out)
+
+
+def poses(path, H=None):
+    """name -> matrices (bones x 4 x 4) in Blender's axes, and the names of the bones; with the places of the joints: ROOTS too."""
     import json
-    d = json.load(open(path)); inv = np.linalg.inv(YUP)
-    return {k: np.array([inv @ np.array(m).reshape(4, 4) @ YUP for m in v]) for k, v in d["poses"].items()}, d["bones"]
+    d = json.load(open(path)); inv = np.linalg.inv(YUP); P = {k: np.array([inv @ np.array(m).reshape(4, 4) @ YUP for m in v]) for k, v in d["poses"].items()}; b = d["bones"]
+    b = [x for x in b if "_root" not in x]
+    if H is None: return P, b
+    return {k: with_roots(m, b, H) for k, m in P.items()}, b + [r[0] for r in ROOTS]
 
 
 def blend(W, M):
@@ -143,20 +180,6 @@ def blend(W, M):
 
 def pose(P, W, M):
     A = blend(W, M); return np.einsum("vij,vj->vi", A[:, :3, :3], P) + A[:, :3, 3]
-
-
-def full(P, W, M, bones, heads, parent, k=.85):
-    """The pose as `pose` gives it, but joints keep their girth: what the blend of two bones has drawn in towards the joint
-    is set back to its distance from it."""
-    Q = pose(P, W, M); W = W / np.maximum(W.sum(1, keepdims=True), 1e-9)
-    for i, b in enumerate(bones):
-        j = bones.index(parent[b]) if parent.get(b) in bones else -1
-        if j < 0 or not b.startswith(("upperarm", "lowerarm", "thigh", "calf", "neck", "head", "spine")): continue
-        s = W[:, i] * W[:, j] * 4 * ss(.5, .9, W[:, i] + W[:, j]); m = s > .02
-        if not m.any(): continue
-        J = np.array(heads[b]); Jp = M[i][:3, :3] @ J + M[i][:3, 3]; d0 = np.linalg.norm(P[m] - J, axis=1); v = Q[m] - Jp; d1 = np.maximum(np.linalg.norm(v, axis=1), 1e-4)
-        Q[m] = Jp + v * (1 + (np.clip(d0 / d1, 1, 2.2) - 1) * np.minimum(s[m] * 1.6, 1) * k)[:, None]
-    return Q
 
 
 def unpose(Q, W, M):

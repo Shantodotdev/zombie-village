@@ -14,7 +14,7 @@ from strands import COL
 WORK = args()[0]; bpy.ops.wm.open_mainfile(filepath=f"{WORK}/gown.blend"); skin, rig = bpy.data.objects["skin"], bpy.data.objects["Armature"]
 with bpy.data.libraries.load(f"{WORK}/sculpt.blend") as (a, b): b.objects = ["mid"]
 mid = b.objects[0]; MP, MN = co(mid.data), normals(mid.data); sc = weights(mid, ["scalp"])[:, 0] > .55
-MATS, BONES = poses(f"{WORK}/poses.json"); HEAD = BONES.index("head"); P0, W0 = co(skin.data), weights(skin, BONES); F = [p.vertices[:] for p in skin.data.polygons]; UVN = skin.data.uv_layers[0].name
+MATS, BONES = poses(f"{WORK}/poses.json", {b.name: np.array(b.head_local) for b in rig.data.bones}); HEAD = BONES.index("head"); P0, W0 = co(skin.data), weights(skin, BONES); F = [p.vertices[:] for p in skin.data.polygons]; UVN = skin.data.uv_layers[0].name
 PART = .010
 unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 

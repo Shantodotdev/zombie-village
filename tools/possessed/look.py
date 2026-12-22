@@ -9,7 +9,7 @@ from common import *
 src, WORK, TEX, PRE, POSE, SHOTS = args()[:6]; WHEN = args()[6] if len(args()) > 6 else "night"; SAM = int(args()[7]) if len(args()) > 7 else 24
 bpy.ops.wm.open_mainfile(filepath=src); rig = bpy.data.objects["Armature"]
 over = POSE.startswith("bridge"); M = bones = None
-if POSE != "rest": A, bones = poses(f"{WORK}/poses.json"); M = A[POSE]
+if POSE != "rest": A, bones = poses(f"{WORK}/poses.json", {b.name: np.array(b.head_local) for b in rig.data.bones}); M = A[POSE]
 
 
 def dress(ob, key, cut, folds=None):
@@ -35,7 +35,7 @@ for ob in list(bpy.data.objects):
     n = ob.name
     if not n.startswith(("skin", "cloth", "hair")) or (n.endswith("bridge") and not over) or (n.endswith("spider") and over): bpy.data.objects.remove(ob); continue
     if ob.data.shape_keys:
-        k = ob.data.shape_keys.key_blocks; k = k["hang"] if "hang" in k else k["bridge" if over else "spider" if M is not None else "Basis"]; a = np.zeros(len(ob.data.vertices) * 3, np.float32); k.data.foreach_get("co", a); ob.shape_key_clear(); set_co(ob.data, a.reshape(-1, 3))
+        k = ob.data.shape_keys.key_blocks; k = k["hang"] if "hang" in k else k["Basis" if M is None else "bridge" if over else "spider"]; a = np.zeros(len(ob.data.vertices) * 3, np.float32); k.data.foreach_get("co", a); ob.shape_key_clear(); set_co(ob.data, a.reshape(-1, 3))
     dress(ob, {"s": "skin", "c": "cloth", "h": "hair"}[n[0]], {"s": 0, "c": .5, "h": .35}[n[0]], "cloth_" + ("bridge" if over else "spider") if n[0] == "c" else None)
     for m in list(ob.modifiers): ob.modifiers.remove(m)
     if M is not None: set_co(ob.data, pose(co(ob.data), weights(ob, bones), M))

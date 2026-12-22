@@ -10,7 +10,7 @@ import bmesh, time
 import parts as K
 from mathutils.bvhtree import BVHTree
 
-A = args(); WORK = A[0]; RES = int(A[1]) if len(A) > 1 else 2048; TRIS = 19000
+A = args(); WORK = A[0]; RES = int(A[1]) if len(A) > 1 else 2048; TRIS = 21000
 bpy.ops.wm.open_mainfile(filepath=f"{WORK}/sculpt.blend")
 body, mid, hi, rig = bpy.data.objects["body"], bpy.data.objects["mid"], bpy.data.objects["high"], bpy.data.objects["Armature"]
 H = {b.name: np.array(b.head_local) for b in rig.data.bones}; Tl = {b.name: np.array(b.tail_local) for b in rig.data.bones}; BONES = [b.name for b in rig.data.bones]
@@ -98,10 +98,10 @@ dens = np.where(np.isin(dom, ["head"]), .005, .93); dens[cav > .5] = .9; hand = 
 dens[(P[:, 2] > 1.585)] = .9; dens[np.isin(dom, ["neck_01", "clavicle_l", "clavicle_r"])] = .6; dens[(P[:, 2] < 1.25) & (P[:, 2] > .85) & (P[:, 1] < -.02) & (np.abs(P[:, 0]) < .14)] = 1; dens[N0:] = .8
 dens[(P[:, 1] > .0) & (P[:, 2] > .9) & (P[:, 2] < 1.4) & (np.abs(P[:, 0]) < .15)] = .6
 tris = lambda o: sum(len(p.vertices) - 2 for p in o.data.polygons)
-# shoulders and hips are bent as far as they go: spread the bones' pull there
-E_ = edges(me); joint = np.zeros(n)
-for b_, r_ in (("upperarm_l", .10), ("upperarm_r", .10), ("thigh_l", .12), ("thigh_r", .12)): joint = np.maximum(joint, np.exp(-(np.linalg.norm(P - H[b_], axis=1) / r_) ** 2))
-joint = np.clip(joint * 1.6, 0, 1) * (np.arange(n) < N0); Ws = smooth(E_, n, Wb, 30, .6); set_weights(body, BONES, Wb + (Ws - Wb) * joint[:, None]); g = body.vertex_groups.new(name="dec")
+for b_, c_ in (("thigh", "calf"), ("upperarm", "lowerarm")):                            # these are turned about their length (joints.py): rings enough to follow
+    for s_ in "lr":
+        a_ = H[f"{b_}_{s_}"]; d_ = H[f"{c_}_{s_}"] - a_; t_ = (P - a_) @ d_ / (d_ @ d_); m_ = (dom == f"{b_}_{s_}") | (np.linalg.norm(P - a_, axis=1) < (.13 if b_ == "thigh" else .09)); dens[m_ & (np.arange(n) < N0)] = .80
+g = body.vertex_groups.new(name="dec")
 for w in np.unique(dens): g.add(np.nonzero(dens == w)[0].tolist(), float(w), "REPLACE")
 modifier(body, "DECIMATE", ratio=TRIS / tris(body), use_collapse_triangulate=True, vertex_group="dec", vertex_group_factor=2.0)
 Q = co(body.data); hd = Q[:, 2] > 1.40; print("LOW", tris(body), "points", len(Q), "in the head", hd.sum(), "bits", tris(bits)); body.vertex_groups.remove(body.vertex_groups["dec"])

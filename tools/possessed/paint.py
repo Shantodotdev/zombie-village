@@ -14,6 +14,7 @@ z = np.load(f"{WORK}/skin_maps.npz"); RES = z["pos"].shape[0]; on = (np.abs(z["p
 f32 = lambda k: z[k].astype(np.float32).reshape(RES * RES, -1)[on]
 P = f32("pos"); N = f32("nrm"); K = f32("kind"); kind = np.rint(K[:, 0]).astype(int); tone = K[:, 1]
 skinpx = baked.ravel()[on]; ao = np.where(skinpx, f32("ao")[:, 0], f32("ao_low")[:, 0]); aolow = f32("ao_low")[:, 0]
+root_ = sum(np.exp(-(np.linalg.norm(P - h, axis=1) / .13) ** 2) for b, h in zip(z["bones"], z["heads"]) if str(b).startswith("thigh")); ao = ao + (1 - ao) * np.clip(root_, 0, 1) * .65          # the groin is wide open in the way she stands
 bone, hollow, _ = f32("m1").T; tear, knuckle, socket = f32("m2").T; cav, lips, scalp = f32("m3").T
 HB = {str(b): h for b, h in zip(z["bones"], z["heads"])}; mouth, half, tall = z["mouth"], float(z["half"]), float(z["tall"])
 X, Y, Zz = P.T; ax = np.abs(X); n = len(P)
@@ -104,8 +105,8 @@ lay((122, 70, 74), rim_ * .65); lay((54, 12, 13), sore * .92); lay((18, 5, 6), s
 sc_ = np.concatenate([(P - [0, -.02, 1.60]) / np.maximum(np.linalg.norm(P - [0, -.02, 1.60], axis=1, keepdims=True), .01)], 1).astype(np.float32)
 roots = ss(.20, .70, scalp + (fbm(sc_ * c3(1, 1, .15), 26, 95, 3) - .5) * .9 + (F(60, 96, 2) - .5) * .3); lay((17, 14, 16), roots * .93); H += roots * (fbm(sc_ * c3(1, 1, .1), 60, 97, 2) - .5) * .0008       # hair begins here
 # under the gown: rags wound about chest and hips
-rag = np.maximum(ss(1.120, 1.128, Zz + (g - .5) * .012) * ss(1.243, 1.236, Zz + (g - .5) * .012) * ss(.045, .02, Y) * (ax < .16) * (arm <= 0), ss(.780, .790, Zz + (g - .5) * .015) * ss(.965, .957, Zz + (g - .5) * .015) * (ax < .19))
-wv = (.5 + .5 * np.sin((Zz + X * .22) * 5200)) * .5 + (.5 + .5 * np.sin((X + Y) * 5200)) * .5; turn = ((Zz + X * .22 + .01 * np.sin(X * 20)) / .034) % 1; lay(mix(np.broadcast_to(c3(128, 118, 98), (n, 3)), c3(62, 48, 38), ss(.35, .65, F(16, 98, 4))) * (.72 + .28 * wv)[:, None] * (.45 + .55 * ss(.0, .16, turn))[:, None], rag); H = np.where(rag > .5, wv * .00025 + turn * .0016, H); R = np.where(rag > .5, .92, R)
+rag = np.maximum(ss(1.120, 1.128, Zz + (g - .5) * .012) * ss(1.243, 1.236, Zz + (g - .5) * .012) * ss(.045, .02, Y) * (ax < .16) * (arm <= 0), ss(.775, .800, Zz + (F(26, 88, 4) - .5) * .11 + .25 * np.maximum(ax - .10, 0)) * ss(.965, .957, Zz + (g - .5) * .015) * (ax < .19))
+wv = (.5 + .5 * np.sin((Zz + X * .22) * 5200)) * .5 + (.5 + .5 * np.sin((X + Y) * 5200)) * .5; turn = ((Zz + X * .22 + .01 * np.sin(X * 20)) / .034) % 1; lay(mix(np.broadcast_to(c3(128, 118, 98), (n, 3)), c3(62, 48, 38), ss(.35, .65, F(16, 98, 4))) * (.72 + .28 * wv)[:, None] * (.62 + .38 * ss(.0, .16, turn))[:, None], rag); H = np.where(rag > .5, wv * .00025 + turn * .0016, H); R = np.where(rag > .5, .92, R)
 
 # ---------------------------------------------------------------- the inside of the mouth, teeth, eyes, nails
 deep = ss(-.13, -.07, Y); ridge = .5 + .5 * np.sin(Y * 1500 + 5 * vn(P, 160, 105) + 60 * X * X / .001 * .02); mc = mix(np.broadcast_to(c3(124, 44, 46), (n, 3)), c3(38, 11, 14), deep ** .8) * (.55 + .55 * b + .35 * ridge * ss(1.480, 1.492, Zz))[:, None]; H += np.where((cav > .5) & (kind == 0), ridge * .0004 * ss(1.480, 1.492, Zz), 0); k = ss(.35, .65, cav) * (kind == 0); C = mix(C, mc, k); R = np.where(k > .5, .30, R)

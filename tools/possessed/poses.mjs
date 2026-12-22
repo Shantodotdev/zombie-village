@@ -29,7 +29,9 @@ const poses = {};
 for (const [name, clip] of Object.entries(clips)) {
   mixer.stopAllAction();
   mixer.clipAction(clip).play();
-  for (const at of [0, 0.25, 0.4, 0.5, 0.75]) {
+  for (const at of [
+    0, 0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9,
+  ]) {
     mixer.setTime(at * clip.duration);
     root.updateMatrixWorld(true);
     poses[`${name}@${at}`] = joints.map((o, i) =>
