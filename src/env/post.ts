@@ -12,6 +12,7 @@ const GradeShader = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     uNight: { value: 0 },
+    uHorror: { value: 0 },
     uGold: { value: 0 },
     uVignette: { value: 0.25 },
     uGrain: { value: 0 },
@@ -26,6 +27,7 @@ const GradeShader = {
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform float uNight;
+    uniform float uHorror;
     uniform float uGold;
     uniform float uVignette;
     uniform float uGrain;
@@ -43,12 +45,18 @@ const GradeShader = {
       vec3 c = tex.rgb;
       float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
       // saturation: slightly rich by day, drained at night
-      c = mix( vec3( l ), c, mix( 1.1, 0.78, uNight ) );
+      // a bad night drains everything but the reds
+      float red = smoothstep( 0.68, 0.88, ( c.r - max( c.g, c.b ) ) / max( c.r, 1e-4 ) );
+      float sat = mix( 1.1, 0.78, uNight );
+      sat = mix( sat, mix( 0.52, 1.0, red ), uHorror );
+      c = mix( vec3( l ), c, sat );
       // gentle filmic contrast around middle grey (cuts the flat, hazy look)
       c = 0.18 * pow( max( c, 0.0 ) / 0.18, vec3( mix( 1.12, 1.04, uNight ) ) );
       // warm day / golden hour grade, teal-blue night grade
       vec3 dayTint = mix( vec3( 1.05, 1.0, 0.91 ), vec3( 1.1, 0.98, 0.84 ), uGold );
-      vec3 nightTint = vec3( 0.88, 0.97, 1.1 );
+      // ... then goes from moonlit blue to rust in the dark and a sick yellow in the light
+      vec3 sick = mix( vec3( 1.17, 0.96, 0.92 ), vec3( 1.02, 1.03, 0.82 ), smoothstep( 0.01, 0.16, l ) );
+      vec3 nightTint = mix( vec3( 0.88, 0.97, 1.1 ), sick, uHorror );
       c *= mix( dayTint, nightTint, uNight );
       // golden hour: cool the shadows, warm the lit side
       float sl = smoothstep( 0.02, 0.45, l );

@@ -28,11 +28,14 @@ const GLINT_FROM = 4.5;
 /** The rag of a fire arrow sits this far behind the tip. */
 const RAG = 0.1;
 
+/** A body, or a part of one, with an arrow in it. */
+type Holder = Pick<Damageable, "alive" | "root">;
+
 interface ArrowInst extends ArrowLook {
   vel: THREE.Vector3;
   flying: boolean;
   pickable: boolean;
-  stuckTo: Damageable | null;
+  stuckTo: Holder | null;
   life: number;
   /** Tumbling after a glancing hit. */
   body: RAPIER.RigidBody | null;
@@ -601,7 +604,7 @@ export function createArrows(
         a.fire.left = 0;
         d.ignite?.();
       }
-      d.takeHit(dmg, hit.point.clone(), dirCopy, !!hit.head);
+      d.takeHit(dmg, hit.point.clone(), dirCopy, !!hit.head, "arrow");
       sfx.impact("flesh", volumeAt(hit.point), hit.point);
       return;
     }
@@ -658,11 +661,17 @@ export function createArrows(
 
   /** An arrow in a body: it moves with the limb; the fallen can be searched. */
   function followBody(a: ArrowInst) {
+    // the limb came off, or the body was laid to rest: something else holds the arrow now
+    const { rests } = a.node.userData as { rests?: Holder };
+    if (rests) {
+      a.stuckTo = rests;
+      delete a.node.userData.rests;
+    }
     const d = a.stuckTo!;
-    if (d.alive && ctx.damageables.has(d)) return;
+    if (d.alive) return;
     const r = d.root;
     const sunk = r.position.y < heightAt(r.position.x, r.position.z) - 0.04;
-    if (!r.visible || !r.parent || sunk) drop(a);
+    if (!r.parent || sunk) drop(a);
     else a.pickable = true;
   }
 

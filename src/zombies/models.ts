@@ -5,6 +5,7 @@ import { clone as SkeletonUtilsClone } from "three/examples/jsm/utils/SkeletonUt
 import { grimeMaterial, TINTS } from "./materials";
 import { TUNE } from "./tuning";
 import { buildRagdollRig, type RagdollRig } from "../physics/ragdoll";
+import { Anatomy } from "./anatomy";
 
 export type ClipKey =
   | "idle"
@@ -45,6 +46,8 @@ export interface Template {
   boundRadius: number;
   /** Null when the skeleton has no ragdoll (old characters): death clips are used. */
   ragdoll: RagdollRig | null;
+  /** How it comes apart; null when the skeleton is not known. */
+  anatomy: Anatomy | null;
   height: number;
   /** "mixamo" or "cc0" - informational. */
   origin: string;
@@ -151,6 +154,7 @@ function buildTemplate(
   const height = box.max.y - box.min.y;
 
   const ragdoll = buildRagdollRig(source);
+  const anatomy = ragdoll && new Anatomy(source);
   const find = makeBoneFinder(source);
   const head = find("head");
   const hips = find("hips");
@@ -282,6 +286,7 @@ function buildTemplate(
     boundCenter,
     boundRadius,
     ragdoll,
+    anatomy: anatomy?.ok ? anatomy : null,
     height,
     origin,
   };

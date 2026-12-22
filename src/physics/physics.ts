@@ -48,6 +48,15 @@ export interface Physics extends System {
     vel: THREE.Vector3,
     spin: THREE.Vector3,
   ): RAPIER.RigidBody;
+  /** A severed part: a capsule from `a` to `b`, its body in the middle and unturned. */
+  loosePart(
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    radius: number,
+    mass: number,
+    vel: THREE.Vector3,
+    spin: THREE.Vector3,
+  ): RAPIER.RigidBody;
   remove(body: RAPIER.RigidBody): void;
   ragdoll(rig: RagdollRig, scale: number): Ragdoll;
 }
@@ -318,11 +327,51 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
     return body;
   }
 
+  function loosePart(
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    radius: number,
+    mass: number,
+    vel: THREE.Vector3,
+    spin: THREE.Vector3,
+  ): RAPIER.RigidBody {
+    const len = a.distanceTo(b);
+    _q.setFromUnitVectors(
+      _p.set(0, 1, 0),
+      _v
+        .copy(b)
+        .sub(a)
+        .divideScalar(len || 1),
+    );
+    const body = world.createRigidBody(
+      rapier.RigidBodyDesc.dynamic()
+        .setTranslation((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+        .setLinvel(vel.x, vel.y, vel.z)
+        .setAngvel({ x: spin.x, y: spin.y, z: spin.z })
+        .setLinearDamping(0.1)
+        .setAngularDamping(1.6) // nothing round about it
+        .setCcdEnabled(true),
+    );
+    world.createCollider(
+      rapier.ColliderDesc.capsule(Math.max(0.01, len / 2 - radius), radius)
+        .setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w })
+        .setMass(mass)
+        .setFriction(0.9)
+        .setRestitution(0.12)
+        .setCollisionGroups(GROUP.limb),
+      body,
+    );
+    chunks.add(body);
+    return body;
+  }
+
   /* --------------------------------------------------------------- step */
 
   const dolls = new Set<Ragdoll>();
   /** Arrows that glanced off something. */
   const sticks = new Set<RAPIER.RigidBody>();
+  /** Parts of the dead. */
+  const chunks = new Set<RAPIER.RigidBody>();
   const eye = ctx.camera.position;
 
   const flow = { x: 0, z: 0 };
@@ -370,6 +419,7 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
         for (const b of d.bodies) float(b, 0.12, 0.97, h);
       }
       for (const b of sticks) if (!b.isSleeping()) float(b, 0.02, 0.7, h);
+      for (const b of chunks) if (!b.isSleeping()) float(b, 0.08, 1.15, h);
       world.step();
     }
     for (const p of props) {
@@ -427,7 +477,9 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
     rayProp,
     shove,
     looseArrow,
+    loosePart,
     remove(body) {
+      chunks.delete(body);
       sticks.delete(body);
       world.removeRigidBody(body);
     },

@@ -30,6 +30,9 @@ export const DOOR = {
   plankLife: 40,
 };
 
+/** A door nobody opened hangs ajar this long before it slams (s). */
+const SLAM_AT = 3.4;
+
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _v = new THREE.Vector3();
@@ -63,6 +66,9 @@ export class HouseDoor {
   private shake = 0;
   private planks: Plank[] = [];
   private posed = NaN;
+  /** Seconds since nobody opened it; it falls shut at SLAM_AT. */
+  private ghost = Infinity;
+  private onSlam: (() => void) | null = null;
 
   constructor(
     private ctx: GameContext,
@@ -118,10 +124,20 @@ export class HouseDoor {
     sfx.doorHit(0.55 / (1 + d * 0.05), 0, this.spec.sill);
   }
 
+  /** Drifts open with nobody there and is thrown shut; `shut` is called at that moment. */
+  haunt(shut: () => void): boolean {
+    if (this.broken || this.want > 0 || this.angle > 0) return false;
+    this.ghost = 0;
+    this.onSlam = shut;
+    return true;
+  }
+
   repair(): void {
     this.health = DOOR.health;
     this.broken = false;
     this.want = this.angle = 0;
+    this.ghost = Infinity;
+    this.onSlam = null;
     this.spec.mesh.visible = true;
     this.posed = NaN;
   }
@@ -184,8 +200,14 @@ export class HouseDoor {
 
   private pose(): void {
     const { hinge, mesh } = this.spec;
+    const g = this.ghost;
+    const ajar =
+      g < SLAM_AT
+        ? 0.75 * THREE.MathUtils.smoothstep(g, 0, 2.2)
+        : 0.75 * Math.max(0, 1 - (g - SLAM_AT) / 0.13);
     const a =
       this.angle +
+      ajar +
       (this.shake > 0
         ? Math.sin(this.shake * 40) * 0.035 * this.shake * (1 + this.damage)
         : 0);
@@ -200,6 +222,14 @@ export class HouseDoor {
 
   update(dt: number): void {
     if (!this.broken) {
+      if (this.ghost < 10) {
+        this.ghost += dt;
+        if (this.onSlam && this.ghost > SLAM_AT + 0.12) {
+          this.onSlam();
+          this.onSlam = null;
+          this.shake = 0.6;
+        }
+      }
       this.angle += (this.want - this.angle) * Math.min(1, dt * 5);
       if (Math.abs(this.want - this.angle) < 0.004) this.angle = this.want;
       this.shake = Math.max(0, this.shake - dt * 2.6);

@@ -1,7 +1,7 @@
 /** Game tuning constants. Seconds unless noted. */
 export const DAY_LENGTH = 180;
 export const DUSK_LENGTH = 20;
-export const NIGHT_LENGTH = 480;
+export const NIGHT_LENGTH = 720;
 export const DAWN_LENGTH = 20;
 
 export const PLAYER = {

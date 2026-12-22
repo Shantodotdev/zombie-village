@@ -250,7 +250,13 @@ export class Ragdoll {
    * `vel` = common velocity in m/s; `topple` = extra velocity at chest height,
    * less at the feet, so the body goes over instead of sliding.
    */
-  start(root: THREE.Object3D, vel: Vec, topple: Vec): void {
+  start(
+    root: THREE.Object3D,
+    vel: Vec,
+    topple: Vec,
+    /** Bones whose bodies are no longer there. */
+    lost?: ReadonlySet<string>,
+  ): void {
     const { R, world, rig, scale } = this;
     const qs: THREE.Quaternion[] = [];
     for (const p of rig.parts) {
@@ -272,6 +278,21 @@ export class Ragdoll {
           .setAdditionalSolverIterations(4)
           .setCcdEnabled(p.bone === "neck_01"),
       );
+      this.bodies.push(body);
+      if (lost?.has(p.bone)) {
+        // the joints stay, with next to nothing on them
+        const m = 0.25;
+        const at = p.shapes[0]!.at;
+        const i = 0.004;
+        body.setAdditionalMassProperties(
+          m,
+          { x: at.x * 0.3, y: at.y * 0.3, z: at.z * 0.3 },
+          { x: i, y: i, z: i },
+          { x: 0, y: 0, z: 0, w: 1 },
+          true,
+        );
+        continue;
+      }
       const torso = p.index < 2;
       for (const s of p.shapes) {
         const d =
@@ -297,7 +318,6 @@ export class Ragdoll {
           body,
         );
       }
-      this.bodies.push(body);
     }
     rig.parts.forEach((p, i) => {
       if (p.parentIndex < 0) {

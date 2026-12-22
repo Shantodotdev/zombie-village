@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { GameContext, System } from "../core/types";
 import { NIGHT } from "./village/lights";
+import { lampMood } from "./village/unrest";
 import { getModel, type Mats } from "./village/util";
 
 /** Lanterns by the river. They light with the village lamps and share one point light. */
@@ -100,7 +101,9 @@ export async function createRiverLamps(
       if (!halo) build();
       const nf = ctx.time ? Math.min(1, ctx.time.nightFactor * 3.5) : 0;
       halo!.visible = nf > 0.01;
-      const flick = 0.92 + 0.08 * Math.sin(time * 8.3) * Math.sin(time * 3.7);
+      const flick =
+        (0.92 + 0.08 * Math.sin(time * 8.3) * Math.sin(time * 3.7)) *
+        lampMood(200, time);
       glow.opacity = nf * 0.8 * flick;
       // the light belongs to the nearer lamp; it dims out before it moves over
       const p = ctx.camera.position;

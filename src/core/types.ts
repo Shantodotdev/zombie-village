@@ -26,6 +26,11 @@ export interface TimeOfDay {
   phaseLength: number;
   /** 0 = full day, 1 = full night. Smoothly animated through dusk and dawn. */
   nightFactor: number;
+  /**
+   * 0..1: how bad this night has become. Low after nightfall, 1 shortly before dawn, gone at
+   * sunrise; later nights start higher. Drives light, sounds and the dead.
+   */
+  horror: number;
   /** Normalized direction pointing TO the sun (y < 0 when below horizon). */
   sunDir: THREE.Vector3;
   /** Normalized direction pointing TO the moon. */
@@ -73,6 +78,7 @@ export interface Damageable {
     hitPoint: THREE.Vector3,
     dir: THREE.Vector3,
     isHead: boolean,
+    by?: "arrow" | "blade",
   ): boolean;
   /** World y of the top of the head and head radius, used to detect head shots. */
   headPosition(out: THREE.Vector3): THREE.Vector3;

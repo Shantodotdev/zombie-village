@@ -6,6 +6,8 @@ import { PLAY_HALF, ZOMBIE_SPAWN_RING } from "../world/layout";
 import { playerStatus } from "../player/status";
 import { loadModelSet, type ModelSet } from "./models";
 import { ZombieFx } from "./fx";
+import { Remains } from "./remains";
+import { burningMaterial, fleshMaterial, stillMaterial } from "./flesh";
 import { ZombieAudio } from "./audio";
 import { Zombie, type Shared } from "./zombie";
 import { NavField } from "./navfield";
@@ -39,6 +41,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
   );
 
   const fx = new ZombieFx(ctx);
+  const remains = new Remains(ctx, fx);
   const audio = new ZombieAudio(ctx.camera);
   const active: Zombie[] = [];
   const pools: Zombie[][] = models.templates.map(() => []);
@@ -49,6 +52,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
   const sh: Shared = {
     ctx,
     fx,
+    remains,
     audio,
     nav: new NavField(ctx.collision),
     zombies: active,
@@ -58,6 +62,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
     playerCrouching: false,
     lastScream: -10,
     frame: 0,
+    layable: 0,
     los(ax, az, bx, bz) {
       const dx = bx - ax;
       const dz = bz - az;
@@ -229,7 +234,8 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       TUNE.waveIntervalMin,
       TUNE.waveIntervalBase - TUNE.waveIntervalPerNight * (n - 1),
     );
-    nextWaveAt = sh.now + interval;
+    nextWaveAt =
+      sh.now + interval * (1 - TUNE.lateWaves * (ctx.time?.horror ?? 0));
   }
 
   function processQueue(): void {
@@ -281,14 +287,16 @@ export async function createZombies(ctx: GameContext): Promise<System> {
           );
       }
     } else if (phase === "day") {
-      clearAll(true);
-      fx.clearAll();
+      // the living are gone by now; the fallen burn in their own time
+      for (const z of active) if (!z.debug && z.alive) z.release();
+      fx.dryUp();
     }
   }
   if (lastPhase === "night") onPhase("night");
 
   const offRestart = ctx.events.on("game-restart", () => {
     clearAll(false);
+    remains.clear();
     fx.clearAll();
     lastPhase = ctx.time?.phase ?? "day";
     onPhase(lastPhase);
@@ -335,6 +343,19 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       pools[i]!.push(tmp[i]!);
       ctx.warm.push(tmp[i]!.root); // drawn once behind the loading screen
     }
+    // a body at rest, and one that burns: the same, but not skinned
+    tmp[0]!.root.traverse((o) => {
+      const m = o as THREE.SkinnedMesh;
+      if (!m.isSkinnedMesh) return;
+      const still = stillMaterial(
+        m.name === "wound" ? fleshMaterial() : (m.material as THREE.Material),
+      );
+      for (const mat of [still, burningMaterial(still, { value: 0 })]) {
+        const w = new THREE.Mesh(m.geometry, mat);
+        w.castShadow = w.receiveShadow = true;
+        ctx.warm.push(w);
+      }
+    });
     active.length = 0;
   } catch (err) {
     console.warn("[zombies] warm-up skipped", err);
@@ -395,9 +416,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
     frustumOf();
     const cx = ctx.camera.position.x;
     const cz = ctx.camera.position.z;
-    let corpses = 0;
-    let oldest: Zombie | null = null;
-    let oldestAge = -1;
+    sh.layable = 1;
     for (let i = 0; i < active.length; i++) {
       const z = active[i]!;
       const p = z.root.position;
@@ -426,15 +445,12 @@ export async function createZombies(ctx: GameContext): Promise<System> {
         }
       }
       if (z.active) z.setShadows(d < (z.isCorpse ? 20 : TUNE.shadowDist));
-      if (z.isCorpse && z.active) {
-        corpses++;
-        if (z.corpseAge > oldestAge) {
-          oldestAge = z.corpseAge;
-          oldest = z;
-        }
-      }
     }
-    if (corpses > 14 && oldest) (oldest as Zombie).release();
+    remains.update(
+      dt,
+      phase === "day" || (phase === "dawn" && ctx.time.phaseTime > 4),
+      ctx.camera.position,
+    );
 
     // return released zombies to the pool
     for (let i = active.length - 1; i >= 0; i--) {
@@ -459,6 +475,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       if (DEBUG) removeEventListener("keydown", onKey);
       for (const z of active) z.release();
       for (const p of pools) for (const z of p) z.dispose();
+      remains.clear();
       fx.dispose();
       audio.dispose();
     },

@@ -229,7 +229,7 @@ export function createKnife(
     if (back) dmg *= KNIFE.backstabMultiplier;
     if (head) dmg *= KNIFE.headMultiplier;
     const hitPoint = head ? headV.clone() : target.point;
-    d.takeHit(dmg, hitPoint, lookDir.clone(), head);
+    d.takeHit(dmg, hitPoint, lookDir.clone(), head, "blade");
     sfx.knifeHit(heavy);
     return "flesh";
   }

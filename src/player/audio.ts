@@ -493,6 +493,13 @@ export const sfx = {
     if (!play("knock", { gain: vol, at, scaled: true }))
       synth.impact("wood", vol);
   },
+  /** Flesh torn and bone broken: a head or a limb comes off. */
+  sever(vol: number, at?: Point) {
+    const o = { at, scaled: true };
+    play("hit_flesh", { ...o, gain: vol, rate: 0.72 });
+    play("knife_hit", { ...o, gain: vol * 0.9, rate: 0.68, delay: 0.03 });
+    play("wood_crack", { ...o, gain: vol * 0.45, rate: 1.7, delay: 0.015 });
+  },
   /** A body or a limb hits the ground. */
   bodyFall(vol: number, at?: Point) {
     if (!play("body", { gain: vol, at, scaled: true }))

@@ -15,6 +15,7 @@ let health = 1;
 let beatIn = 0;
 let paramIn = 0;
 let swell = 0;
+let floor = 0;
 
 interface Bed {
   ctx: BaseAudioContext;
@@ -40,6 +41,16 @@ export function setHealth(h: number): void {
   health = h;
 }
 
+/** How bad the night is, 0..1: from now on it is never quite silent underneath. */
+export function setUnease(h: number): void {
+  floor = 0.44 * h ** 1.2;
+}
+
+/** A shudder: the bed swells to `v` (0..1) and takes its time to sink. */
+export function shudder(v: number): void {
+  swell = Math.max(swell, v);
+}
+
 /** Night has fallen. */
 export function nightfall(): void {
   swell = 0.45;
@@ -51,7 +62,7 @@ export function updateDread(dt: number): void {
     sensed = 0;
   } else want = Math.max(0, want - dt * 0.09);
   swell = Math.max(0, swell - dt / 25);
-  const goal = health <= 0 ? 0 : Math.max(want, swell);
+  const goal = health <= 0 ? 0 : Math.max(want, swell, floor);
   dread.level +=
     (goal - dread.level) * Math.min(1, dt / (goal > dread.level ? 1.8 : 3.2));
   if (dread.level < 0.004 && goal === 0) dread.level = 0;

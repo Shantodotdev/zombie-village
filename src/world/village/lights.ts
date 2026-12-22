@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { GameContext, System } from "../../core/types";
 import type { LanternSpot } from "./houses";
+import { lampMood, unrest } from "./unrest";
 import type { Mats } from "./util";
 
 // A lamp is not a point: without this, whatever is within a hand of one burns out to white.
@@ -138,6 +139,7 @@ export function createNightLights(
   const warm = new THREE.Color(1.0, 0.62, 0.28);
   const tint = new THREE.Color();
   let reassign = 0;
+  let stirred = false;
 
   const assign = (): void => {
     const p = ctx.camera.position;
@@ -193,11 +195,14 @@ export function createNightLights(
         if (glow[i]! > first) first = glow[i]!;
       }
       const lit = Math.max(nf, first * 0.8);
+      const uneasy = unrest.level >= 0.02 || unrest.dip > 0;
       const level = (i: number) =>
         lit > 0
-          ? (Math.max(nf, glow[i]! * 0.8) / lit) * (1 + 0.5 * glow[i]!)
+          ? (Math.max(nf, glow[i]! * 0.8) / lit) *
+            (1 + 0.5 * glow[i]!) *
+            lampMood(i, time)
           : 0;
-      if (moved || first > 0.01)
+      if (moved || first > 0.01 || uneasy || stirred)
         for (let i = 0; i < n; i++) {
           const k = level(i);
           tint.setRGB(k, k * (1 - 0.06 * glow[i]!), k * (1 - 0.18 * glow[i]!));
@@ -206,6 +211,7 @@ export function createNightLights(
           tone.needsUpdate = true;
           cores.instanceColor!.needsUpdate = true;
         }
+      stirred = uneasy;
       const on = lit > 0.01;
       halo.visible = on;
       cores.visible = on;
@@ -231,7 +237,8 @@ export function createNightLights(
           0.12 *
             Math.sin(time * (2.1 + i * 0.7) + i * 4.0) *
             Math.sin(time * 5.3 + i);
-        g.emissiveIntensity = nf * NIGHT.windowGlow * f;
+        g.emissiveIntensity =
+          nf * NIGHT.windowGlow * f * lampMood(100 + i, time);
       });
     },
     dispose() {

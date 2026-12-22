@@ -17,6 +17,7 @@ import { createRiverLife } from "./world/riverlife";
 import { createGrass } from "./world/grass";
 import { createVillage } from "./world/village";
 import { createEnvironment, type EnvironmentSystem } from "./env/environment";
+import { createHorror } from "./env/horror";
 import { createFlames } from "./world/flames";
 import { createImpact } from "./world/impact";
 import { createDoors } from "./world/village/doors";
@@ -164,6 +165,7 @@ async function boot() {
   await load("zombies", () => createZombies(ctx));
   const villagers = await load("villagers", () => createVillagers(ctx));
   if (villagers) ctx.villagers = villagers;
+  await load("horror", () => createHorror(ctx));
 
   // everything a first sight would cost, paid while the loading screen is still up
   try {

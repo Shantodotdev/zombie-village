@@ -1,5 +1,5 @@
 import type { TimeOfDay } from "../core/types";
-import { dread, nightfall, updateDread } from "../audio/dread";
+import { dread, nightfall, setUnease, updateDread } from "../audio/dread";
 import {
   bankLoaded,
   ear,
@@ -66,6 +66,8 @@ export class Ambience {
   private gust = 0.5;
   private lastPhase = "";
   private disposed = false;
+  /** 0..1: how far the crickets and owls have gone quiet. */
+  private hush = 0;
 
   private readonly beds: Bed[] = [
     bed("bed_wind1", -0.35, 0.42, 0.3, 0.75, 0),
@@ -114,7 +116,7 @@ export class Ambience {
       every: [28, 75],
       gain: [0.14, 0.3],
       far: [35, 80],
-      when: (_d, n) => n,
+      when: (_d, n) => n * (1 - this.hush),
       next: 14,
     },
     {
@@ -122,7 +124,7 @@ export class Ambience {
       every: [5, 16],
       gain: [0.06, 0.16],
       far: [4, 14],
-      when: (_d, n) => n * (1 - dread.level),
+      when: (_d, n) => n * (1 - dread.level) * (1 - this.hush),
       next: 5,
     },
   ];
@@ -332,6 +334,9 @@ export class Ambience {
     const n = t.nightFactor;
     const dayish = Math.max(0, 1 - n * 1.4);
     const nightish = Math.max(0, n * 1.25 - 0.25);
+    // the small night creatures fall silent one after the other
+    this.hush = Math.min(1, t.horror * 1.5);
+    setUnease(t.horror);
 
     if (t.phase !== this.lastPhase) {
       if (this.lastPhase) {
@@ -358,7 +363,13 @@ export class Ambience {
         const wind = b.name.startsWith("bed_wind");
         // crickets and birds hold their breath in a gust, and more so in danger
         const breath = wind ? this.gust : 1 - this.gust;
+        const calm = b.name.startsWith("bed_crickets")
+          ? 1 - this.hush
+          : wind
+            ? 1 + 0.5 * t.horror
+            : 1;
         const level =
+          calm *
           (b.day * dayish + b.night * nightish) *
           (1 - b.sway + b.sway * breath) *
           (1 - b.shy * dread.level);

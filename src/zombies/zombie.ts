@@ -12,8 +12,12 @@ import type { Prey } from "./prey";
 import { TUNE } from "./tuning";
 import { sfx } from "../player/audio";
 import { impact } from "../world/impact";
+import { PLAY_HALF } from "../world/layout";
 import { flames, type Flame } from "../world/flames";
 import type { Ragdoll } from "../physics/ragdoll";
+import { CUTS, petrify, type Cut } from "./anatomy";
+import { fleshMaterial } from "./flesh";
+import { Husk, type Remains, type Shape } from "./remains";
 
 export const S = {
   Wander: 0,
@@ -30,6 +34,7 @@ export const S = {
 export interface Shared {
   ctx: GameContext;
   fx: ZombieFx;
+  remains: Remains;
   audio: ZombieAudio;
   nav: NavField;
   zombies: Zombie[];
@@ -43,6 +48,8 @@ export interface Shared {
   alertNear(x: number, z: number, r: number, from: Zombie): void;
   pickGoal(out: { x: number; z: number }): void;
   frame: number;
+  /** Bodies may be laid to rest once more this frame. */
+  layable: number;
 }
 
 const proxyMat = new THREE.MeshBasicMaterial({
@@ -53,6 +60,10 @@ const _v = new THREE.Vector3();
 const _sph = new THREE.Sphere();
 const _way = { x: 0, z: 0 };
 const _axis = new THREE.Vector3();
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _seg = new THREE.Line3();
 const _fq = new THREE.Quaternion();
 const _pq = new THREE.Quaternion();
 /** What a zombie brings to bear when it walks into a barrel. */
@@ -153,7 +164,13 @@ export class Zombie implements Damageable {
   /** Local transforms to put back before the skeleton is reused. */
   private rest: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion }[] =
     [];
-  private stained = false;
+  /** What it has lost, the raw end that shows, and how to make it whole again. */
+  private lost: Cut[] = [];
+  private wound: THREE.SkinnedMesh | null = null;
+  private whole = new Map<THREE.SkinnedMesh, THREE.BufferGeometry>();
+  private allHitMeshes: THREE.Object3D[] = [];
+  /** It was on fire when it fell. */
+  private charred = false;
   private flinchBones: FlinchBone[] = [];
   /** Lean (rad) away from a hit about world x / z, as a damped spring. */
   private fx = 0;
@@ -224,6 +241,25 @@ export class Zombie implements Damageable {
       bone.add(p);
       this.hitMeshes.push(p);
     }
+    this.allHitMeshes = this.hitMeshes;
+    for (const m of this.skinned) this.whole.set(m, m.geometry);
+    const like = this.skinned[0];
+    if (tpl.anatomy && like) {
+      const w = new THREE.SkinnedMesh(
+        tpl.anatomy.body(["head"]).wound,
+        fleshMaterial(),
+      );
+      w.name = "wound";
+      w.position.copy(like.position);
+      w.quaternion.copy(like.quaternion);
+      w.scale.copy(like.scale);
+      like.parent!.add(w);
+      w.bind(like.skeleton, like.bindMatrix);
+      w.boundingSphere = like.boundingSphere;
+      w.receiveShadow = true;
+      w.visible = false;
+      this.wound = w;
+    }
     this.root.visible = false;
     this.solid = this.sh.ctx.crowd.add({
       kind: "zombie",
@@ -241,7 +277,8 @@ export class Zombie implements Damageable {
     this.dropDoll();
     this.fx = this.fz = this.fvx = this.fvz = 0;
     this.flinching = false;
-    this.stained = false;
+    this.mend();
+    this.charred = false;
     this.kind = kind;
     this.cfg = ZOMBIE_KINDS[kind];
     this.debug = debug;
@@ -328,6 +365,7 @@ export class Zombie implements Damageable {
     for (const f of this.fires) f.flame.left = 0;
     this.fires.length = 0;
     this.fireT = 0;
+    this.sh.fx.stopLeaks(this.root);
     this.dropDoll();
     this.mixer.stopAllAction();
     this.cur = null;
@@ -352,6 +390,7 @@ export class Zombie implements Damageable {
     hitPoint: THREE.Vector3,
     dir: THREE.Vector3,
     isHead: boolean,
+    by: "arrow" | "blade" = "arrow",
   ): boolean {
     if (!this.alive) return false;
     const sh = this.sh;
@@ -359,11 +398,20 @@ export class Zombie implements Damageable {
     // an arrow to the head drops walkers and runners outright
     const headKill =
       isHead && this.kind !== "crawler" && amount >= this.cfg.health * 0.45;
-    sh.fx.burst(hitPoint, dir, isHead ? 22 : 12, isHead ? 1.2 : 0.9);
-    // a little spray backwards too
-    _v.copy(dir).multiplyScalar(-0.5);
-    sh.fx.burst(hitPoint, _v, 4, 0.5);
-    if (this.health <= 0 || headKill) {
+    const fatal = this.health <= 0 || headKill;
+    // out at the back, and some of it back at whoever struck
+    sh.fx.burst(hitPoint, dir, fatal ? 46 : 26, isHead ? 1.15 : 0.95);
+    _v.copy(dir).multiplyScalar(-0.6);
+    _v.y += 0.25;
+    sh.fx.burst(hitPoint, _v, fatal ? 18 : 10, 0.6);
+    const cut = this.whatGives(hitPoint, dir, amount, isHead, fatal, by);
+    if (cut) this.sever(cut, dir, by === "blade" ? 0.7 : 1);
+    else {
+      const on = this.limbAt(hitPoint).bone;
+      _v.copy(dir).multiplyScalar(-1);
+      sh.fx.leak(on, hitPoint, _v, fatal ? 5 : 3.5, fatal ? 0.3 : 0.12);
+    }
+    if (fatal) {
       this.die(isHead, dir, false, hitPoint, amount);
       return true;
     }
@@ -387,6 +435,10 @@ export class Zombie implements Damageable {
       this.root.position.y + 1.4,
       this.root.position.z,
     );
+    if (cut?.startsWith("shin")) {
+      this.dropDown();
+      return false;
+    }
     if (this.hitCd <= 0 && this.state !== S.Dead) {
       this.hitCd = 0.5;
       this.state = S.Hit;
@@ -395,6 +447,217 @@ export class Zombie implements Damageable {
       else this.setAnim("hit", 1.25, 0.08, true);
     }
     return false;
+  }
+
+  /** The limb nearest to a point: the bone, and the cut that would take it off. */
+  private limbAt(p: THREE.Vector3): { bone: THREE.Object3D; cut: Cut | null } {
+    let best: { bone: THREE.Object3D; cut: Cut | null } = {
+      bone: this.model.getObjectByName("spine_02") ?? this.headBone,
+      cut: null,
+    };
+    let least = Infinity;
+    const at = (n: string, out: THREE.Vector3) => {
+      const b = this.model.getObjectByName(n);
+      if (b) out.setFromMatrixPosition(b.matrixWorld);
+      return b;
+    };
+    const test = (from: string, to: string, r: number, cut: Cut | null) => {
+      const b = at(from, _seg.start);
+      if (!b || !at(to, _seg.end)) return;
+      _seg.closestPointToPoint(p, true, _c);
+      const d = _c.distanceTo(p) - r;
+      if (d < least) {
+        least = d;
+        best = { bone: b, cut };
+      }
+    };
+    test("spine_01", "neck_01", 0.17, null);
+    test("neck_01", "head", 0.06, "head");
+    for (const s of ["l", "r"] as const) {
+      if (!this.lost.includes(`arm_${s}`)) {
+        test("upperarm_" + s, "lowerarm_" + s, 0.05, `arm_${s}`);
+        if (!this.lost.includes(`fore_${s}`))
+          test("lowerarm_" + s, "hand_" + s, 0.05, `fore_${s}`);
+      }
+      test("thigh_" + s, "calf_" + s, 0.08, null);
+      if (!this.lost.includes(`shin_${s}`))
+        test("calf_" + s, "foot_" + s, 0.06, `shin_${s}`);
+    }
+    return best;
+  }
+
+  /** What a blow takes off, if anything. */
+  private whatGives(
+    p: THREE.Vector3,
+    dir: THREE.Vector3,
+    amount: number,
+    isHead: boolean,
+    fatal: boolean,
+    by: "arrow" | "blade",
+  ): Cut | null {
+    if (!this.tpl.anatomy || !this.sh.ctx.physics || this.distToCam > 70)
+      return null;
+    const luck = Math.random();
+    if (isHead) return fatal && luck < TUNE.gore.head ? "head" : null;
+    if (by === "blade") {
+      // a slash takes what is in its way: an arm held out, or the neck
+      if (fatal && luck < TUNE.gore.bladeHead) return "head";
+      const limit = fatal ? TUNE.gore.bladeHead + 0.35 : TUNE.gore.bladeArm;
+      if (luck > limit) return null;
+      const side = dir.x * Math.cos(this.yaw) - dir.z * Math.sin(this.yaw);
+      const order: Cut[] =
+        side > 0 ? ["fore_r", "fore_l"] : ["fore_l", "fore_r"];
+      return (
+        order.find(
+          (c) =>
+            !this.lost.includes(c) &&
+            !this.lost.includes(c.replace("fore", "arm") as Cut),
+        ) ?? null
+      );
+    }
+    let { cut } = this.limbAt(p);
+    if (cut === "head") cut = fatal ? cut : null;
+    // the sleeve of an arm that already ends at the elbow stays on
+    if (
+      cut?.startsWith("arm") &&
+      this.lost.includes(cut.replace("arm", "fore") as Cut)
+    )
+      cut = null;
+    if (cut)
+      return luck < (fatal ? TUNE.gore.limbDead : TUNE.gore.limb) &&
+        amount >= TUNE.gore.minBlow
+        ? cut
+        : null;
+    if (!fatal) return null;
+    // high in the chest: the neck goes with it
+    this.headPosition(_c);
+    return _c.y - p.y < 0.42 && p.y < _c.y && luck < TUNE.gore.chestHead
+      ? "head"
+      : null;
+  }
+
+  /** Take a part off: it flies, bleeds and lies there; the rest shows a raw end. */
+  private sever(cut: Cut, dir: THREE.Vector3, force: number): void {
+    const { anatomy } = this.tpl;
+    const { ctx, fx, remains } = this.sh;
+    const spec = CUTS[cut];
+    const bone = this.model.getObjectByName(spec.bone);
+    const tip = this.model.getObjectByName(spec.tip);
+    const stump = this.model.getObjectByName(spec.stump);
+    if (!anatomy || !ctx.physics || !this.wound || !bone || !tip || !stump)
+      return;
+    this.root.updateMatrixWorld(true);
+    const joint = new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld);
+    const a = joint.clone();
+    const b = new THREE.Vector3();
+    if (cut === "head") {
+      // from the root of the neck to the crown
+      this.headPosition(b);
+      a.lerp(b, 0.25);
+      b.sub(joint).multiplyScalar(1.3).add(joint);
+    } else {
+      b.setFromMatrixPosition(tip.matrixWorld);
+      b.sub(joint).multiplyScalar(1.25).add(joint);
+    }
+    const out = b.clone().sub(joint).normalize();
+    const mid = a.clone().add(b).multiplyScalar(0.5);
+
+    const part = anatomy.part(cut);
+    const shapes: Shape[] = [];
+    for (const m of this.skinned) {
+      const g = part.meshes.get(m.name);
+      if (g)
+        shapes.push({
+          geometry: petrify(g, m, mid),
+          material: m.material as THREE.Material,
+        });
+    }
+    shapes.push({
+      geometry: petrify(part.wound, this.wound, mid),
+      material: this.wound.material as THREE.Material,
+    });
+    const husk = new Husk(
+      shapes,
+      mid,
+      [joint.clone().sub(mid)],
+      cut === "head" ? 0.42 : 0.36,
+    );
+    const r = Math.random;
+    const l = Math.hypot(dir.x, dir.z) || 1;
+    const sp = (cut === "head" ? 2.6 + r() * 1.8 : 1.6 + r() * 1.6) * force;
+    _a.set(
+      this.vx * 0.5 + (dir.x / l) * sp + (r() - 0.5) * 1.4,
+      (cut === "head" ? 2.1 + r() * 1.7 : 1 + r() * 1.4) * force,
+      this.vz * 0.5 + (dir.z / l) * sp + (r() - 0.5) * 1.4,
+    );
+    // over and over, the way it was struck
+    _b.set(dir.z / l, (r() - 0.5) * 0.8, -dir.x / l).multiplyScalar(
+      4 + r() * 7,
+    );
+    husk.body = ctx.physics.loosePart(
+      a,
+      b,
+      cut === "head" ? 0.088 : 0.045,
+      spec.mass,
+      _a,
+      _b,
+    );
+    remains.add(husk);
+
+    this.lost.push(cut);
+    const shell = anatomy.body(this.lost);
+    for (const m of this.skinned) {
+      const g = shell.meshes.get(m.name);
+      if (g) m.geometry = g;
+    }
+    this.wound.geometry = shell.wound;
+    this.wound.visible = true;
+    // arrows go along, and nothing can be hit there any more
+    const stuck: THREE.Object3D[] = [];
+    bone.traverse((o) => {
+      if ((o as THREE.Bone).isBone)
+        for (const c of o.children)
+          if (!(c as THREE.Bone).isBone && !this.allHitMeshes.includes(c))
+            stuck.push(c);
+    });
+    for (const o of stuck) {
+      husk.root.attach(o);
+      o.userData.rests = husk;
+    }
+    this.hitMeshes = this.hitMeshes.filter((m) => {
+      let o: THREE.Object3D | null = m;
+      while (o && o !== bone) o = o.parent;
+      return !o;
+    });
+
+    fx.stopLeaks(bone);
+    fx.burst(joint, dir, 60, 1.25);
+    fx.burst(joint, out, 40, 0.9);
+    const head = cut === "head";
+    fx.leak(stump, joint, out, head ? 4.5 : 6, head ? 1 : 0.55);
+    fx.leak(husk.root, joint, out.negate(), 3, 0.35);
+    sfx.sever(0.9 / (1 + this.distToCam * 0.07), joint);
+  }
+
+  /** All of a piece again, for the next one that uses this body. */
+  private mend(): void {
+    if (!this.lost.length) return;
+    this.lost = [];
+    this.hitMeshes = this.allHitMeshes;
+    for (const [m, g] of this.whole) m.geometry = g;
+    if (this.wound) this.wound.visible = false;
+  }
+
+  /** A leg is gone: it comes on over the ground. */
+  private dropDown(): void {
+    this.hitCd = 0.6;
+    if (this.kind === "crawler") return;
+    this.kind = "crawler";
+    this.cfg = ZOMBIE_KINDS.crawler;
+    this.health = Math.min(this.health, this.cfg.health * 0.7);
+    this.state = S.Hit;
+    this.stateT = -0.5;
+    this.setAnim("crawl", 0.4, 0.5);
   }
 
   ignite(): void {
@@ -448,7 +711,10 @@ export class Zombie implements Damageable {
           break;
         }
     this.health -= TUNE.fire.damage * dt;
-    if (this.health <= 0) this.die(false, null, false);
+    if (this.health <= 0) {
+      this.charred = true;
+      this.die(false, null, false);
+    }
   }
 
   private die(
@@ -495,7 +761,6 @@ export class Zombie implements Damageable {
     } else this.setAnim(key, 0.95 + Math.random() * 0.2, 0.1, true);
     const p = this.root.position;
     sh.audio.death(p.x, p.y + 1, p.z);
-    sh.fx.stain(p.x, p.y, p.z, 0.45 + Math.random() * 0.3);
     if (!silent) {
       sh.ctx.events.emit("zombie-killed", {
         position: p.clone(),
@@ -540,7 +805,15 @@ export class Zombie implements Damageable {
     const doll = phys.ragdoll(this.tpl.ragdoll, this.root.scale.x);
     // an arrow is light, but this is what a hit should feel like: most of it
     // carries the whole body along, the rest jerks the part that was struck
-    const j = !dir ? 0 : headshot ? 55 : Math.min(66, 34 + amount * 0.3);
+    const beheaded = this.lost.includes("head");
+    // the head took the blow with it: the rest stands a moment, then folds up
+    const j = !dir
+      ? 0
+      : beheaded
+        ? 16
+        : headshot
+          ? 55
+          : Math.min(66, 34 + amount * 0.3);
     const carry = (0.75 * j) / 75;
     doll.start(
       this.root,
@@ -550,8 +823,9 @@ export class Zombie implements Damageable {
         z: this.vz * 0.5 + this.kbz * 0.4,
       },
       dir ? { x: dir.x * carry, y: 0, z: dir.z * carry } : { x: 0, y: 0, z: 0 },
+      new Set(this.lost.flatMap((c) => CUTS[c].parts)),
     );
-    if (dir && point) {
+    if (dir && point && !beheaded) {
       const k = headshot ? 9 : j * 0.25;
       doll.hit(point, { x: dir.x * k, y: dir.y * k, z: dir.z * k });
     }
@@ -987,6 +1261,7 @@ export class Zombie implements Damageable {
         sh.fx.smoke(p.x, p.y + 0.9 + Math.random() * 0.8, p.z);
       }
       if (this.burnT > TUNE.burnDuration) {
+        this.charred = true;
         this.die(false, null, true);
         return;
       }
@@ -1103,7 +1378,7 @@ export class Zombie implements Damageable {
     }
     if (this.inWater) want *= 0.55;
     if (this.burning) want *= 0.5;
-    want *= this.speedJitter;
+    want *= this.speedJitter * (1 + TUNE.lateHaste * (ctx.time?.horror ?? 0));
 
     // ---- velocity
     let tvx = 0;
@@ -1266,11 +1541,17 @@ export class Zombie implements Damageable {
     const dot = (toX * Math.sin(this.yaw) + toZ * Math.cos(this.yaw)) / d;
     if (d <= range && dot > 0.2) {
       if (this.prey) {
-        this.prey.hurt(this.cfg.damage, this.root.position);
+        this.prey.hurt(this.cfg.damage * this.grip, this.root.position);
         return;
       }
-      ctx.player.damage(this.cfg.damage, this.root.position);
+      ctx.player.damage(this.cfg.damage * this.grip, this.root.position);
     }
+  }
+
+  /** Fewer arms, weaker blows. */
+  private get grip(): number {
+    const arms = this.lost.filter((c) => /^(arm|fore)/.test(c)).length;
+    return 1 - 0.3 * Math.min(2, arms);
   }
 
   private pickAnim(want: number): void {
@@ -1314,64 +1595,87 @@ export class Zombie implements Damageable {
 
   private updateCorpse(dt: number): void {
     const p = this.root.position;
+    const ter = this.sh.ctx.terrain;
     this.corpseT += dt;
-    if (this.doll) {
-      this.updateLimp();
+    const { doll } = this;
+    if (doll) {
+      if (doll.asleep) {
+        this.layDown();
+        return;
+      }
+      const thud = doll.thud();
+      if (thud > 0)
+        sfx.bodyFall(Math.min(1, thud / 4) / (1 + this.distToCam * 0.09), p);
+      doll.position(_v);
+      p.set(_v.x, ter.heightAt(_v.x, _v.z), _v.z);
+      // carried out of the valley by the river
+      if (Math.max(Math.abs(p.x), Math.abs(p.z)) > PLAY_HALF + 2) {
+        this.release();
+        return;
+      }
+      this.root.updateMatrixWorld(true);
+      doll.apply();
       return;
     }
-    // slide to a stop
+    // no physics for it: slide to a stop, play the fall to its end
     const kd = Math.exp(-5 * dt);
     this.kbx *= kd;
     this.kbz *= kd;
     p.x += this.kbx * dt;
     p.z += this.kbz * dt;
     this.sh.ctx.collision.resolve(p, 0.3);
-    const gy = this.sh.ctx.terrain.heightAt(p.x, p.z);
-    const sinkT = this.corpseT - TUNE.corpseLife;
-    p.y = gy - (sinkT > 0 ? Math.min(1, sinkT / TUNE.corpseSink) * 0.7 : 0);
-    if (this.distToCam < 45 || this.corpseT < 2.5) this.mixer.update(dt);
-    if (sinkT > TUNE.corpseSink) this.release();
+    p.y = ter.heightAt(p.x, p.z);
+    this.mixer.update(dt);
+    if (this.corpseT > 3.5) this.layDown();
   }
 
-  private updateLimp(): void {
-    const doll = this.doll!;
-    const p = this.root.position;
-    const ter = this.sh.ctx.terrain;
-    const sinkT = this.corpseT - TUNE.corpseLife;
-    if (sinkT > 0) {
-      // the ground takes it: the pose is final, only the root moves
-      if (doll.bodies.length) doll.freeze();
-      p.y = ter.heightAt(p.x, p.z) - Math.min(1, sinkT / TUNE.corpseSink) * 0.7;
-      if (sinkT > TUNE.corpseSink) this.release();
-      return;
-    }
-    if (doll.asleep) {
-      if (!this.stained) {
-        this.stained = true;
-        doll.position(_v);
-        const wet = ter.waterAt(_v.x, _v.z) !== null;
-        if (!wet)
-          this.sh.fx.stain(
-            _v.x,
-            ter.heightAt(_v.x, _v.z),
-            _v.z,
-            0.5 + Math.random() * 0.35,
-          );
-      }
-      return;
-    }
-    const thud = doll.thud();
-    if (thud > 0)
-      sfx.bodyFall(Math.min(1, thud / 4) / (1 + this.distToCam * 0.09), p);
-    doll.position(_v);
-    p.set(_v.x, ter.heightAt(_v.x, _v.z), _v.z);
+  /** It has come to rest: leave a plain copy lying there, and free this body for the next one. */
+  private layDown(): void {
+    const { remains } = this.sh;
+    if (this.sh.layable <= 0) return; // next frame
+    this.sh.layable--;
     this.root.updateMatrixWorld(true);
-    doll.apply();
+    const spots = ["spine_02", "pelvis", "calf_l", "neck_01"].map((n) =>
+      (this.model.getObjectByName(n) ?? this.headBone).getWorldPosition(
+        new THREE.Vector3(),
+      ),
+    );
+    const mid = spots[1]!.clone();
+    // blood gathers under the neck if there is no head on it
+    if (this.lost.includes("head")) spots.unshift(spots.pop()!);
+    const shapes = [
+      ...this.skinned,
+      ...(this.lost.length ? [this.wound!] : []),
+    ];
+    const husk = new Husk(
+      shapes.map((m) => ({
+        geometry: petrify(m.geometry, m, mid),
+        material: m.material as THREE.Material,
+      })),
+      mid,
+      spots.map((s) => s.sub(mid)),
+      1.25,
+    );
+    const stuck: THREE.Object3D[] = [];
+    this.model.traverse((o) => {
+      if ((o as THREE.Bone).isBone)
+        for (const c of o.children)
+          if (!(c as THREE.Bone).isBone && !this.allHitMeshes.includes(c))
+            stuck.push(c);
+    });
+    remains.add(husk);
+    for (const o of stuck) {
+      husk.root.attach(o);
+      o.userData.rests = husk;
+    }
+    if (this.charred) remains.hurry(husk);
+    this.release();
   }
 
   /** Set shadow casting by camera distance (called by the system). */
   setShadows(on: boolean): void {
     for (const m of this.meshes) if (m.castShadow !== on) m.castShadow = on;
+    if (this.wound) this.wound.castShadow = on;
   }
 
   /** Update bone world matrices so hit proxies / head position are exact. */

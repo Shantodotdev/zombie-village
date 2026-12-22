@@ -71,6 +71,8 @@ uniform float uTwilight;  // 0..1 amount of afterglow
 uniform float uMoonVis;
 uniform float uTime;
 uniform float uHorizonMix;
+uniform float uBlood;     // 0 .. 1: the sky of a bad night
+uniform vec3 uFlash;      // far lightning
 varying vec3 vDir;
 
 float hash13( vec3 p ) {
@@ -135,8 +137,8 @@ void main() {
   float px = length( dFdx( d ) );
 
   // sky gradient
-  vec3 zenith = vec3( 0.0035, 0.008, 0.026 );
-  vec3 horizon = vec3( 0.012, 0.022, 0.05 );
+  vec3 zenith = mix( vec3( 0.0035, 0.008, 0.026 ), vec3( 0.0135, 0.0056, 0.0085 ), uBlood );
+  vec3 horizon = mix( vec3( 0.012, 0.022, 0.05 ), vec3( 0.042, 0.016, 0.016 ), uBlood );
   vec3 col = mix( horizon, zenith, pow( up, 0.45 ) );
 
   float theta = sqrt( max( 0.0, 2.0 * ( 1.0 - dot( d, uMoonDir ) ) ) );
@@ -175,9 +177,11 @@ void main() {
     col = col * open_ + ground * disc * uMoonVis;
   }
   float off = max( theta - uMoonR, 0.0 );
-  vec3 far = mix( uMoonGlow, vec3( 0.46, 0.64, 1.0 ), 0.72 );
+  vec3 far = mix( uMoonGlow, mix( vec3( 0.46, 0.64, 1.0 ), vec3( 0.7, 0.3, 0.26 ), uBlood ), 0.72 );
   col += ( uMoonGlow * ( 0.2 * exp( - off * 46.0 ) + 0.06 * exp( - off * 11.0 ) )
          + far * 0.026 * exp( - off * 1.9 ) ) * uMoonVis * open_;
+
+  col += uFlash * exp( - up * 3.0 );
 
   // blend the horizon into fog so the sky meets the distant terrain
   float hz = 1.0 - smoothstep( 0.0, 0.2, d.y );
@@ -208,6 +212,9 @@ const MOON_GAMMA_HIGH = new THREE.Vector3(1.0, 1.1, 1.2);
 const MOON_GAMMA_LOW = new THREE.Vector3(0.95, 1.12, 1.2);
 const MOON_GLOW_HIGH = rgb(1.0, 0.66, 0.26);
 const MOON_GLOW_LOW = rgb(1.0, 0.5, 0.16);
+// late in a bad night: copper, then blood
+const MOON_GROUND_BLOOD = rgb(0.8, 0.062, 0.012);
+const MOON_GLOW_BLOOD = rgb(1.0, 0.13, 0.05);
 
 /** The visible side with its relief already lit (tools/sky/bake_moon.py). One channel. */
 function moonMap(): THREE.Texture {
@@ -231,6 +238,7 @@ export function aimMoon(
   dome: THREE.Mesh,
   dir: THREE.Vector3,
   behind: THREE.Color,
+  blood = 0,
 ): number {
   const u = (dome.material as THREE.ShaderMaterial).uniforms;
   const low = moonLowness(dir.y);
@@ -247,16 +255,18 @@ export function aimMoon(
   u.uMoonR.value = radius;
   u.uMoonLow.value = low;
   u.uMoonCol.value.copy(MOON_GROUND_HIGH).lerp(MOON_GROUND_LOW, low);
+  u.uMoonCol.value.lerp(MOON_GROUND_BLOOD, blood);
+  u.uBlood.value = blood;
   u.uMoonGamma.value.lerpVectors(MOON_GAMMA_HIGH, MOON_GAMMA_LOW, low);
   const glow = u.uMoonGlow.value.copy(MOON_GLOW_HIGH) as THREE.Color;
-  glow.lerp(MOON_GLOW_LOW, low);
+  glow.lerp(MOON_GLOW_LOW, low).lerp(MOON_GLOW_BLOOD, blood);
   const y = Math.max(dir.y, 0);
   const hz = 1 - THREE.MathUtils.smoothstep(y, 0, 0.2);
   behind
     .setRGB(
-      0.0145 + 0.111 * glow.r,
-      0.0245 + 0.111 * glow.g,
-      0.0477 + 0.111 * glow.b,
+      0.0145 + 0.022 * blood + 0.111 * glow.r,
+      0.0245 - 0.007 * blood + 0.111 * glow.g,
+      0.0477 - 0.03 * blood + 0.111 * glow.b,
     )
     .lerp(u.uFogColor.value, hz * u.uHorizonMix.value);
   return radius;
@@ -281,6 +291,8 @@ export function createNightDome(fogColor: THREE.Color): THREE.Mesh {
       uMoonVis: { value: 0 },
       uTime: { value: 0 },
       uHorizonMix: { value: 0.92 },
+      uBlood: { value: 0 },
+      uFlash: { value: new THREE.Color(0, 0, 0) },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,

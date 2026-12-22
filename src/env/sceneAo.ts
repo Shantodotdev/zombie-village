@@ -4,6 +4,9 @@ import {
   Pass,
 } from "three/examples/jsm/postprocessing/Pass.js";
 
+import { getGround } from "../world/ground/ground";
+import { MAP_HALF } from "../world/layout";
+
 /**
  * Renders the scene (MSAA + depth texture), then derives half-resolution ambient
  * occlusion and sun shafts from that depth alone, so custom vertex shaders (grass,
@@ -47,11 +50,38 @@ uniform vec2 uTan;       // tan of the half field of view, x and y
 uniform vec4 uAo;        // radius, intensity, fade start, fade end
 uniform float uNearCut;
 uniform vec3 uSun;       // sun position in uv (xy) and shaft amount (z)
+uniform sampler2D uHeight;
+uniform sampler2D uNoise;
+uniform float uWaterY;
+uniform mat4 uCam;       // camera to world
+uniform vec2 uMist;      // amount, seconds
 
 vec3 viewPos( vec2 uv, float z ) {
   return vec3( ( uv * 2.0 - 1.0 ) * uTan * z, -z );
 }
 vec3 posAt( vec2 uv ) { return viewPos( uv, viewZ( uv ) ); }
+
+// ground mist: how much of a knee-high layer that follows the land lies before this pixel
+float mistAt( vec2 uv, float z, float ign ) {
+  vec3 ray = mat3( uCam ) * viewPos( uv, 1.0 );
+  vec3 eye = uCam[ 3 ].xyz;
+  float far_ = min( z, 78.0 );
+  float dt = max( far_ - 2.5, 0.0 ) / 8.0;
+  float sum = 0.0;
+  for ( int i = 0; i < 8; i ++ ) {
+    float t = 2.5 + ( float( i ) + ign ) * dt;
+    vec3 p = eye + ray * t;
+    ivec2 g = ivec2( clamp( p.xz + ${MAP_HALF}.5, 0.0, ${2 * MAP_HALF}.0 ) );
+    float h = p.y - max( texelFetch( uHeight, g, 0 ).r, uWaterY );
+    if ( h > 3.5 ) continue;
+    vec2 q = p.xz - vec2( 0.45, 0.2 ) * uMist.y;
+    float n = texture2D( uNoise, q * 0.009 ).r * 0.6 + texture2D( uNoise, q * 0.031 + uMist.y * 0.002 ).g * 0.4;
+    float top = 0.25 + 1.5 * smoothstep( 0.3, 0.75, n );
+    // thin where one stands, so nobody close by is lost in it
+    sum += exp( - max( h, 0.0 ) / ( 0.42 * top ) ) * ( 0.25 + n ) * smoothstep( 3.0, 24.0, t );
+  }
+  return ( 1.0 - exp( - sum * dt * length( ray ) * 0.2 * uMist.x ) ) * 0.8;
+}
 
 void main() {
   vec2 px = 1.0 / uFull;
@@ -108,7 +138,7 @@ void main() {
     vec2 d = ( vUv - uSun.xy ) * vec2( uFull.x / uFull.y, 1.0 );
     shaft *= exp( -dot( d, d ) * 4.0 ) / 7.7;
   }
-  gl_FragColor = vec4( ao, z, shaft, 1.0 );
+  gl_FragColor = vec4( ao, z, shaft, uMist.x > 0.0 ? mistAt( uv, z, ign ) : 0.0 );
 }`;
 
 const BLUR_FRAG = /* glsl */ `
@@ -117,17 +147,17 @@ uniform vec2 uTexel;
 varying vec2 vUv;
 void main() {
   float z = texture2D( tAo, vUv ).g;
-  vec2 sum = vec2( 0.0 );
+  vec3 sum = vec3( 0.0 );
   float wsum = 0.0;
   // 4x4 box matches the sampling rotation pattern, so the noise cancels exactly
   for ( int y = -2; y < 2; y ++ ) for ( int x = -2; x < 2; x ++ ) {
-    vec3 s = texture2D( tAo, vUv + ( vec2( x, y ) + 0.5 ) * uTexel ).rgb;
+    vec4 s = texture2D( tAo, vUv + ( vec2( x, y ) + 0.5 ) * uTexel );
     float w = max( 0.02, 1.0 - abs( s.g - z ) / ( 0.08 * z + 0.05 ) );
-    sum += s.rb * w;
+    sum += s.rba * w;
     wsum += w;
   }
   sum /= wsum;
-  gl_FragColor = vec4( sum.x, z, sum.y, 1.0 );
+  gl_FragColor = vec4( sum.x, z, sum.y, sum.z );
 }`;
 
 const COMPOSITE_FRAG = /* glsl */ `
@@ -137,6 +167,7 @@ uniform sampler2D tAo;
 uniform vec2 uHalf;
 uniform float uStrength;
 uniform vec3 uShaftColor;
+uniform vec3 uMistColor;
 
 void main() {
   vec3 c = min( texture2D( tScene, part( vUv ) ).rgb, vec3( 24.0 ) );
@@ -145,14 +176,14 @@ void main() {
   vec2 p = vUv * uHalf - 0.5;
   vec2 i = floor( p );
   vec2 f = p - i;
-  vec2 sum = vec2( 0.0 );
+  vec3 sum = vec3( 0.0 );
   float wsum = 0.0;
   for ( int k = 0; k < 4; k ++ ) {
     vec2 o = vec2( float( k & 1 ), float( k >> 1 ) );
-    vec3 s = texture2D( tAo, ( i + o + 0.5 ) / uHalf ).rgb;
+    vec4 s = texture2D( tAo, ( i + o + 0.5 ) / uHalf );
     vec2 b = mix( 1.0 - f, f, o );
     float w = ( b.x * b.y + 0.01 ) / ( 0.001 + abs( s.g - z ) / z );
-    sum += s.rb * w;
+    sum += s.rba * w;
     wsum += w;
   }
   sum /= wsum;
@@ -163,6 +194,8 @@ void main() {
     c *= mix( 1.0, sum.x, k );
   }
   c += uShaftColor * sum.y;
+  // what shines through it (lamps, fire) stays bright
+  c = mix( c, max( uMistColor, c * 0.5 ), sum.z );
   #endif
   gl_FragColor = vec4( c, 1.0 );
 }`;
@@ -173,6 +206,10 @@ export class SceneAoPass extends Pass {
   /** Sun direction in world space and the shaft colour (black disables). */
   readonly sunDir = new THREE.Vector3(0, 1, 0);
   readonly shaftColor = new THREE.Color(0, 0, 0);
+  /** Ground mist: how much (0 costs nothing), its colour, and the clock that moves it. */
+  mist = 0;
+  mistTime = 0;
+  readonly mistColor = new THREE.Color(0, 0, 0);
 
   private sceneRT: THREE.WebGLRenderTarget;
   private aoRT: THREE.WebGLRenderTarget | null = null;
@@ -228,6 +265,7 @@ export class SceneAoPass extends Pass {
     const nearFar = { value: new THREE.Vector2() };
     const part = { value: this.part };
     const T = AO_TUNING;
+    const ground = getGround();
     this.aoMat = mat(AO_FRAG, {
       tDepth: depth,
       uNearFar: nearFar,
@@ -239,6 +277,11 @@ export class SceneAoPass extends Pass {
       },
       uNearCut: { value: T.nearCut },
       uSun: { value: new THREE.Vector3() },
+      uHeight: { value: ground.heightTex },
+      uNoise: { value: ground.noiseTex },
+      uWaterY: { value: ground.waterY },
+      uCam: { value: this.camera.matrixWorld },
+      uMist: { value: new THREE.Vector2() },
     });
     this.blurMat = mat(BLUR_FRAG, {
       tAo: { value: this.aoRT?.texture ?? null },
@@ -255,6 +298,7 @@ export class SceneAoPass extends Pass {
         uHalf: { value: new THREE.Vector2() },
         uStrength: { value: 1 },
         uShaftColor: { value: this.shaftColor },
+        uMistColor: { value: this.mistColor },
       },
       useAo ? { USE_AO: "" } : {},
     );
@@ -305,6 +349,7 @@ export class SceneAoPass extends Pass {
       this.aoMat.uniforms.uTan.value.set(1 / e[0], 1 / e[5]);
       this.projectSun(this.aoMat.uniforms.uSun.value);
       this.compMat.uniforms.uStrength.value = this.strength;
+      this.aoMat.uniforms.uMist.value.set(this.mist, this.mistTime);
       this.draw(renderer, this.aoMat, this.aoRT);
       this.draw(renderer, this.blurMat, this.blurRT);
     }

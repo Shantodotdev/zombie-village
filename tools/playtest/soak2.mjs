@@ -1,5 +1,5 @@
 import { open, sleep, shot } from "./lib.mjs";
-// one whole night in real time: dusk -> night (480 s) -> dawn -> day 2, a bot fights with the bow and knife
+// one whole night in real time: dusk -> night (720 s) -> dawn -> day 2, a bot fights with the bow and knife
 const { browser, page, logs } = await open("debug", [960, 540]);
 try {
   await page.mouse.click(480, 270);
@@ -107,7 +107,7 @@ try {
   let last = 0,
     knife = false,
     night2 = false;
-  while (Date.now() - t0 < 545000) {
+  while (Date.now() - t0 < 790000) {
     const near = await page.evaluate(() => window.__near);
     if (near > 7) await page.keyboard.press("KeyE");
     if (near < 45) {
@@ -128,10 +128,10 @@ try {
       const r = await page.evaluate(() => {
         const f = __s.f.splice(0).sort((a, b) => a - b),
           t = window.__game.time;
-        return `${t.phase} ${t.phaseTime.toFixed(0)}s night${t.nightNumber} | fps ${((1000 * f.length) / f.reduce((a, b) => a + b, 0)).toFixed(0)} p99 ${f[Math.floor(f.length * 0.99)].toFixed(0)}ms | zombies ${window.__game.damageables.size} kills ${__s.k} (${__s.h} head) dmg ${__s.dmg.toFixed(0)} survived ${__s.survived} | villagers ${window.__game.villagers.people.map((v) => v.state).join(",")} | heap ${(performance.memory.usedJSHeapSize / 1e6).toFixed(0)}MB geo ${window.__game.renderer.info.memory.geometries} tex ${window.__game.renderer.info.memory.textures}`;
+        return `${t.phase} ${t.phaseTime.toFixed(0)}s night${t.nightNumber} | fps ${((1000 * f.length) / f.reduce((a, b) => a + b, 0)).toFixed(0)} p99 ${f[Math.floor(f.length * 0.99)].toFixed(0)}ms | zombies ${window.__game.damageables.size} kills ${__s.k} (${__s.h} head) dmg ${__s.dmg.toFixed(0)} survived ${__s.survived} | villagers ${window.__game.villagers.people.map((v) => v.state).join(",")} | heap ${(performance.memory.usedJSHeapSize / 1e6).toFixed(0)}MB geo ${window.__game.renderer.info.memory.geometries} tex ${window.__game.renderer.info.memory.textures} calls ${window.__game.renderer.info.render.calls} husks ${window.__game.scene.children.filter((o) => o.isGroup && !o.name && o.children.length <= 3 && o.children[0]?.isMesh).length}`;
       });
       console.log(Math.round(last / 1000) + "s", r);
-      await shot(page, "soakb_" + Math.round(last / 45000));
+      await shot(page, "soakc_" + Math.round(last / 45000));
     }
   }
   console.log(

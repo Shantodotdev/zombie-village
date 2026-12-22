@@ -100,6 +100,7 @@ export class TimeSystem {
       phaseTime: 0,
       phaseLength: LENGTHS.day,
       nightFactor: 0,
+      horror: 0,
       sunDir: new THREE.Vector3(),
       moonDir: new THREE.Vector3(),
       nightNumber: 0,
@@ -159,5 +160,12 @@ export class TimeSystem {
           : t.phase === "dusk"
             ? smoothstep(0, 1, u)
             : 1 - smoothstep(0, 1, u);
+    const base = Math.min(0.3, 0.08 * Math.max(0, t.nightNumber - 1));
+    t.horror =
+      t.phase === "night"
+        ? base + (1 - base) * smoothstep(0.02, 0.88, u)
+        : t.phase === "dawn"
+          ? 1 - smoothstep(0, 0.6, u)
+          : 0;
   }
 }

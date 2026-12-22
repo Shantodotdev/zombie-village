@@ -6,6 +6,7 @@ import { aimMoon, createNightDome, moonLowness, patchSkyForFog } from "./skyfx";
 import { createClouds } from "./clouds";
 import { createPost, type PostChain } from "./post";
 import { Ambience } from "./ambience";
+import { storm, updateStorm } from "./storm";
 
 /** The environment owns final rendering (post-processing) through render(). */
 export interface EnvironmentSystem extends System {
@@ -30,6 +31,9 @@ export const ENV_TUNING = {
   fogDay: 0.0027,
   fogGold: 0.0036,
   fogNight: 0.0075,
+  /** ... and at the worst of the night, with a knee-high mist over the ground. */
+  fogHorror: 0.0135,
+  mistHorror: 1,
   /** Bloom strength / threshold (threshold is pre-exposure HDR). */
   bloomStrengthDay: 0.05,
   bloomStrengthNight: 0.4,
@@ -47,6 +51,10 @@ export const ENV_TUNING = {
   grainDay: 0.02,
   vignetteDay: 0.14,
   vignetteNight: 0.38,
+  /** The worst of the night: more of both, and a little more exposure to make up for it. */
+  grainHorror: 0.17,
+  vignetteHorror: 0.55,
+  exposureHorror: 1.0,
   /** Shadow frustum half-size in metres (covers 2*size). */
   shadowHalfExtent: 72,
   /** How far ahead of the camera the frustum is centred, as a fraction of its half-size. */
@@ -73,6 +81,18 @@ const SUN_GOLD = C(1.0, 0.58, 0.3);
 const MOON_COL = C(1.0, 0.81, 0.53);
 const MOON_COL_LOW = C(1.0, 0.7, 0.4);
 const MOON_AURA = C(0.46, 0.3, 0.13);
+// the end of a bad night: as bright as before, but the blue has gone out of it
+const MOON_COL_BLOOD = C(1.35, 0.78, 0.55);
+const MOON_AURA_BLOOD = C(0.5, 0.13, 0.06);
+const FOG_BLOOD = C(0.05, 0.026, 0.026);
+const HEMI_SKY_BLOOD = C(0.2, 0.135, 0.17);
+const HEMI_GND_BLOOD = C(0.065, 0.032, 0.028);
+const CLOUD_MOON_BLOOD = C(0.125, 0.052, 0.044);
+const CLOUD_SHADE_BLOOD = C(0.028, 0.015, 0.02);
+// far lightning, cold against all that red
+const FLASH_FOG = C(0.11, 0.125, 0.17);
+const FLASH_CLOUD = C(0.24, 0.27, 0.38);
+const FLASH_HEMI = C(0.5, 0.6, 0.85);
 const HEMI_SKY_DAY = C(0.6, 0.68, 0.86);
 const HEMI_SKY_GOLD = C(0.6, 0.45, 0.55);
 const HEMI_SKY_NIGHT = C(0.1, 0.15, 0.33);
@@ -252,11 +272,22 @@ export async function createEnvironment(
     twilight =
       smoothstep(-0.22, -0.02, sunY) * (1 - smoothstep(-0.02, 0.1, sunY));
 
+    // how bad the night is; the red comes later than the rest
+    const bad = t.horror;
+    const blood = smoothstep(0.3, 0.95, bad);
+    const { flash } = storm;
+
     // fog colour + density
     fogColor.copy(FOG_DAY).lerp(FOG_GOLD, gold);
     fogColor.lerp(FOG_TWI, tw);
     fogColor.lerp(FOG_NIGHT, smoothstep(-0.04, -0.2, sunY));
-    fog.density = lerp(lerp(T.fogDay, T.fogGold, gold), T.fogNight, nightSky);
+    fogColor.lerp(FOG_BLOOD, blood * nightSky);
+    fogColor.lerp(FLASH_FOG, flash);
+    fog.density = lerp(
+      lerp(T.fogDay, T.fogGold, gold),
+      lerp(T.fogNight, T.fogHorror, bad),
+      nightSky,
+    );
 
     // directional light: sun or moon, whichever is brighter (both ~0 at the hand-over)
     const sunI =
@@ -276,6 +307,7 @@ export async function createEnvironment(
       lightDir.copy(t.moonDir);
       light.intensity = moonI;
       light.color.copy(MOON_COL).lerp(MOON_COL_LOW, moonLowness(moonY));
+      light.color.lerp(MOON_COL_BLOOD, blood);
     }
     if (lightDir.y < 0.1) {
       lightDir.y = 0.1;
@@ -286,11 +318,14 @@ export async function createEnvironment(
     hemi.color
       .copy(HEMI_SKY_DAY)
       .lerp(HEMI_SKY_GOLD, gold)
-      .lerp(HEMI_SKY_NIGHT, nightSky);
+      .lerp(HEMI_SKY_NIGHT, nightSky)
+      .lerp(HEMI_SKY_BLOOD, blood * nightSky)
+      .lerp(FLASH_HEMI, flash * 0.5);
     hemi.groundColor
       .copy(HEMI_GND_DAY)
       .lerp(HEMI_GND_GOLD, gold)
-      .lerp(HEMI_GND_NIGHT, nightSky);
+      .lerp(HEMI_GND_NIGHT, nightSky)
+      .lerp(HEMI_GND_BLOOD, blood * nightSky);
     // the low sun barely reaches the ground: lift the sky fill through dusk and dawn
     const fill = gold * (1 - nightSky) * T.hemiTwilight;
     hemi.intensity = lerp(T.hemiDay, T.hemiNight, nightSky) + fill;
@@ -302,7 +337,7 @@ export async function createEnvironment(
 
     renderer.toneMappingExposure = lerp(
       lerp(T.exposureDay, T.exposureGold, gold),
-      T.exposureNight,
+      T.exposureNight * lerp(1, T.exposureHorror, bad),
       nightSky,
     );
 
@@ -312,7 +347,8 @@ export async function createEnvironment(
     du.uSunDir.value.copy(t.sunDir);
     du.uNight.value = nightSky;
     du.uTwilight.value = twilight;
-    const moonR = aimMoon(dome, t.moonDir, moonBehind);
+    const moonR = aimMoon(dome, t.moonDir, moonBehind, blood);
+    du.uFlash.value.copy(FLASH_FOG).multiplyScalar(flash * 0.7);
     const moonVis = smoothstep(-0.02, 0.06, moonY) * nightSky;
     du.uMoonVis.value = moonVis;
     du.uTime.value = elapsed;
@@ -333,13 +369,19 @@ export async function createEnvironment(
         .lerp(CLOUD_LIT_GOLD, gold)
         .lerp(CLOUD_LIT_GLOW, glow)
         .lerp(CLOUD_LIT_NIGHT, dark)
-        .lerp(CLOUD_LIT_MOON, moon);
+        .lerp(CLOUD_LIT_MOON, moon)
+        .lerp(CLOUD_MOON_BLOOD, moon * blood)
+        .lerp(FLASH_CLOUD, flash);
       clouds.shade
         .copy(CLOUD_SHADE_DAY)
         .lerp(CLOUD_SHADE_GOLD, gold)
-        .lerp(CLOUD_SHADE_NIGHT, nightSky);
+        .lerp(CLOUD_SHADE_NIGHT, nightSky)
+        .lerp(CLOUD_SHADE_BLOOD, nightSky * blood);
       clouds.setOpacity(lerp(1, 0.86, nightSky));
-      moonAura.copy(MOON_AURA).multiplyScalar(moonVis);
+      moonAura
+        .copy(MOON_AURA)
+        .lerp(MOON_AURA_BLOOD, blood)
+        .multiplyScalar(moonVis);
       const moonLit = moonVis > 0 && sunY <= -0.115;
       clouds.setMoon(moonLit ? moonR : 0, moonAura, moonBehind);
       cloudLight.copy(sunY > -0.115 ? t.sunDir : t.moonDir);
@@ -354,6 +396,10 @@ export async function createEnvironment(
         .copy(SHAFT_DAY)
         .lerp(SHAFT_GOLD, gold)
         .multiplyScalar(smoothstep(-0.02, 0.08, sunY));
+      post.ao.mist = nightSky * smoothstep(0.12, 0.9, bad) * T.mistHorror;
+      post.ao.mistTime = elapsed;
+      // droplets are white: the mist is paler than the fog behind it
+      post.ao.mistColor.copy(fogColor).lerp(light.color, 0.045 * nightSky);
       post.bloom.strength = lerp(
         T.bloomStrengthDay,
         T.bloomStrengthNight,
@@ -366,9 +412,18 @@ export async function createEnvironment(
       );
       const g = post.grade.uniforms;
       g.uNight.value = nightSky;
+      g.uHorror.value = bad * nightSky;
       g.uGold.value = gold * (1 - nightSky);
-      g.uVignette.value = lerp(T.vignetteDay, T.vignetteNight, nightSky);
-      g.uGrain.value = lerp(T.grainDay, T.grainNight, nightSky);
+      g.uVignette.value = lerp(
+        T.vignetteDay,
+        lerp(T.vignetteNight, T.vignetteHorror, bad),
+        nightSky,
+      );
+      g.uGrain.value = lerp(
+        T.grainDay,
+        lerp(T.grainNight, T.grainHorror, bad),
+        nightSky,
+      );
       g.uTime.value = elapsed;
     }
   }
@@ -418,6 +473,7 @@ export async function createEnvironment(
     update(dt: number) {
       elapsed += dt;
       clock.update(dt);
+      updateStorm(dt);
       ambience?.update(dt);
     },
 

@@ -24,7 +24,7 @@ export const TUNE = {
   waveIntervalMin: 55,
   waveCountBase: 3,
   waveCountPerNight: 2,
-  waveCountPerWave: 1.6,
+  waveCountPerWave: 1.3,
   waveCountMax: 30,
   runnerFromWave: 1, // 0-based wave index (= "wave 2")
   groupSize: 6,
@@ -43,9 +43,19 @@ export const TUNE = {
   /** On fire: seconds, health lost per second, chance per second to pass it on by touch. */
   fire: { time: 5, damage: 17, spread: 0.35, reach: 0.95 },
 
-  /** Corpses. */
-  corpseLife: 30,
-  corpseSink: 5,
+  /** Chances that a blow takes something off (0..1). */
+  gore: {
+    head: 0.8, // deadly hits to the head
+    chestHead: 0.3, // deadly arrows high in the chest
+    limbDead: 0.9, // deadly arrows to a limb
+    limb: 0.5, // arrows to a limb of one that lives on
+    minBlow: 36, // from arrows drawn less than half nothing comes off
+    bladeHead: 0.45, // deadly cuts
+    bladeArm: 0.22, // other cuts
+  },
+  /** By the end of a night the dead are this much faster, and come this much sooner. */
+  lateHaste: 0.18,
+  lateWaves: 0.2,
   /** Dawn: zombies burn at a random moment within this window (s after dawn starts). */
   dawnBurnMin: 1.5,
   dawnBurnMax: 15.5,
