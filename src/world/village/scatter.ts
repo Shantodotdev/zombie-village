@@ -18,10 +18,10 @@ import {
   bakeImpostor,
   buildFoliage,
   foliageMaterial,
-  thickenCrown,
+  leafDepthMaterial,
   type Impostor,
+  type Species,
 } from "../trees";
-import { fallbackTree } from "./fallback";
 import {
   applySway,
   getModel,
@@ -39,13 +39,13 @@ import {
 /* Tuning knobs                                                        */
 /* ------------------------------------------------------------------ */
 export const SCATTER = {
-  /** full-detail trees closer than this (m) */
-  treeLod0: 48,
-  /** reduced meshes up to here, baked impostor cards beyond */
-  treeLod1: 100,
+  /** full, reduced and distant tree meshes up to here (m), baked impostor cards beyond */
+  treeLods: [21, 52, 102],
   villageTrees: 150,
   forestTrees: 1000,
-  /** impostor-only trees and bushes that close the horizon */
+  /** trees between the houses, round the fields and the pond, and out in the meadows */
+  innerTrees: { yards: 46, hedgerows: 90, shore: 20, meadows: 225 },
+  /** extra trees and bushes outside the walkable area that close the horizon */
   backdropTrees: 1700,
   backdropBushes: 1800,
   forestBushes: 1100,
@@ -115,8 +115,13 @@ export class LodField {
         im.castShadow = d.cast;
         im.receiveShadow = true;
         im.name = `${name}_L${this.levels.length}`;
+        // near trees first, they hide much of what is behind them
+        if (d.cap < 1e9) im.renderOrder = this.levels.length - defs.length;
         group.add(im);
-        if (d.solid) solidList.push(im);
+        const leafy = (p.material as THREE.Material).name === "card_leaves";
+        if (leafy && d.cast) im.customDepthMaterial = leafDepthMaterial;
+        // arrows and rays pass between leaves, only wood stops them
+        if (d.solid && !leafy) solidList.push(im);
         meshes.push(im);
       }
       this.levels.push({ max: d.max, cap: d.cap, meshes });
@@ -181,9 +186,17 @@ export class LodField {
       }
     }
     cnt.fill(0);
-    for (let i = 0; i < n; i++) {
+    // nearest first inside the mesh levels: early depth test then skips hidden leaves
+    const near: number[] = [];
+    if (L > 1) {
+      for (let i = 0; i < n; i++) if (lv[i] >= 0 && lv[i] < L - 1) near.push(i);
+      near.sort((a, b) => d2[a] - d2[b]);
+    }
+    const m0 = near.length;
+    for (let q = 0; q < m0 + n; q++) {
+      const i = q < m0 ? near[q] : q - m0;
       const l = lv[i];
-      if (l < 0) continue;
+      if (l < 0 || (q >= m0 && L > 1 && l < L - 1)) continue;
       const c = cnt[l]++;
       const src = this.mats.subarray(i * 16, i * 16 + 16);
       for (const m of this.levels[l].meshes) {
@@ -297,6 +310,18 @@ function blocked(
   return false;
 }
 
+/** In front of a house door, where people and zombies have to get through. */
+function doorway(x: number, z: number): boolean {
+  for (const h of HOUSES) {
+    const dx = x - h.x;
+    const dz = z - h.z;
+    const out = dx * Math.sin(h.rot) + dz * Math.cos(h.rot);
+    const side = dx * Math.cos(h.rot) - dz * Math.sin(h.rot);
+    if (out > 0 && out < h.d / 2 + 8 && Math.abs(side) < 3.2) return true;
+  }
+  return false;
+}
+
 class Spacing {
   private cells = new Map<string, number[]>();
   constructor(private cell: number) {}
@@ -358,11 +383,9 @@ const SLOTS = [
 
 interface Kind {
   name: string;
-  lod0: ModelPart[];
-  lod1: ModelPart[];
+  lods: ModelPart[][];
   far: Impostor;
-  cap0: number;
-  cap1: number;
+  caps: number[];
 }
 
 export interface ScatterOut {
@@ -370,114 +393,55 @@ export interface ScatterOut {
   report: Record<string, string>;
 }
 
-/** Natural tint variation per plant: deeper, yellower or bluer greens. */
+/** Natural tint variation per plant: a little deeper, yellower or cooler. */
 function leafTint(r: Rng, far: boolean): THREE.Color {
-  const l = 0.78 + r() * 0.4;
+  const l = 0.84 + r() * 0.3;
   const warm = r();
   const k = far ? 0.92 : 1;
   return new THREE.Color(
-    l * k * (0.86 + 0.34 * warm),
-    l * k * (0.96 + 0.1 * warm),
-    l * k * (1.06 - 0.3 * warm),
+    l * k * (0.92 + 0.22 * warm),
+    l * k * (0.97 + 0.06 * warm),
+    l * k * (0.94 - 0.12 * warm),
   );
 }
 
 async function buildKinds(
   ctx: GameContext,
-  mats: Mats,
   report: Record<string, string>,
 ): Promise<{ kinds: Kind[]; bush: Kind }> {
-  const scans = await Promise.all(
-    ["island_tree_01", "island_tree_02"].map(async (id) => ({
-      id,
-      l0: await loadModelFile(ctx, id),
-      l1: await loadModelFile(ctx, id, "_lod1"),
-    })),
-  );
-  const isLeaf = (p: ModelPart) =>
-    /leaves/i.test((p.material as THREE.Material).name);
-  const leafPart = scans[0].l0?.parts.find(isLeaf);
-  const atlas = leafPart
-    ? ((leafPart.material as THREE.MeshStandardMaterial).map
-        ?.image as CanvasImageSource)
-    : null;
-  const fol = await buildFoliage(ctx, atlas);
-  const sway = (parts: ModelPart[], h: number) => {
-    for (const p of parts) {
-      const m = p.material as THREE.Material;
-      applySway(m, 0.8, h);
-      const kindKey = m.name === "card_leaves" ? "card" : "solid";
-      // scanned leaves carry their own name but share the card shader
-      const key = `${/leaves/i.test(m.name) ? "card" : kindKey}-sway${h}`;
-      m.customProgramCacheKey = () => key;
-    }
-  };
+  const fol = await buildFoliage(ctx);
   const kind = (
     name: string,
-    lod0: Model,
-    lod1: Model,
+    sp: Species,
     cap0: number,
     cap1: number,
+    cap2: number,
   ): Kind => {
-    const far = bakeImpostor(ctx.renderer, lod0);
-    report[name] = "ok";
-    return { name, lod0: lod0.parts, lod1: lod1.parts, far, cap0, cap1 };
-  };
-
-  const oaks: Kind[] = [];
-  for (const sc of scans) {
-    let l0 = sc.l0;
-    let l1 = sc.l1 ?? sc.l0;
-    if (!l0 || !l1) {
-      report[sc.id] = "FALLBACK";
-      l0 = fallbackTree(mats, oaks.length, 0);
-      l1 = fallbackTree(mats, oaks.length, 1);
-    } else {
-      for (const p of [...l0.parts, ...l1.parts]) {
-        const mm = p.material as THREE.MeshStandardMaterial;
-        // leaves and bark are matte: no blue sky sheen
-        mm.roughness = 1;
-        mm.roughnessMap = null;
-        mm.envMapIntensity = 0.3;
-        if (isLeaf(p)) {
-          p.material = foliageMaterial(
-            mm.map!,
-            new THREE.Color(0.95, 0.9, 0.62),
-            false,
-          );
-          (p.material as THREE.Material).name = mm.name;
-        }
-        // the scanned bark is very pale: without this trunks read as white ghosts
-        else mm.color.setRGB(0.46, 0.37, 0.27);
-      }
-      const leaves = l0.parts.find(isLeaf);
-      if (leaves) {
-        const near = thickenCrown(leaves.geometry, 300, 0.55, fol.oakLeaves);
-        const mid = thickenCrown(leaves.geometry, 120, 0.8, fol.oakLeaves);
-        l0 = { ...l0, parts: [...l0.parts, near] };
-        l1 = { ...l1, parts: [...l1.parts, mid] };
-      }
+    const h = Math.round(sp.lods[0].height);
+    for (const p of sp.lods.flatMap((l) => l.parts)) {
+      const m = p.material as THREE.Material;
+      applySway(m, 0.8, h);
+      const key = `${m.name === "card_leaves" ? "card" : "solid"}-sway${h}`;
+      m.customProgramCacheKey = () => key;
     }
-    sway([...l0.parts, ...l1.parts], Math.round(Math.max(4, l0.height)));
-    oaks.push(kind(sc.id, l0, l1, 7, 30));
-  }
-  const proc = (
-    name: string,
-    sp: { lod0: Model; lod1: Model },
-    cap0: number,
-    cap1: number,
-  ) => {
-    sway([...sp.lod0.parts, ...sp.lod1.parts], Math.round(sp.lod0.height));
-    return kind(name, sp.lod0, sp.lod1, cap0, cap1);
+    const far = bakeImpostor(ctx.renderer, sp.lods[0]);
+    report[name] = "ok";
+    return {
+      name,
+      lods: sp.lods.map((l) => l.parts),
+      far,
+      caps: [cap0, cap1, cap2],
+    };
   };
   return {
     kinds: [
-      ...oaks,
-      proc("beech", fol.beech, 24, 110),
-      proc("birch", fol.birch, 16, 90),
-      proc("spruce", fol.spruce, 20, 110),
+      kind("oak_a", fol.oakA, 6, 22, 60),
+      kind("oak_b", fol.oakB, 5, 18, 50),
+      kind("beech", fol.beech, 9, 44, 170),
+      kind("birch", fol.birch, 8, 32, 110),
+      kind("spruce", fol.spruce, 8, 36, 130),
     ],
-    bush: proc("bush", fol.bush, 30, 140),
+    bush: kind("bush", fol.bush, 14, 45, 150),
   };
 }
 
@@ -492,7 +456,7 @@ export async function buildScatter(
   const solid = ctx.solidMeshes;
   const camera = ctx.camera;
 
-  const { kinds, bush } = await buildKinds(ctx, mats, report);
+  const { kinds, bush } = await buildKinds(ctx, report);
   const [OAK_A, OAK_B, BEECH, BIRCH, SPRUCE] = [0, 1, 2, 3, 4];
   // separate stream: looks must not disturb the layout stream
   const look = mulberry32(4242);
@@ -528,11 +492,11 @@ export async function buildScatter(
     const y = ctx.terrain.heightAt(x, z) - 0.12;
     const m = placeMatrix(x, y, z, rng() * 6.283, s, 0.06, rng);
     const k = speciesAt(x, z, slot, look());
-    // scans are 3-5 m and use the layout scale; procedural species are authored in metres
+    // species are authored in metres; oaks follow the layout scale (0.85 .. 1.3)
     if (k !== OAK_A && k !== OAK_B) {
       const f = (0.8 + look() * 0.55) / s;
       m.scale(new V3(f, f * (0.9 + look() * 0.25), f));
-    }
+    } else m.scale(new V3(1 / 2.4, 1 / 2.4, 1 / 2.4));
     perKind[k].push(m);
     tints[k].push(leafTint(look, false));
     spacing.add(x, z);
@@ -574,36 +538,67 @@ export async function buildScatter(
   }
   report.forestTrees = String(fp);
 
-  kinds.forEach((k, i) => {
-    const total = perKind[i].length;
-    if (!total) return;
-    report[k.name] = `x${total}`;
-    const f = new LodField(
-      [
-        {
-          max: SCATTER.treeLod0,
-          cap: k.cap0,
-          parts: k.lod0,
-          cast: true,
-          solid: true,
-        },
-        {
-          max: SCATTER.treeLod1,
-          cap: k.cap1,
-          parts: k.lod1,
-          cast: false,
-          solid: true,
-        },
-        { max: 1e5, cap: 1e9, parts: [k.far.part], cast: false },
-      ],
-      total,
-      group,
-      solid,
-      "tree_" + k.name,
+  /* ---------- trees everywhere else: own stream, so the layout above stays put ---------- */
+  {
+    const ir = mulberry32(3131);
+    const plant = (
+      want: number,
+      gap: number,
+      clear: number,
+      at: () => [number, number],
+    ): number => {
+      let n = 0;
+      for (let a = 0; a < want * 60 && n < want; a++) {
+        const [x, z] = at();
+        if (Math.max(Math.abs(x), Math.abs(z)) > PLAY_HALF - 4) continue;
+        if (blocked(ctx, x, z, 2.4, 2.6, 1.8)) continue;
+        // leave room to walk between the trunk and whatever stands there already
+        if (!ctx.collision.isFree(x, z, clear)) continue;
+        if (doorway(x, z)) continue;
+        if (!spacing.ok(x, z, gap)) continue;
+        addTree(x, z);
+        n++;
+      }
+      return n;
+    };
+    const along = (
+      r: { x0: number; x1: number; z0: number; z1: number },
+      off: number,
+    ): [number, number] => {
+      const w = r.x1 - r.x0;
+      const d = r.z1 - r.z0;
+      const t = ir() * 2 * (w + d);
+      const o = off + ir() * 5;
+      if (t < w) return [r.x0 + t, r.z0 - o];
+      if (t < 2 * w) return [r.x0 + t - w, r.z1 + o];
+      if (t < 2 * w + d) return [r.x0 - o, r.z0 + t - 2 * w];
+      return [r.x1 + o, r.z0 + t - 2 * w - d];
+    };
+    const disc = (r0: number, r1: number): [number, number] => {
+      const r = Math.sqrt(r0 * r0 + ir() * (r1 * r1 - r0 * r0));
+      const t = ir() * Math.PI * 2;
+      return [Math.cos(t) * r, Math.sin(t) * r];
+    };
+    const want = SCATTER.innerTrees;
+    const yards = plant(want.yards, 7, 1.9, () => disc(SQUARE.r + 4, 62));
+    const hedges = plant(want.hedgerows, 5, 1.7, () =>
+      along(ir() < 0.5 ? PASTURE : CROP_FIELD, 2.2),
     );
-    f.setInstances(perKind[i], tints[i]);
-    fields.push(f);
-  });
+    const shore = plant(want.shore, 6, 1.7, () => {
+      const t = ir() * Math.PI * 2;
+      const k = 1.22 + ir() * 0.35;
+      const lx = Math.cos(t) * POND.rx * k;
+      const lz = Math.sin(t) * POND.rz * k;
+      const c = Math.cos(POND.rot);
+      const s = Math.sin(POND.rot);
+      return [POND.x + lx * c - lz * s, POND.z + lx * s + lz * c];
+    });
+    const meadows = plant(want.meadows, 5.5, 1.7, () => [
+      (ir() - 0.5) * 2 * (FOREST_INNER + 4),
+      (ir() - 0.5) * 2 * (FOREST_INNER + 4),
+    ]);
+    report.innerTrees = `${yards} yards, ${hedges} hedgerows, ${shore} shore, ${meadows} meadows`;
+  }
 
   /* ---------- understorey and backdrop (close the gaps under the canopy) ---------- */
   const back = mulberry32(9001);
@@ -629,11 +624,86 @@ export async function buildScatter(
     if (blocked(ctx, x, z, 3, 8, 4)) continue;
     addBush(x, z, 0.6 + back() * 0.9);
   }
+  // behind the walkable area only, so nothing here can be walked through
+  const outer = PLAY_HALF + 3;
+  const ring = (
+    count: number,
+    from: number,
+    scale: () => number,
+    list: THREE.Matrix4[],
+    colors: THREE.Color[],
+  ) => {
+    for (let a = 0, n = 0; a < count * 12 && n < count; a++) {
+      const x = (back() - 0.5) * 2 * (MAP_HALF - 1);
+      const z = (back() - 0.5) * 2 * (MAP_HALF - 1);
+      if (Math.max(Math.abs(x), Math.abs(z)) < from) continue;
+      if (blocked(ctx, x, z, 3, 8, 4)) continue;
+      list.push(
+        placeMatrix(
+          x,
+          ctx.terrain.heightAt(x, z) - 0.3,
+          z,
+          back() * 6.283,
+          scale(),
+        ),
+      );
+      colors.push(leafTint(back, true));
+      n++;
+    }
+  };
+  // two silhouettes are enough at this range
+  for (const [i, share] of [
+    [BEECH, 0.55],
+    [SPRUCE, 0.45],
+  ])
+    ring(
+      Math.round(SCATTER.backdropTrees * share),
+      outer,
+      () => 0.8 + back() * 0.7,
+      perKind[i],
+      tints[i],
+    );
+  ring(
+    SCATTER.backdropBushes,
+    PLAY_HALF - 6,
+    () => 1 + back() * 1.3,
+    bushes,
+    bushTints,
+  );
+
+  kinds.forEach((k, i) => {
+    const total = perKind[i].length;
+    if (!total) return;
+    report[k.name] = `x${total}`;
+    const f = new LodField(
+      [
+        ...k.lods.map((parts, l) => ({
+          max: SCATTER.treeLods[l],
+          cap: k.caps[l],
+          parts,
+          cast: l < 2,
+          solid: true,
+        })),
+        { max: 1e5, cap: 1e9, parts: [k.far.part], cast: false },
+      ],
+      total,
+      group,
+      solid,
+      "tree_" + k.name,
+    );
+    f.setInstances(perKind[i], tints[i]);
+    fields.push(f);
+  });
+
   {
     const f = new LodField(
       [
-        { max: 40, cap: bush.cap0, parts: bush.lod0, cast: false },
-        { max: 75, cap: bush.cap1, parts: bush.lod1, cast: false },
+        ...bush.lods.map((parts, l) => ({
+          max: [16, 38, 75][l],
+          cap: bush.caps[l],
+          parts,
+          cast: false,
+        })),
         { max: 1e5, cap: 1e9, parts: [bush.far.part], cast: false },
       ],
       bushes.length,
@@ -644,58 +714,6 @@ export async function buildScatter(
     f.setInstances(bushes, bushTints);
     fields.push(f);
   }
-  const ring = (
-    k: Kind,
-    count: number,
-    from: number,
-    scale: () => number,
-    name: string,
-  ) => {
-    const im = new THREE.InstancedMesh(
-      k.far.part.geometry,
-      k.far.part.material,
-      count,
-    );
-    let n = 0;
-    for (let a = 0; a < count * 12 && n < count; a++) {
-      const x = (back() - 0.5) * 2 * (MAP_HALF - 1);
-      const z = (back() - 0.5) * 2 * (MAP_HALF - 1);
-      if (Math.max(Math.abs(x), Math.abs(z)) < from) continue;
-      if (blocked(ctx, x, z, 3, 8, 4)) continue;
-      im.setMatrixAt(
-        n,
-        placeMatrix(x, ctx.terrain.heightAt(x, z) - 0.3, z, 0, scale()),
-      );
-      im.setColorAt(n, leafTint(back, true));
-      n++;
-    }
-    im.count = n;
-    im.frustumCulled = false;
-    im.name = name;
-    group.add(im);
-  };
-  // behind the walkable area only, so nothing here can be walked through
-  const outer = PLAY_HALF + 3;
-  // two silhouettes are enough at this range and keep the draw calls down
-  for (const [i, share] of [
-    [BEECH, 0.55],
-    [SPRUCE, 0.45],
-  ])
-    ring(
-      kinds[i],
-      Math.round(SCATTER.backdropTrees * share),
-      outer,
-      () => 0.8 + back() * 0.7,
-      "backdrop_" + kinds[i].name,
-    );
-  ring(
-    bush,
-    SCATTER.backdropBushes,
-    PLAY_HALF - 6,
-    () => 1 + back() * 1.3,
-    "backdrop_bush",
-  );
-
   /* ---------- pebbles along path edges, the square and the shore ---------- */
   {
     const geo = new THREE.IcosahedronGeometry(1, 0);
@@ -770,6 +788,12 @@ export async function buildScatter(
 
   /* ---------- shrubs ---------- */
   const shrubIds = ["shrub_01", "shrub_02", "shrub_03", "shrub_04"];
+  const SHRUB_TINT = [
+    new THREE.Color(0.75, 0.72, 0.6),
+    new THREE.Color(0.42, 0.5, 0.26),
+    new THREE.Color(0.68, 0.7, 0.55),
+    new THREE.Color(0.48, 0.55, 0.34),
+  ];
   const shrubModels: Model[] = [];
   for (const id of shrubIds) {
     const m = await getModel(ctx, id, mats);
@@ -779,8 +803,17 @@ export async function buildScatter(
           p.material = (p.material as THREE.Material).clone();
         report[id] = "FALLBACK";
       } else report[id] = "model";
-      for (const p of m.parts)
+      for (const p of m.parts) {
+        // the scans are pale and glossy: matte and greener, or they read as dead sticks
+        const src = p.material as THREE.MeshStandardMaterial;
+        if (src.map)
+          p.material = foliageMaterial(
+            src.map,
+            SHRUB_TINT[shrubModels.length],
+            false,
+          );
         applySway(p.material, 0.7, Math.max(1, m.height));
+      }
       shrubModels.push(m);
     }
   }

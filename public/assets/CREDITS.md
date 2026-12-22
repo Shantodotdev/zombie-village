@@ -35,6 +35,15 @@ Processed (decimated, re-packed foliage cards, merged, resized) by `tools/assets
 - wooden_lantern_01: https://polyhaven.com/a/wooden_lantern_01 -> wooden_lantern_01
 - wooden_picnic_table: https://polyhaven.com/a/wooden_picnic_table -> wooden_picnic_table
 
+### Trees and bushes (`tools/trees/build_foliage.py`, no model geometry used)
+
+- `textures/foliage/leaves.webp`: twig sprays composed from the leaf photos of https://polyhaven.com/a/island_tree_01
+- `textures/foliage/spruce.webp`: needle boughs composed from the twig photos of https://polyhaven.com/a/fir_tree_01
+- `textures/bark_oak`: https://polyhaven.com/a/tree_bark_03
+- `textures/bark_beech`: https://polyhaven.com/a/chinese_hackberry_bark
+- `textures/bark_birch`: https://polyhaven.com/a/sakura_bark (recoloured, scars and lenticels painted by the script)
+- `textures/bark_spruce`: bark of https://polyhaven.com/a/fir_tree_01
+
 ## Quaternius via Poly Pizza (CC0 1.0)
 
 - Cow (Animated Animal Pack): https://poly.pizza/m/26zM1outCr, author Quaternius (https://quaternius.com) -> skeleton and animation clips of `models/cow.glb`; the mesh and `textures/cow/` are own work (CC0), made by `tools/assets/realistic_cow.py`.
