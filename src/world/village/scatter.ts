@@ -13,13 +13,17 @@ import {
   POND,
   SQUARE,
 } from "../layout";
-import { pondPoint, pondQ } from "../ground/ground";
+import { getGround, pondPoint, pondQ } from "../ground/ground";
+import { bankAt, millDist } from "../ground/riverBed";
+import { RIVER_LINE } from "../ground/riverShape";
+import { openBank } from "../river-plants";
+import { riverStones } from "../river-stones";
 import {
-  bakeImpostor,
   buildFoliage,
   foliageMaterial,
-  leafDepthMaterial,
-  type Impostor,
+  shrinkAway,
+  TreeDetail,
+  TreeField,
   type Species,
 } from "../trees";
 import {
@@ -39,8 +43,6 @@ import {
 /* Tuning knobs                                                        */
 /* ------------------------------------------------------------------ */
 export const SCATTER = {
-  /** full, reduced and distant tree meshes up to here (m), baked impostor cards beyond */
-  treeLods: [21, 52, 102],
   villageTrees: 150,
   forestTrees: 1000,
   /** trees between the houses, round the fields and the pond, and out in the meadows */
@@ -59,72 +61,49 @@ export const SCATTER = {
 const V3 = THREE.Vector3;
 
 /* ------------------------------------------------------------------ */
-/* LOD instanced field                                                 */
+/* Instances near the player                                           */
 /* ------------------------------------------------------------------ */
 
-interface LevelDef {
-  /** distance (m) up to which this level is used */
+interface NearDef {
+  /** distance (m) up to which they are drawn; they shrink away on the last stretch */
   max: number;
-  cap: number;
   parts: ModelPart[];
   cast: boolean;
   solid?: boolean;
 }
 
-interface Level {
-  max: number;
-  cap: number;
-  meshes: THREE.InstancedMesh[];
-}
-
-export class LodField {
-  n = 0;
-  mats = new Float32Array(0);
+export class NearField {
+  private n = 0;
+  private mats: Float32Array;
   private cols: Float32Array | null = null;
-  private xs = new Float32Array(0);
-  private zs = new Float32Array(0);
-  private levels: Level[] = [];
-  private d2 = new Float32Array(0);
-  private lv = new Int8Array(0);
-  private counts: number[];
+  private meshes: THREE.InstancedMesh[] = [];
   private lastX = 1e9;
   private lastZ = 1e9;
 
   constructor(
-    defs: LevelDef[],
+    private def: NearDef,
     private capacity: number,
     group: THREE.Group,
     solidList: THREE.Object3D[],
     name: string,
   ) {
-    this.counts = defs.map(() => 0);
     this.mats = new Float32Array(capacity * 16);
-    this.xs = new Float32Array(capacity);
-    this.zs = new Float32Array(capacity);
-    this.d2 = new Float32Array(capacity);
-    this.lv = new Int8Array(capacity);
     const bound = new THREE.Sphere(new V3(0, 40, 0), MAP_HALF * 1.6);
-    for (const d of defs) {
-      const meshes: THREE.InstancedMesh[] = [];
-      for (const p of d.parts) {
-        const im = new THREE.InstancedMesh(p.geometry, p.material, capacity);
-        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        im.count = 0;
-        im.frustumCulled = false;
-        im.boundingSphere = bound;
-        im.castShadow = d.cast;
-        im.receiveShadow = true;
-        im.name = `${name}_L${this.levels.length}`;
-        // near trees first, they hide much of what is behind them
-        if (d.cap < 1e9) im.renderOrder = this.levels.length - defs.length;
-        group.add(im);
-        const leafy = (p.material as THREE.Material).name === "card_leaves";
-        if (leafy && d.cast) im.customDepthMaterial = leafDepthMaterial;
-        // arrows and rays pass between leaves, only wood stops them
-        if (d.solid && !leafy) solidList.push(im);
-        meshes.push(im);
-      }
-      this.levels.push({ max: d.max, cap: d.cap, meshes });
+    for (const p of def.parts) {
+      // three metres to spare: the list is only renewed every now and then
+      for (const m of [p.material].flat())
+        shrinkAway(m, (def.max - 3) * 0.75, def.max - 3);
+      const im = new THREE.InstancedMesh(p.geometry, p.material, capacity);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.count = 0;
+      im.frustumCulled = false;
+      im.boundingSphere = bound;
+      im.castShadow = def.cast;
+      im.receiveShadow = true;
+      im.name = `${name}_L0`;
+      group.add(im);
+      if (def.solid) solidList.push(im);
+      this.meshes.push(im);
     }
   }
 
@@ -132,88 +111,42 @@ export class LodField {
     if (colors) {
       this.cols = new Float32Array(this.capacity * 3);
       colors.forEach((c, i) => c.toArray(this.cols!, i * 3));
-      for (const l of this.levels)
-        for (const m of l.meshes)
-          m.instanceColor = new THREE.InstancedBufferAttribute(
-            new Float32Array(this.capacity * 3).fill(1),
-            3,
-          );
+      for (const m of this.meshes)
+        m.instanceColor = new THREE.InstancedBufferAttribute(
+          new Float32Array(this.capacity * 3).fill(1),
+          3,
+        );
     }
     this.n = Math.min(list.length, this.capacity);
-    const p = new V3();
-    for (let i = 0; i < this.n; i++) {
-      list[i].toArray(this.mats, i * 16);
-      p.setFromMatrixPosition(list[i]);
-      this.xs[i] = p.x;
-      this.zs[i] = p.z;
-    }
+    for (let i = 0; i < this.n; i++) list[i].toArray(this.mats, i * 16);
   }
 
   rebucket(cx: number, cz: number, force = false): void {
-    if (!force) {
-      const dx = cx - this.lastX;
-      const dz = cz - this.lastZ;
-      if (dx * dx + dz * dz < 1.5 * 1.5) return;
-    }
+    if (!force && Math.hypot(cx - this.lastX, cz - this.lastZ) < 1.5) return;
     this.lastX = cx;
     this.lastZ = cz;
-    const L = this.levels.length;
-    const cnt = this.counts;
-    cnt.fill(0);
-    const { n, xs, zs, d2, lv } = this;
-    let overflow = false;
-    for (let i = 0; i < n; i++) {
-      const dx = xs[i] - cx;
-      const dz = zs[i] - cz;
-      const dd = dx * dx + dz * dz;
-      d2[i] = dd;
-      let l = 0;
-      while (l < L && dd >= this.levels[l].max * this.levels[l].max) l++;
-      lv[i] = l < L ? l : -1;
-      if (l < L && ++cnt[l] > this.levels[l].cap) overflow = true;
+    const { mats, cols, meshes } = this;
+    let k = 0;
+    for (let i = 0; i < this.n; i++) {
+      const o = i * 16;
+      if (Math.hypot(mats[o + 12] - cx, mats[o + 14] - cz) >= this.def.max)
+        continue;
+      for (const m of meshes) {
+        m.instanceMatrix.array.set(mats.subarray(o, o + 16), k * 16);
+        if (cols)
+          m.instanceColor!.array.set(cols.subarray(i * 3, i * 3 + 3), k * 3);
+      }
+      k++;
     }
-    if (overflow) {
-      const order = Array.from({ length: n }, (_, i) => i).sort(
-        (a, b) => d2[a] - d2[b],
-      );
-      cnt.fill(0);
-      for (const i of order) {
-        let l = lv[i];
-        while (l >= 0 && l < L && cnt[l] >= this.levels[l].cap) l++;
-        if (l >= L) l = -1;
-        lv[i] = l;
-        if (l >= 0) cnt[l]++;
+    for (const m of meshes) {
+      m.count = k;
+      for (const a of [m.instanceMatrix, m.instanceColor]) {
+        if (!a || !k) continue;
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, k * a.itemSize);
+        a.needsUpdate = true;
       }
     }
-    cnt.fill(0);
-    // nearest first inside the mesh levels: early depth test then skips hidden leaves
-    const near: number[] = [];
-    if (L > 1) {
-      for (let i = 0; i < n; i++) if (lv[i] >= 0 && lv[i] < L - 1) near.push(i);
-      near.sort((a, b) => d2[a] - d2[b]);
-    }
-    const m0 = near.length;
-    for (let q = 0; q < m0 + n; q++) {
-      const i = q < m0 ? near[q] : q - m0;
-      const l = lv[i];
-      if (l < 0 || (q >= m0 && L > 1 && l < L - 1)) continue;
-      const c = cnt[l]++;
-      const src = this.mats.subarray(i * 16, i * 16 + 16);
-      for (const m of this.levels[l].meshes) {
-        (m.instanceMatrix.array as Float32Array).set(src, c * 16);
-        if (this.cols)
-          (m.instanceColor!.array as Float32Array).set(
-            this.cols.subarray(i * 3, i * 3 + 3),
-            c * 3,
-          );
-      }
-    }
-    for (let l = 0; l < L; l++)
-      for (const m of this.levels[l].meshes) {
-        m.count = cnt[l];
-        m.instanceMatrix.needsUpdate = true;
-        if (m.instanceColor) m.instanceColor.needsUpdate = true;
-      }
   }
 }
 
@@ -289,7 +222,20 @@ function inClearing(x: number, z: number, scale = 1): boolean {
   return false;
 }
 
-/** Hard keep-out used by everything (structures, water, paths). */
+const pondWater = (ctx: GameContext, x: number, z: number) =>
+  pondQ(x, z) <= 1.6 && ctx.terrain.waterAt(x, z) !== null;
+
+/**
+ * In the river, closer than `bank` metres to it, or by the mill. Asked only once a plant or stone
+ * has drawn its random numbers, so the river does not reshuffle the rest of the map.
+ */
+function onRiver(x: number, z: number, bank: number, mill = 3): boolean {
+  if (millDist(x, z) < mill) return true;
+  const b = bankAt(x, z);
+  return b !== null && b.d < bank;
+}
+
+/** Hard keep-out used by everything (structures, the pond, paths). */
 function blocked(
   ctx: GameContext,
   x: number,
@@ -298,7 +244,7 @@ function blocked(
   houseMargin: number,
   rectMargin: number,
 ): boolean {
-  if (ctx.terrain.waterAt(x, z) !== null) return true;
+  if (pondWater(ctx, x, z)) return true;
   if (inPondArea(x, z, 1.5)) return true;
   if (distPath(x, z) < pathMargin) return true;
   if (Math.hypot(x - SQUARE.x, z - SQUARE.z) < SQUARE.r + pathMargin)
@@ -383,9 +329,7 @@ const SLOTS = [
 
 interface Kind {
   name: string;
-  lods: ModelPart[][];
-  far: Impostor;
-  caps: number[];
+  species: Species;
 }
 
 export interface ScatterOut {
@@ -410,38 +354,19 @@ async function buildKinds(
   report: Record<string, string>,
 ): Promise<{ kinds: Kind[]; bush: Kind }> {
   const fol = await buildFoliage(ctx);
-  const kind = (
-    name: string,
-    sp: Species,
-    cap0: number,
-    cap1: number,
-    cap2: number,
-  ): Kind => {
-    const h = Math.round(sp.lods[0].height);
-    for (const p of sp.lods.flatMap((l) => l.parts)) {
-      const m = p.material as THREE.Material;
-      applySway(m, 0.8, h);
-      const key = `${m.name === "card_leaves" ? "card" : "solid"}-sway${h}`;
-      m.customProgramCacheKey = () => key;
-    }
-    const far = bakeImpostor(ctx.renderer, sp.lods[0]);
+  const kind = (name: string, species: Species): Kind => {
     report[name] = "ok";
-    return {
-      name,
-      lods: sp.lods.map((l) => l.parts),
-      far,
-      caps: [cap0, cap1, cap2],
-    };
+    return { name, species };
   };
   return {
     kinds: [
-      kind("oak_a", fol.oakA, 6, 22, 60),
-      kind("oak_b", fol.oakB, 5, 18, 50),
-      kind("beech", fol.beech, 9, 44, 170),
-      kind("birch", fol.birch, 8, 32, 110),
-      kind("spruce", fol.spruce, 8, 36, 130),
+      kind("oak_a", fol.oakA),
+      kind("oak_b", fol.oakB),
+      kind("beech", fol.beech),
+      kind("birch", fol.birch),
+      kind("spruce", fol.spruce),
     ],
-    bush: kind("bush", fol.bush, 14, 45, 150),
+    bush: kind("bush", fol.bush),
   };
 }
 
@@ -452,7 +377,7 @@ export async function buildScatter(
 ): Promise<ScatterOut> {
   const report: Record<string, string> = {};
   const rng = mulberry32(777);
-  const fields: LodField[] = [];
+  const fields: NearField[] = [];
   const solid = ctx.solidMeshes;
   const camera = ctx.camera;
 
@@ -497,9 +422,12 @@ export async function buildScatter(
       const f = (0.8 + look() * 0.55) / s;
       m.scale(new V3(f, f * (0.9 + look() * 0.25), f));
     } else m.scale(new V3(1 / 2.4, 1 / 2.4, 1 / 2.4));
-    perKind[k].push(m);
-    tints[k].push(leafTint(look, false));
+    const tint = leafTint(look, false);
     spacing.add(x, z);
+    // the lower valley stays open: a view of the water, not a wall of trunks
+    if (onRiver(x, z, 1.8, 5)) return;
+    perKind[k].push(m);
+    tints[k].push(tint);
     if (Math.abs(x) < PLAY_HALF + 3 && Math.abs(z) < PLAY_HALF + 3)
       ctx.collision.addCircle(x, z, SLOTS[slot].trunkR * s);
   };
@@ -600,22 +528,67 @@ export async function buildScatter(
     report.innerTrees = `${yards} yards, ${hedges} hedgerows, ${shore} shore, ${meadows} meadows`;
   }
 
+  /* ---------- trees leaning out over the river ---------- */
+  {
+    const lr = mulberry32(6161);
+    let n = 0;
+    for (let i = 20; i < RIVER_LINE.length - 20; i += 4) {
+      const s = RIVER_LINE[i];
+      if (Math.abs(s.x) > PLAY_HALF + 10 || lr() > 0.8) continue;
+      const side = lr() < 0.5 ? -1 : 1;
+      const off = side * (s.half + 1.3 + lr() * 1.6);
+      const x = s.x - s.dz * off;
+      const z = s.z + s.dx * off;
+      const lean = 0.1 + lr() * 0.24;
+      const turn = lr() * 6.283;
+      const size = 0.75 + lr() * 0.4;
+      const pick = lr();
+      const tint = leafTint(lr, false);
+      if (onRiver(x, z, 0.7, 6) || openBank(x, z)) continue;
+      if (blocked(ctx, x, z, 3, 5, 3) || !spacing.ok(x, z, 6)) continue;
+      const k = pick < 0.4 ? BIRCH : pick < 0.8 ? BEECH : OAK_A;
+      // tip the trunk about the axis along the bank, crown towards the water
+      const q = new THREE.Quaternion()
+        .setFromAxisAngle(
+          new V3(s.dx * side, 0, s.dz * side).normalize(),
+          -lean,
+        )
+        .multiply(
+          new THREE.Quaternion().setFromAxisAngle(new V3(0, 1, 0), turn),
+        );
+      const f = k === OAK_A ? size * 0.9 : size;
+      perKind[k].push(
+        new THREE.Matrix4().compose(
+          new V3(x, ctx.terrain.heightAt(x, z) - 0.25, z),
+          q,
+          new V3(f, f, f),
+        ),
+      );
+      tints[k].push(tint);
+      spacing.add(x, z);
+      if (Math.abs(x) < PLAY_HALF + 3) ctx.collision.addCircle(x, z, 0.5 * f);
+      n++;
+    }
+    report.riverTrees = String(n);
+  }
+
   /* ---------- understorey and backdrop (close the gaps under the canopy) ---------- */
   const back = mulberry32(9001);
   const addBush = (x: number, z: number, s: number) => {
-    if (ctx.terrain.waterAt(x, z) !== null) return;
-    bushes.push(
-      placeMatrix(
-        x,
-        ctx.terrain.heightAt(x, z) - 0.15,
-        z,
-        back() * 6.283,
-        s,
-        0.08,
-        back,
-      ),
+    if (pondWater(ctx, x, z)) return;
+    const m = placeMatrix(
+      x,
+      ctx.terrain.heightAt(x, z) - 0.15,
+      z,
+      back() * 6.283,
+      s,
+      0.08,
+      back,
     );
-    bushTints.push(leafTint(back, false));
+    const tint = leafTint(back, false);
+    if (onRiver(x, z, 1.6)) return;
+    bushes.push(m);
+    bushTints.push(tint);
   };
   for (let a = 0; a < 40000 && bushes.length < SCATTER.forestBushes; a++) {
     const x = (back() - 0.5) * 2 * (MAP_HALF - 3);
@@ -638,17 +611,18 @@ export async function buildScatter(
       const z = (back() - 0.5) * 2 * (MAP_HALF - 1);
       if (Math.max(Math.abs(x), Math.abs(z)) < from) continue;
       if (blocked(ctx, x, z, 3, 8, 4)) continue;
-      list.push(
-        placeMatrix(
-          x,
-          ctx.terrain.heightAt(x, z) - 0.3,
-          z,
-          back() * 6.283,
-          scale(),
-        ),
+      const m = placeMatrix(
+        x,
+        ctx.terrain.heightAt(x, z) - 0.3,
+        z,
+        back() * 6.283,
+        scale(),
       );
-      colors.push(leafTint(back, true));
+      const tint = leafTint(back, true);
       n++;
+      if (onRiver(x, z, 1.8)) continue;
+      list.push(m);
+      colors.push(tint);
     }
   };
   // two silhouettes are enough at this range
@@ -670,50 +644,53 @@ export async function buildScatter(
     bushes,
     bushTints,
   );
+  // where the river leaves the map the forest closes behind it, or the sky would show below
+  {
+    const er = mulberry32(2727);
+    const ends = RIVER_LINE.filter(
+      (s) => Math.abs(s.x) > MAP_HALF - 14 && Math.abs(s.x) < MAP_HALF - 2,
+    );
+    for (let i = 0; i < 64; i++) {
+      const s = ends[Math.floor(er() * ends.length)];
+      const off = (er() * 2 - 1) * 13;
+      const x = s.x - s.dz * off;
+      const z = s.z + s.dx * off;
+      if (Math.abs(x) > MAP_HALF - 1) continue;
+      const tree = i % 2 === 0;
+      const k = er() < 0.55 ? BEECH : SPRUCE;
+      const m = placeMatrix(
+        x,
+        ctx.terrain.heightAt(x, z) - 0.2,
+        z,
+        er() * 6.283,
+        tree ? 0.75 + er() * 0.6 : 1.3 + er() * 1.2,
+      );
+      (tree ? perKind[k] : bushes).push(m);
+      (tree ? tints[k] : bushTints).push(leafTint(er, true));
+    }
+  }
 
+  const trees: TreeField[] = [];
   kinds.forEach((k, i) => {
     const total = perKind[i].length;
     if (!total) return;
     report[k.name] = `x${total}`;
-    const f = new LodField(
-      [
-        ...k.lods.map((parts, l) => ({
-          max: SCATTER.treeLods[l],
-          cap: k.caps[l],
-          parts,
-          cast: l < 2,
-          solid: true,
-        })),
-        { max: 1e5, cap: 1e9, parts: [k.far.part], cast: false },
-      ],
-      total,
-      group,
-      solid,
-      "tree_" + k.name,
+    trees.push(
+      new TreeField(k.species, perKind[i], tints[i], {
+        group,
+        name: "tree_" + k.name,
+        cast: true,
+        solid,
+      }),
     );
-    f.setInstances(perKind[i], tints[i]);
-    fields.push(f);
   });
-
-  {
-    const f = new LodField(
-      [
-        ...bush.lods.map((parts, l) => ({
-          max: [16, 38, 75][l],
-          cap: bush.caps[l],
-          parts,
-          cast: false,
-        })),
-        { max: 1e5, cap: 1e9, parts: [bush.far.part], cast: false },
-      ],
-      bushes.length,
+  const treeDetail = new TreeDetail(camera, trees, [
+    new TreeField(bush.species, bushes, bushTints, {
       group,
-      solid,
-      "bush",
-    );
-    f.setInstances(bushes, bushTints);
-    fields.push(f);
-  }
+      name: "bush",
+      cast: false,
+    }),
+  ]);
   /* ---------- pebbles along path edges, the square and the shore ---------- */
   {
     const geo = new THREE.IcosahedronGeometry(1, 0);
@@ -728,20 +705,20 @@ export async function buildScatter(
     const list: THREE.Matrix4[] = [];
     const cols: THREE.Color[] = [];
     const add = (x: number, z: number) => {
-      if (ctx.terrain.waterAt(x, z) !== null || nearHouse(x, z, 0)) return;
+      if (pondWater(ctx, x, z) || nearHouse(x, z, 0)) return;
       const s = 0.018 + back() ** 3 * 0.075;
-      list.push(
-        placeMatrix(
-          x,
-          ctx.terrain.heightAt(x, z) + s * 0.12,
-          z,
-          back() * 6.283,
-          s,
-          0.5,
-          back,
-        ),
+      const m = placeMatrix(
+        x,
+        ctx.terrain.heightAt(x, z) + s * 0.12,
+        z,
+        back() * 6.283,
+        s,
+        0.5,
+        back,
       );
       const v = 0.11 + back() * 0.17;
+      if (onRiver(x, z, 0, 0.3)) return;
+      list.push(m);
       cols.push(new THREE.Color(v * 1.2, v, v * 0.72));
     };
     for (let a = 0; a < 20000 && list.length < SCATTER.pebbles * 0.65; a++) {
@@ -768,15 +745,40 @@ export async function buildScatter(
       });
       add(p.x, p.z);
     }
-    const f = new LodField(
-      [
-        {
-          max: 34,
-          cap: 1e9,
-          parts: [{ geometry: geo, material: mat }],
-          cast: false,
-        },
-      ],
+    // cobbles washed up along the river, most of them on the inside of the bends
+    {
+      const pr = mulberry32(8181);
+      const ground = getGround();
+      for (const s of RIVER_LINE) {
+        if (Math.abs(s.x) > PLAY_HALF) continue;
+        for (let k = 0; k < 7; k++) {
+          const off = (pr() < 0.5 ? -1 : 1) * (s.half - 1.1 + pr() * 3.4);
+          const x = s.x - s.dz * off + pr() - 0.5;
+          const z = s.z + s.dx * off + pr() - 0.5;
+          const size = 0.03 + pr() ** 3 * 0.13;
+          const v = 0.09 + pr() * 0.15;
+          const spin = pr() * 6.283;
+          const b = bankAt(x, z);
+          if (!b || pr() > 0.5 + 0.7 * b.inner - 0.2 * Math.max(0, b.d))
+            continue;
+          if (distPath(x, z) < 0.2) continue;
+          list.push(
+            placeMatrix(
+              x,
+              ground.heightAt(x, z) + size * 0.1,
+              z,
+              spin,
+              size,
+              0.4,
+              pr,
+            ),
+          );
+          cols.push(new THREE.Color(v * 1.12, v, v * 0.8));
+        }
+      }
+    }
+    const f = new NearField(
+      { max: 34, parts: [{ geometry: geo, material: mat }], cast: false },
       list.length,
       group,
       solid,
@@ -820,19 +822,18 @@ export async function buildScatter(
   if (shrubModels.length) {
     const lists: THREE.Matrix4[][] = shrubModels.map(() => []);
     const addShrub = (x: number, z: number, s = 0.8 + rng() * 0.6): void => {
-      if (ctx.terrain.waterAt(x, z) !== null) return;
+      if (pondWater(ctx, x, z)) return;
       const k = Math.floor(rng() * shrubModels.length);
-      lists[k].push(
-        placeMatrix(
-          x,
-          ctx.terrain.heightAt(x, z) - 0.05,
-          z,
-          rng() * 6.283,
-          s,
-          0.1,
-          rng,
-        ),
+      const m = placeMatrix(
+        x,
+        ctx.terrain.heightAt(x, z) - 0.05,
+        z,
+        rng() * 6.283,
+        s,
+        0.1,
+        rng,
       );
+      if (!onRiver(x, z, 1.2)) lists[k].push(m);
     };
     // around houses
     for (const h of HOUSES) {
@@ -907,8 +908,8 @@ export async function buildScatter(
     }
     shrubModels.forEach((m, i) => {
       if (!lists[i].length) return;
-      const f = new LodField(
-        [{ max: SCATTER.shrubCullDist, cap: 1e9, parts: m.parts, cast: false }],
+      const f = new NearField(
+        { max: SCATTER.shrubCullDist, parts: m.parts, cast: false },
         lists[i].length,
         group,
         solid,
@@ -954,17 +955,17 @@ export async function buildScatter(
     const fit = rd.id === "rock_moss_set_01" ? Math.min(1, 0.45 / m.height) : 1;
     const place = (x: number, z: number, size: number) => {
       const s = size * fit;
-      list.push(
-        placeMatrix(
-          x,
-          ctx.terrain.heightAt(x, z) - 0.08,
-          z,
-          rng() * 6.283,
-          s,
-          0.12,
-          rng,
-        ),
+      const at = placeMatrix(
+        x,
+        ctx.terrain.heightAt(x, z) - 0.08,
+        z,
+        rng() * 6.283,
+        s,
+        0.12,
+        rng,
       );
+      if (onRiver(x, z, 0.4)) return;
+      list.push(at);
       if (rd.colR > 0)
         ctx.collision.addCircle(
           x,
@@ -989,7 +990,7 @@ export async function buildScatter(
       const s = Math.sin(POND.rot);
       const x = POND.x + lx * c - lz * s;
       const z = POND.z + lx * s + lz * c;
-      if (ctx.terrain.waterAt(x, z) !== null || distPath(x, z) < 1.2) continue;
+      if (pondWater(ctx, x, z) || distPath(x, z) < 1.2) continue;
       place(x, z, 0.7 + rng() * 0.7);
       n++;
     }
@@ -1011,23 +1012,48 @@ export async function buildScatter(
       place(x, z, 0.7 + rng() * 0.9);
       n++;
     }
+    // stones standing in the river: sunk so that just the top breaks the water
+    const kindOf = ["rock_moss_set_01", "stone_01", "boulder_01"].indexOf(
+      rd.id,
+    );
+    const shades: THREE.Color[] = [];
+    if (kindOf >= 0) {
+      for (let i = 0; i < list.length; i++)
+        shades.push(new THREE.Color(1, 1, 1));
+      const sr = mulberry32(515 + kindOf);
+      const waterY = getGround().waterY;
+      riverStones().forEach((st, i) => {
+        // the large ones are boulders, the rest a mix of the other two
+        const kind = st.r > 0.4 && i % 2 ? 2 : hash2(i, 3, 57) < 0.62 ? 0 : 1;
+        const m4 = placeMatrix(0, 0, 0, sr() * 6.283, 1, 0.5, sr);
+        if (kind !== kindOf) return;
+        const f = (st.r * 2.5) / m.width;
+        m4.scale(new V3(f, f, f)).setPosition(
+          st.x,
+          waterY + st.top - m.height * f,
+          st.z,
+        );
+        list.push(m4);
+        // wet, silted grey-brown instead of the dry rock's red
+        const l = 0.32 + 0.22 * hash2(i, 5, 57);
+        shades.push(new THREE.Color(l * 0.66, l * 1.04, l * 0.9));
+        if (st.r > 0.3) ctx.collision.addCircle(st.x, st.z, st.r * 0.9);
+      });
+    }
     if (!list.length) continue;
-    const f = new LodField(
-      [
-        {
-          max: SCATTER.rockCullDist,
-          cap: 1e9,
-          parts: m.parts,
-          cast: rd.cast,
-          solid: rd.colR > 0,
-        },
-      ],
+    const f = new NearField(
+      {
+        max: SCATTER.rockCullDist,
+        parts: m.parts,
+        cast: rd.cast,
+        solid: rd.colR > 0,
+      },
       list.length,
       group,
       solid,
       "rock_" + rd.id,
     );
-    f.setInstances(list);
+    f.setInstances(list, shades.length ? shades : undefined);
     fields.push(f);
   }
 
@@ -1036,12 +1062,14 @@ export async function buildScatter(
 
   const first = camera.position;
   for (const f of fields) f.rebucket(first.x, first.z, true);
+  treeDetail.update();
 
   let timer = 0;
   return {
     report,
     update(dt: number, time: number) {
       windTime.value = time;
+      treeDetail.update();
       timer += dt;
       if (timer >= SCATTER.rebucketInterval) {
         timer = 0;
@@ -1059,6 +1087,29 @@ export async function buildScatter(
 /* ------------------------------------------------------------------ */
 
 const CELL = 16;
+/** Metres the player can walk before the plants in range are listed anew. */
+const COVER_STEP = 2;
+
+/** Every plant thins away at its own distance, all of them before the list ends. */
+function fadeCover(m: THREE.Material): void {
+  const prev = m.onBeforeCompile;
+  const end = SCATTER.coverRadius - COVER_STEP - 2;
+  m.onBeforeCompile = (shader, renderer) => {
+    prev?.call(m, shader, renderer);
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+      {
+        vec2 root = instanceMatrix[3].xz;
+        float gone = ${end.toFixed(1)} * mix(0.62, 1.0, fract(sin(dot(root, vec2(12.9898, 78.233))) * 43758.5453));
+        float keep = 1.0 - smoothstep(gone * 0.68, gone, distance(root, cameraPosition.xz));
+        transformed *= vec3(keep, 0.4 + 0.6 * keep, keep);
+        if (keep <= 0.0) transformed = vec3(0.0);
+      }`,
+    );
+  };
+  m.customProgramCacheKey = () => "cover-fade";
+}
 
 interface CoverType {
   id: string;
@@ -1105,6 +1156,7 @@ async function buildCover(
           new THREE.Color(1.7, 1.55, 0.8),
           false,
         );
+      fadeCover(p.material as THREE.Material);
     }
     const mesh: THREE.InstancedMesh[] = [];
     for (const p of model.parts) {
@@ -1140,7 +1192,7 @@ async function buildCover(
         const z = (j + r()) * CELL;
         if (Math.abs(x) > PLAY_HALF + 15 || Math.abs(z) > PLAY_HALF + 15)
           continue;
-        if (ctx.terrain.waterAt(x, z) !== null) continue;
+        if (pondWater(ctx, x, z)) continue;
         if (t.edge) {
           const dp = distPath(x, z);
           const ds = Math.hypot(x - SQUARE.x, z - SQUARE.z) - SQUARE.r;
@@ -1157,6 +1209,7 @@ async function buildCover(
         }
         if (nearHouse(x, z, -0.5)) continue;
         if (inRect(x, z, CROP_FIELD, 0)) continue;
+        if (onRiver(x, z, 0.7, 1)) continue;
         const s = t.scale[0] + r() * (t.scale[1] - t.scale[0]);
         const q = new THREE.Quaternion().setFromAxisAngle(
           new V3(0, 1, 0),
@@ -1184,7 +1237,17 @@ async function buildCover(
   const R = SCATTER.coverRadius;
   return {
     update(cx: number, cz: number) {
-      if ((cx - lx) ** 2 + (cz - lz) ** 2 < 4 * 4) return;
+      if ((cx - lx) ** 2 + (cz - lz) ** 2 < COVER_STEP ** 2) {
+        // meanwhile lay out the cells ahead, one at a time, so that no step has to plant a whole row
+        const e = R + CELL;
+        for (let i = Math.floor((cx - e) / CELL); i * CELL <= cx + e; i++)
+          for (let j = Math.floor((cz - e) / CELL); j * CELL <= cz + e; j++)
+            if (!cache.has(i + "," + j)) {
+              cellOf(i, j);
+              return;
+            }
+        return;
+      }
       lx = cx;
       lz = cz;
       const i0 = Math.floor((cx - R) / CELL);
@@ -1214,6 +1277,8 @@ async function buildCover(
       types.forEach((t, ti) => {
         for (const m of t.mesh) {
           m.count = counts[ti];
+          m.instanceMatrix.clearUpdateRanges();
+          m.instanceMatrix.addUpdateRange(0, counts[ti] * 16);
           m.instanceMatrix.needsUpdate = true;
         }
       });

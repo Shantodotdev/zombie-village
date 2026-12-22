@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { GameContext, System } from "../core/types";
 import { MAP_HALF } from "./layout";
-import { getGround } from "./ground/ground";
+import { getGround, type GroundData } from "./ground/ground";
 import { GROUND_GLSL, WIND_GLSL, chunksPresent } from "./ground/glsl";
 
 /**
@@ -10,40 +10,60 @@ import { GROUND_GLSL, WIND_GLSL, chunksPresent } from "./ground/glsl";
  * field is stable while the camera moves and there are no chunk rebuild hitches.
  * Ground height comes from the terrain height texture, masks (paths, pond, field, forest) from the splat maps.
  *
- * Three blade LODs (near/mid/far) fade into each other by shrinking blades (no hard ring),
- * plus sparse wildflowers. Tuning knobs: LODS (densities / radii) and the colour constants in BLADE_VS.
+ * There is one field of blades, not one per level. The blades of a cell are ranked, and the higher
+ * the rank the nearer the blade has to be to show: the field thins out smoothly with distance while
+ * the blades that stay get wider, so the ground is covered alike everywhere. Blades come and go by
+ * width at full height, a few at a time at every distance, so there is no ring where the grass
+ * changes. BANDS only sort the cells by how many blades and segments they still need; a blade keeps
+ * its place, colour and wind when its cell changes band, and its shape has already morphed into
+ * the coarser one. Beyond REACH the terrain shader carries the same colour on.
  */
 
-interface Lod {
-  cell: number; // metres per cell
-  n: number; // cells per side
-  per: number; // blades per cell at grassDensity 1
-  ring: [number, number, number, number]; // fade-in start/end, fade-out start/end (metres)
-  width: number; // width multiplier
-  segs: number; // blade segments
-}
-const LODS: Lod[] = [
-  { cell: 1.0, n: 44, per: 120, ring: [-10, -5, 15, 21], width: 1, segs: 4 },
-  { cell: 1.5, n: 76, per: 70, ring: [13, 21, 44, 54], width: 1.6, segs: 2 },
-  { cell: 2.2, n: 94, per: 40, ring: [46, 56, 76, 102], width: 3.2, segs: 1 },
+/** Side of a grid cell in metres; every band shares the grid. */
+const CELL = 2;
+/** Blades per square metre at the feet, at grassDensity 1. */
+const FULL = 145;
+/** Half of them stand at this distance (m), a third at twice as far, and so on. */
+const HALF_AT = 14;
+/** Blades of plain width per square metre that would cover the ground as densely as intended. */
+const COVER = 120;
+/** The last blades thin out between these distances (m). */
+const REACH: [number, number] = [78, 112];
+/** A blade is at its full width once this much nearer than where it first shows. */
+const RAMP = 1.35;
+/** Cells are drawn in these distance bands (outer edge in metres, blade segments). */
+const BANDS: { to: number; segs: number }[] = [
+  { to: 7, segs: 4 },
+  { to: 14, segs: 4 },
+  { to: 24, segs: 2 },
+  { to: 46, segs: 2 },
+  { to: 64, segs: 1 },
+  { to: 86, segs: 1 },
+  { to: REACH[1], segs: 1 },
 ];
+/** Share of the leaf area still drawn at 100 m, where the view along the ground hides the rest. */
+const FAR_COVER = 0.55;
+/** Area of a blade drawn with this many segments, relative to its base width and height. */
+const BLADE_AREA: Record<number, number> = { 4: 0.6125, 2: 0.575, 1: 0.5 };
 /** Camera turn (rad) / step (m) tolerated before the visible grass cells are repacked. */
-const REPACK_ANGLE = 0.06;
-const REPACK_MOVE = 0.4;
-const FLOWER = { cell: 1.6, n: 46, per: 5 };
+const REPACK_ANGLE = 0.03;
+const REPACK_MOVE = 0.25;
+/** Radius of a cell including the lean of its blades. */
+const CELL_R = CELL * 0.71 + 0.45;
+const FLOWER = { per: 8, to: 46 };
+
+/** Blades per square metre standing at a distance, before the last ones thin out at REACH. */
+const standing = (d: number) => FULL / (1 + Math.max(d, 0) / HALF_AT);
 
 const COMMON_VS = /* glsl */ `
 uniform vec3 uCam;
-uniform vec2 uFwdH;
-uniform float uCullCos;
 uniform sampler2D uSplatA;
 uniform sampler2D uSplatB;
-uniform sampler2D uCells; // rg = visible cell coordinates, packed by the CPU each frame
-uniform float uCell;
-uniform int uGridN;
 uniform int uPer;
-uniform vec4 uRing;
-uniform float uWidthMul;
+uniform float uDensity;
+uniform vec2 uMorph; // distances between which the shape turns into that of the next band
+uniform vec2 uWidthMul; // keeps the blade area the same before and after
+attribute vec2 aCell; // visible cell, advances once per uPer blades
 varying vec3 vGCol;
 varying float vT;
 varying vec3 vFl;
@@ -55,13 +75,11 @@ uint pcg(uint v) {
   return (w >> 22u) ^ w;
 }
 float R(uint s, uint k) { return float(pcg(s ^ (k * 2654435769u))) * 2.3283064e-10; }
-uint cellSeed(out vec2 wxz, out float dist, out vec2 delta) {
-  int id = gl_InstanceID;
-  int cell = id / uPer;
-  int bi = id - cell * uPer;
-  ivec2 c = ivec2(texelFetch(uCells, ivec2(cell % uGridN, cell / uGridN), 0).rg);
+uint cellSeed(out vec2 wxz, out float dist, out vec2 delta, out int bi) {
+  bi = gl_InstanceID % uPer;
+  ivec2 c = ivec2(aCell);
   uint seed = pcg(uint(c.x + 100000) * 73856093u ^ uint(c.y + 100000) * 19349663u ^ uint(bi) * 83492791u);
-  wxz = (vec2(c) + vec2(R(seed, 1u), R(seed, 2u))) * uCell;
+  wxz = (vec2(c) + vec2(R(seed, 1u), R(seed, 2u))) * ${CELL.toFixed(1)};
   delta = wxz - uCam.xz;
   dist = length(delta);
   return seed;
@@ -75,7 +93,23 @@ float groundMask(vec2 wxz, out vec4 sA, out vec4 sB) {
 }
 `;
 
+const f = (v: number) => v.toFixed(4);
+
 const BLADE_VS = /* glsl */ `
+// blades per square metre at a distance, and how much ground they cover while some are still thin
+float standing(float d) { return ${f(FULL)} / (1.0 + d / ${f(HALF_AT)}); }
+float covering(float n) {
+  float a = n / ${f(RAMP)};
+  if (a >= ${f(FULL)}) return ${f(FULL)};
+  float b = min(${f(FULL)}, n);
+  return a + (n * log(b / a) - (b - a)) / ${f(RAMP - 1)};
+}
+vec2 gLean; vec2 gSide; float gH; float gW;
+vec3 bladeAt(float t, float side) {
+  vec2 o = gLean * t * t;
+  return vec3(0.0, gH * t - 0.5 * dot(o, o) / max(gH, 0.05), 0.0)
+       + vec3(o.x, 0.0, o.y) + vec3(gSide.x, 0.0, gSide.y) * side * gW * (1.0 - 0.7 * t) * 0.5;
+}
 void grassBlade(out vec3 P, out vec3 N) {
   P = vec3(0.0, -9999.0, 0.0);
   N = vec3(0.0, 1.0, 0.0);
@@ -83,14 +117,16 @@ void grassBlade(out vec3 P, out vec3 N) {
   vT = 0.0;
   vFl = vec3(0.0);
   vec2 wxz; float dist; vec2 delta;
-  uint seed = cellSeed(wxz, dist, delta);
-  if (dist > 4.0 && dot(delta / dist, uFwdH) < uCullCos) return;
-  float wRing = smoothstep(uRing.x, uRing.y, dist) * (1.0 - smoothstep(uRing.z, uRing.w, dist));
-  float scale = clamp((wRing - R(seed, 3u) * 0.6) / 0.4, 0.0, 1.0);
-  if (scale < 0.002) return;
+  int bi;
+  uint seed = cellSeed(wxz, dist, delta, bi);
+  float rank = (float(bi) + 0.5) / (uDensity * ${f(CELL * CELL)});
+  float stand = standing(dist);
+  float last = 1.0 - smoothstep(${f(REACH[0])}, ${f(REACH[1])}, dist);
+  float grown = clamp((stand * last / rank - 1.0) / ${f(RAMP - 1)}, 0.0, 1.0);
+  if (grown < 0.002) return;
   vec4 sA; vec4 sB;
   float dens = groundMask(wxz, sA, sB);
-  scale *= smoothstep(R(seed, 4u), R(seed, 4u) + 0.12, dens * 1.12);
+  float scale = smoothstep(R(seed, 4u), R(seed, 4u) + 0.12, dens * 1.12);
   if (scale < 0.002) return;
 
   // pull blades into tufts; each tuft gets its own height and hue
@@ -120,15 +156,27 @@ void grassBlade(out vec3 P, out vec3 N) {
   vec2 vh = delta / max(dist, 0.001);
   vec2 perp = vec2(-vh.y, vh.x);
   Tv = normalize(mix(Tv, perp * (dot(Tv, perp) >= 0.0 ? 1.0 : -1.0), 0.35));
-  float width = mix(0.015, 0.03, R(seed, 9u)) * uWidthMul * scale;
-  float wt = width * (1.0 - 0.7 * t);
+  // the fewer blades stand, the wider they are; far off the view is so flat that less will do
+  float morph = smoothstep(uMorph.x, uMorph.y, dist);
+  float cover = mix(1.0, ${f(FAR_COVER)}, smoothstep(12.0, 100.0, dist));
+  gW = mix(0.015, 0.03, R(seed, 9u)) * scale * grown * mix(uWidthMul.x, uWidthMul.y, morph)
+     * cover * ${f(COVER)} / covering(stand);
 
   float la = R(seed, 10u) * 6.2831853;
-  vec2 off = vec2(cos(la), sin(la)) * (0.12 + 0.35 * R(seed, 11u)) * h * t * t;
-  off += windOffset(wxz, R(seed, 12u) * 6.2831853) * (h / 0.45) * t * t;
-  float y = h * t - 0.5 * dot(off, off) / max(h, 0.05);
-
-  P = vec3(wxz.x + Tv.x * side * wt * 0.5 + off.x, gh - 0.02 + y, wxz.y + Tv.y * side * wt * 0.5 + off.y);
+  gLean = vec2(cos(la), sin(la)) * (0.12 + 0.35 * R(seed, 11u)) * h
+        + windOffset(wxz, R(seed, 12u) * 6.2831853) * (h / 0.45);
+  gSide = Tv;
+  gH = h;
+  P = bladeAt(t, side);
+  float shade = pow(t, 0.8);
+  // points the next band does not have slide onto the line between their neighbours
+  float gap = position.z;
+  if (gap > 0.0 && morph > 0.0) {
+    float up = t + gap;
+    P = mix(P, 0.5 * (bladeAt(t - gap, side) + bladeAt(up, up > 0.99 ? 0.0 : side)), morph);
+    shade = mix(shade, 0.5 * (pow(t - gap, 0.8) + pow(up, 0.8)), morph);
+  }
+  P += vec3(wxz.x, gh - 0.02, wxz.y);
 
   vec3 bn = vec3(-Tv.y, 0.0, Tv.x);
   if (dot(bn, vec3(vh.x, 0.0, vh.y)) > 0.0) bn = -bn;
@@ -143,7 +191,7 @@ void grassBlade(out vec3 P, out vec3 N) {
   vec3 tipD = vec3(0.44, 0.31, 0.100);
   vec3 bC = mix(baseF, baseD, dry);
   vec3 tC = mix(tipF, tipD, dry);
-  vGCol = mix(bC * 1.35, tC, pow(t, 0.8)) * (0.85 + 0.3 * R(seed, 14u));
+  vGCol = mix(bC * 1.35, tC, shade) * (0.85 + 0.3 * R(seed, 14u));
   vT = t;
 }
 `;
@@ -156,9 +204,11 @@ void grassBlade(out vec3 P, out vec3 N) {
   vT = 0.0;
   vFl = vec3(0.0);
   vec2 wxz; float dist; vec2 delta;
-  uint seed = cellSeed(wxz, dist, delta);
-  if (dist > 3.0 && dot(delta / dist, uFwdH) < uCullCos) return;
-  float scale = 1.0 - smoothstep(26.0, 38.0, dist);
+  int bi;
+  uint seed = cellSeed(wxz, dist, delta, bi);
+  // each flower has its own distance to go thin at, and stands at full height until then
+  float gone = mix(24.0, ${f(FLOWER.to)}, R(seed, 9u));
+  float scale = 1.0 - smoothstep(gone * 0.7, gone, dist);
   if (scale < 0.01) return;
   float flPatch = texture2D(uNoise, wxz * 0.021 + 7.3).g * 0.6 + texture2D(uNoise, wxz * 0.07).b * 0.4;
   float keep = smoothstep(0.56, 0.72, flPatch);
@@ -168,7 +218,7 @@ void grassBlade(out vec3 P, out vec3 N) {
   if (R(seed, 3u) > keep) return;
 
   float gh = groundH(wxz);
-  float h = (0.13 + 0.2 * R(seed, 5u)) * scale;
+  float h = 0.13 + 0.2 * R(seed, 5u);
   float t = position.y;
   float part = position.z;
   vec2 vh = delta / max(dist, 0.001);
@@ -176,7 +226,7 @@ void grassBlade(out vec3 P, out vec3 N) {
   vec2 off = windOffset(wxz, R(seed, 12u) * 6.2831853) * (h / 0.45) * 0.9;
   vec3 base = vec3(wxz.x + off.x * (part > 0.5 ? 1.0 : t * t), gh - 0.01, wxz.y + off.y * (part > 0.5 ? 1.0 : t * t));
   if (part < 0.5) {
-    P = base + vec3(perp.x * position.x * 0.007, h * t, perp.y * position.x * 0.007);
+    P = base + vec3(perp.x * position.x * 0.007 * scale, h * t, perp.y * position.x * 0.007 * scale);
     vGCol = mix(vec3(0.03, 0.09, 0.015), vec3(0.08, 0.19, 0.03), t);
   } else {
     float size = mix(0.012, 0.024, R(seed, 6u)) * scale;
@@ -200,11 +250,13 @@ uniform vec3 uSunView;
 uniform vec3 uSunCol;
 `;
 
+/** x = side, y = height along the blade, z = step to the neighbours the point can melt into. */
 function bladeGeometry(segs: number) {
   const pos: number[] = [];
   for (let i = 0; i < segs; i++) {
     const t = i / segs;
-    pos.push(-1, t, 0, 1, t, 0);
+    const gap = i % 2 ? 1 / segs : 0;
+    pos.push(-1, t, gap, 1, t, gap);
   }
   pos.push(0, 1, 0);
   const idx: number[] = [];
@@ -236,6 +288,46 @@ function flowerGeometry() {
   return g;
 }
 
+/** Which cells can carry grass at all, and the height of the ground there. */
+function surveyCells(ground: GroundData) {
+  const n = (MAP_HALF * 2) / CELL;
+  const grows = new Uint8Array(n * n);
+  const height = new Float32Array(n * n);
+  const S = ground.splatA.image.width;
+  const A = ground.splatA.image.data as Uint8Array;
+  const B = ground.splatB.image.data as Uint8Array;
+  const smooth = (a: number, b: number, v: number) => {
+    const t = Math.min(1, Math.max(0, (v / 255 - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  // same mask as groundMask() in the shader
+  const mask = (o: number) =>
+    (1 - smooth(0.12, 0.55, A[o])) *
+    (1 - smooth(0.2, 0.65, A[o + 1])) *
+    (1 - 0.97 * smooth(0.08, 0.5, A[o + 3])) *
+    (1 - (0.75 * A[o + 2]) / 255) *
+    (1 - (0.15 * B[o]) / 255);
+  const texels = S / n;
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const x0 = Math.max(0, Math.floor(i * texels) - 1);
+      const x1 = Math.min(S - 1, Math.ceil((i + 1) * texels) + 1);
+      const y0 = Math.max(0, Math.floor(j * texels) - 1);
+      const y1 = Math.min(S - 1, Math.ceil((j + 1) * texels) + 1);
+      let best = 0;
+      for (let y = y0; y <= y1 && best < 0.02; y++)
+        for (let x = x0; x <= x1 && best < 0.02; x++)
+          best = Math.max(best, mask((y * S + x) * 4));
+      const k = j * n + i;
+      grows[k] = best >= 0.02 ? 1 : 0;
+      height[k] = ground.heightAt(
+        (i + 0.5) * CELL - MAP_HALF,
+        (j + 0.5) * CELL - MAP_HALF,
+      );
+    }
+  return { n, grows, height };
+}
+
 export async function createGrass(ctx: GameContext): Promise<System> {
   const ground = getGround();
   const density = Math.max(0.1, ctx.quality.grassDensity);
@@ -243,8 +335,6 @@ export async function createGrass(ctx: GameContext): Promise<System> {
   const shared = {
     uTime: { value: 0 },
     uCam: { value: new THREE.Vector3() },
-    uFwdH: { value: new THREE.Vector2(0, -1) },
-    uCullCos: { value: -2 },
     uHeight: { value: ground.heightTex },
     uSplatA: { value: ground.splatA },
     uSplatB: { value: ground.splatB },
@@ -327,36 +417,35 @@ export async function createGrass(ctx: GameContext): Promise<System> {
   const meshes: THREE.Mesh[] = [];
   const bases: THREE.BufferGeometry[] = [];
   const layers: {
-    cell: number;
-    n: number;
+    from: number;
+    to: number;
     per: number;
-    r0: number;
-    r1: number;
     geo: THREE.InstancedBufferGeometry;
     mesh: THREE.Mesh;
-    data: Float32Array;
-    tex: THREE.DataTexture;
+    cells: THREE.InstancedBufferAttribute;
+    count: number;
   }[] = [];
 
   const addLayer = (
     geo: THREE.BufferGeometry,
-    cell: number,
-    n: number,
+    from: number,
+    to: number,
     per: number,
-    ring: [number, number, number, number],
-    width: number,
-    vs: string,
+    own: Record<string, THREE.IUniform>,
     flower: boolean,
-    range: number,
   ) => {
-    const data = new Float32Array(n * n * 2);
-    const tex = new THREE.DataTexture(
-      data,
-      n,
-      n,
-      THREE.RGFormat,
-      THREE.FloatType,
+    bases.push(geo);
+    const room = Math.ceil(
+      (Math.PI * ((to + CELL * 2) ** 2 - Math.max(0, from - CELL * 2) ** 2)) /
+        (CELL * CELL),
     );
+    const cells = new THREE.InstancedBufferAttribute(
+      new Float32Array(room * 2),
+      2,
+      false,
+      per,
+    );
+    cells.setUsage(THREE.DynamicDrawUsage);
     const ig = new THREE.InstancedBufferGeometry();
     ig.index = geo.index;
     ig.setAttribute("position", geo.getAttribute("position"));
@@ -368,17 +457,11 @@ export async function createGrass(ctx: GameContext): Promise<System> {
         3,
       ),
     );
-    ig.instanceCount = n * n * per;
+    ig.setAttribute("aCell", cells);
+    ig.instanceCount = 0;
     const mat = makeMaterial(
-      vs,
-      {
-        uCells: { value: tex },
-        uCell: { value: cell },
-        uGridN: { value: n },
-        uPer: { value: per },
-        uRing: { value: new THREE.Vector4(...ring) },
-        uWidthMul: { value: width },
-      },
+      flower ? FLOWER_VS : BLADE_VS,
+      { uPer: { value: per }, ...own },
       flower,
     );
     const mesh = new THREE.Mesh(ig, mat);
@@ -386,143 +469,167 @@ export async function createGrass(ctx: GameContext): Promise<System> {
     mesh.receiveShadow = true;
     mesh.castShadow = false;
     mesh.matrixAutoUpdate = false;
+    // nearest first and before the ground, whose costlier shading it hides
+    mesh.renderOrder = -0.9 + 0.1 * layers.length;
     group.add(mesh);
     meshes.push(mesh);
-    layers.push({
-      cell,
-      n,
-      per,
-      r0: ring[0],
-      r1: range,
-      geo: ig,
-      mesh,
-      data,
-      tex,
-    });
+    layers.push({ from, to, per, geo: ig, mesh, cells, count: 0 });
   };
 
-  for (const lod of LODS) {
-    const geo = bladeGeometry(lod.segs);
-    bases.push(geo);
-    const per = Math.max(1, Math.round(lod.per * density));
+  const slack = CELL_R + REPACK_MOVE;
+  BANDS.forEach(({ to, segs }, i) => {
+    const from = i ? BANDS[i - 1].to : 0;
+    const next = BANDS[i + 1]?.segs ?? segs;
+    const most = standing(from - slack);
     addLayer(
-      geo,
-      lod.cell,
-      lod.n,
-      per,
-      lod.ring,
-      lod.width,
-      BLADE_VS,
+      bladeGeometry(segs),
+      from,
+      to,
+      Math.max(1, Math.ceil(most * density * CELL * CELL)),
+      {
+        uDensity: { value: density },
+        uMorph: {
+          value:
+            next < segs
+              ? new THREE.Vector2(Math.max(to * 0.65, from + slack), to - slack)
+              : new THREE.Vector2(1e5, 2e5),
+        },
+        uWidthMul: {
+          value: new THREE.Vector2(
+            BLADE_AREA[4] / BLADE_AREA[segs],
+            BLADE_AREA[4] / BLADE_AREA[next],
+          ),
+        },
+      },
       false,
-      lod.ring[3],
     );
-  }
-  const fGeo = flowerGeometry();
-  bases.push(fGeo);
+  });
   addLayer(
-    fGeo,
-    FLOWER.cell,
-    FLOWER.n,
+    flowerGeometry(),
+    0,
+    FLOWER.to,
     Math.max(1, Math.round(FLOWER.per * Math.min(1.5, density))),
-    [-10, -5, 1e4, 1e5],
-    1,
-    FLOWER_VS,
+    {},
     true,
-    38,
   );
   ctx.scene.add(group);
 
-  const fwd = new THREE.Vector3();
   const sunV = new THREE.Vector3();
   const smooth = (a: number, b: number, x: number) => {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
     return t * t * (3 - 2 * t);
   };
 
-  const packed = { x: 1e9, z: 1e9, fx: 0, fz: 0, a: 0 };
-  /** Write the visible cells of one layer into its lookup texture. */
-  const packLayer = (
-    l: (typeof layers)[number],
-    camX: number,
-    camZ: number,
-    fx: number,
-    fz: number,
-    cullA: number,
-  ) => {
-    const { cell, n, data } = l;
-    const bx = Math.floor(camX / cell) - (n >> 1);
-    const bz = Math.floor(camZ / cell) - (n >> 1);
-    const rad = cell * 0.71 + 0.5 + REPACK_MOVE;
-    const near = Math.max(0, l.r0 - rad) ** 2;
-    const far = (l.r1 + rad) ** 2;
-    let k = 0;
-    for (let j = 0; j < n; j++) {
-      const dz = (bz + j + 0.5) * cell - camZ;
-      for (let i = 0; i < n; i++) {
-        const dx = (bx + i + 0.5) * cell - camX;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < near || d2 > far) continue;
-        if (d2 > (4 + rad) ** 2) {
-          const d = Math.sqrt(d2);
-          const lim = cullA + rad / d;
-          if (lim < Math.PI && (dx * fx + dz * fz) / d < Math.cos(lim))
-            continue;
+  const { n: side, grows, height } = surveyCells(ground);
+  const planes = new Float32Array(16);
+  const frustum = new THREE.Frustum();
+  const viewProj = new THREE.Matrix4();
+  const at = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  const packed = {
+    at: new THREE.Vector3(1e9, 0, 0),
+    dir: dir.clone(),
+    zoom: 0,
+  };
+
+  /** Sort the cells in view into the bands. Runs whenever the camera has moved or turned a little. */
+  const pack = (cam: THREE.PerspectiveCamera) => {
+    viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(viewProj);
+    for (let i = 0; i < 4; i++) {
+      const p = frustum.planes[i];
+      planes.set([p.normal.x, p.normal.y, p.normal.z, p.constant], i * 4);
+    }
+    for (const l of layers) l.count = 0;
+    const far = REACH[1];
+    const half = side / 2;
+    const i0 = Math.max(0, Math.floor((at.x - far) / CELL) + half);
+    const i1 = Math.min(side - 1, Math.floor((at.x + far) / CELL) + half);
+    const j0 = Math.max(0, Math.floor((at.z - far) / CELL) + half);
+    const j1 = Math.min(side - 1, Math.floor((at.z + far) / CELL) + half);
+    const flowers = layers[BANDS.length];
+    for (let j = j0; j <= j1; j++) {
+      const z = (j - half + 0.5) * CELL;
+      cell: for (let i = i0; i <= i1; i++) {
+        const k = j * side + i;
+        if (!grows[k]) continue;
+        const x = (i - half + 0.5) * CELL;
+        const d = Math.hypot(x - at.x, z - at.z);
+        if (d >= far) continue;
+        const y = height[k] + 0.2;
+        const r = -(slack + d * REPACK_ANGLE);
+        for (let p = 0; p < 16; p += 4)
+          if (
+            planes[p] * x +
+              planes[p + 1] * y +
+              planes[p + 2] * z +
+              planes[p + 3] <
+            r
+          )
+            continue cell;
+        let b = 0;
+        while (d >= BANDS[b].to) b++;
+        const l = layers[b];
+        const a = l.cells.array;
+        a[l.count * 2] = i - half;
+        a[l.count * 2 + 1] = j - half;
+        l.count++;
+        if (d < FLOWER.to) {
+          const fa = flowers.cells.array;
+          fa[flowers.count * 2] = i - half;
+          fa[flowers.count * 2 + 1] = j - half;
+          flowers.count++;
         }
-        data[k++] = bx + i;
-        data[k++] = bz + j;
       }
     }
-    l.geo.instanceCount = (k / 2) * l.per;
-    l.mesh.visible = k > 0;
-    l.tex.needsUpdate = true;
+    for (const l of layers) {
+      l.geo.instanceCount = l.count * l.per;
+      l.mesh.visible = l.count > 0;
+      l.cells.clearUpdateRanges();
+      l.cells.addUpdateRange(0, l.count * 2);
+      l.cells.needsUpdate = l.count > 0;
+    }
   };
+
+  // After every system has moved and before anything is drawn: the camera is final here, so the
+  // first picture after a quick turn already has its grass.
+  const beforeRender = () => {
+    const cam = ctx.camera;
+    cam.updateWorldMatrix(true, false);
+    at.setFromMatrixPosition(cam.matrixWorld);
+    cam.getWorldDirection(dir);
+    shared.uCam.value.copy(at);
+    const zoom = cam.projectionMatrix.elements[0];
+    if (
+      at.distanceTo(packed.at) > REPACK_MOVE ||
+      dir.dot(packed.dir) < Math.cos(REPACK_ANGLE) ||
+      zoom !== packed.zoom
+    ) {
+      packed.at.copy(at);
+      packed.dir.copy(dir);
+      packed.zoom = zoom;
+      pack(cam);
+    }
+    if (ctx.time) {
+      sunV.copy(ctx.time.sunDir).transformDirection(cam.matrixWorldInverse);
+      shared.uSunView.value.copy(sunV);
+    }
+  };
+  ctx.beforeRender.unshift(beforeRender);
 
   return {
     update(_dt, time) {
-      const cam = ctx.camera;
       shared.uTime.value = time;
-      shared.uCam.value.copy(cam.position);
-      cam.getWorldDirection(fwd);
-      const hl = Math.hypot(fwd.x, fwd.z);
-      if (hl > 1e-3) shared.uFwdH.value.set(fwd.x / hl, fwd.z / hl);
-      const pitch = Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1));
-      if (Math.abs(pitch) > 0.85) shared.uCullCos.value = -2;
-      else {
-        const halfH = Math.atan(
-          Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * cam.aspect,
-        );
-        shared.uCullCos.value = Math.cos(
-          Math.min(halfH + 0.5 + Math.abs(pitch) * 0.5, 3.1),
-        );
-      }
-      // pack the cells that are inside the ring and in front of the camera
-      const cullA =
-        shared.uCullCos.value <= -1
-          ? 9
-          : Math.acos(shared.uCullCos.value) + REPACK_ANGLE;
-      const fx = shared.uFwdH.value.x;
-      const fz = shared.uFwdH.value.y;
-      const cx = cam.position.x;
-      const cz = cam.position.z;
-      // the cone and rings carry a margin, so only repack after a real turn or step
-      if (
-        Math.hypot(cx - packed.x, cz - packed.z) > REPACK_MOVE ||
-        fx * packed.fx + fz * packed.fz < Math.cos(REPACK_ANGLE) ||
-        Math.abs(cullA - packed.a) > 0.02
-      ) {
-        Object.assign(packed, { x: cx, z: cz, fx, fz, a: cullA });
-        for (const l of layers) packLayer(l, cx, cz, fx, fz, cullA);
-      }
       const t = ctx.time;
       if (t) {
         const amt = smooth(-0.03, 0.3, t.sunDir.y) * (1 - t.nightFactor);
         shared.uSunCol.value.set(1.0, 0.82, 0.55).multiplyScalar(amt);
-        sunV.copy(t.sunDir).transformDirection(cam.matrixWorldInverse);
-        shared.uSunView.value.copy(sunV);
       }
     },
     dispose() {
       group.removeFromParent();
+      const i = ctx.beforeRender.indexOf(beforeRender);
+      if (i >= 0) ctx.beforeRender.splice(i, 1);
       for (const m of meshes) {
         m.geometry.dispose();
         (m.material as THREE.Material).dispose();
