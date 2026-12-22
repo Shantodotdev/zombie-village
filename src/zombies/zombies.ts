@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { keepStill, type Still } from "../core/still";
 import type { GameContext, System } from "../core/types";
 import type { ZombieKind } from "../core/config";
 import { PLAY_HALF, ZOMBIE_SPAWN_RING } from "../world/layout";
@@ -42,6 +43,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
   const active: Zombie[] = [];
   const pools: Zombie[][] = models.templates.map(() => []);
   const queue: Spawn[] = [];
+  const stills = new WeakMap<Zombie, Still>();
   const DEBUG = new URLSearchParams(location.search).has("debug");
 
   const sh: Shared = {
@@ -112,6 +114,9 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       let zb = pools[ti]!.pop();
       if (!zb) zb = new Zombie(models.templates[ti]!, sh);
       zb.init(kind, x, z, debug);
+      let still = stills.get(zb);
+      if (!still) stills.set(zb, (still = keepStill(zb.root)));
+      still.touch();
       active.push(zb);
       return zb;
     } catch (err) {
@@ -411,9 +416,14 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       z.accDt += dt;
       if ((sh.frame + z.id) % interval === 0) {
         const step = Math.min(z.accDt, 0.25);
+        const still = stills.get(z);
         z.accDt = 0;
+        still?.touch();
         z.update(step);
-        if (z.active && d < 50) z.syncBones();
+        if (z.active && d < 50) {
+          z.syncBones();
+          still?.settle();
+        }
       }
       if (z.active) z.setShadows(d < (z.isCorpse ? 20 : TUNE.shadowDist));
       if (z.isCorpse && z.active) {

@@ -118,6 +118,8 @@ export function tuneDrawing(scene: THREE.Scene): void {
   sortShadowMaterials(scene);
   freezeStatic(scene);
   cullPeople(scene);
+  // the scene itself never moves; while it says it might, everything in it is worked out again
+  scene.matrixAutoUpdate = false;
 }
 
 /** Instanced meshes with nothing in them right now (detail levels, pools) still cost a full

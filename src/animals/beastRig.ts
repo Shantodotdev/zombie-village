@@ -1,3 +1,4 @@
+import { keepStill, type Still } from "../core/still";
 import * as THREE from "three";
 import type { TerrainQuery } from "../core/types";
 import type { BeastCoat, BeastKit, BeastUniforms } from "./beastModel";
@@ -645,8 +646,12 @@ export class BeastRig {
 
   // ---------------------------------------------------------------- frame
 
+  private still?: Still;
+
   update(dt: number): void {
     if (dt <= 0) return;
+    this.still ??= keepStill(this.root);
+    this.still.touch();
     const p = this.root.position;
     const time = (this.time += dt);
     const { size, shape } = this;
