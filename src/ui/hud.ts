@@ -3,6 +3,7 @@ import type { GameContext, System } from "../core/types";
 import { DUSK_LENGTH } from "../core/config";
 import { playerStatus as ps, weaponStatus as ws } from "../player/status";
 import { createFolk, FOLK_HTML, NEWS_HTML } from "./folk";
+import { CHART_HTML, createMap, MAP_HTML } from "./map";
 import { createMenu, key, MENU_HTML } from "./menu";
 import { noise, tone } from "../player/audio";
 
@@ -38,9 +39,11 @@ const HUD_HTML = `
       <div class="vod-weapon knife"></div>
       <div id="vod-quiver"><span id="vod-arrows">0</span><canvas></canvas></div>
     </div>
+    ${MAP_HTML}
     <div id="vod-aim"><div class="tug">${JAW}${JAW}<div class="dot"></div></div>${HIT}<div id="vod-skull"><i></i>Headshot</div></div>
   </div>
   <div id="vod-air"><i class="f1"></i><i class="f2"></i><i class="a1"></i><i class="a2"></i></div>
+  ${CHART_HTML}
 `;
 
 /** Where the camera stands for the title picture. */
@@ -98,13 +101,20 @@ function picture(name: string, onload: () => void) {
   return im;
 }
 
-export async function createHud(ctx: GameContext): Promise<System> {
+export interface Hud extends System {
+  /** The full map hides the whole view: nothing behind it needs drawing. */
+  readonly covers: boolean;
+}
+
+export async function createHud(ctx: GameContext): Promise<Hud> {
   const wrap = document.createElement("div");
   wrap.innerHTML = HUD_HTML + MENU_HTML + `<div id="vod-curtain"></div>`;
   ctx.uiRoot.appendChild(wrap);
   const menu = createMenu(ctx, wrap);
   const $ = menu.$;
   const folk = createFolk(wrap);
+  const map = createMap(ctx, wrap);
+  if (DEBUG) Object.assign(window, { __map: map });
 
   const hudEl = $("vod-hud");
   const airEl = $("vod-air");
@@ -521,7 +531,8 @@ export async function createHud(ctx: GameContext): Promise<System> {
 
   function update(dt: number) {
     now += dt;
-    const locked = document.pointerLockElement != null;
+    // after the full map was closed with Esc the game waits, without the pause menu
+    const locked = document.pointerLockElement != null || map.waiting;
     const player = ctx.player;
     const alive = !player || player.alive;
     if (locked && !everLocked) {
@@ -536,7 +547,8 @@ export async function createHud(ctx: GameContext): Promise<System> {
     if (ctx.playing && alive) stats.time += dt;
 
     updateDial();
-    if (showHud && folk.update(dt)?.tone === "bad") alarm();
+    map.update(dt, showHud);
+    if (showHud && !map.open && folk.update(dt)?.tone === "bad") alarm();
 
     // health: hidden while whole, a pale trace shows what was just lost
     const hp = clamp01(player.health / player.maxHealth);
@@ -613,5 +625,10 @@ export async function createHud(ctx: GameContext): Promise<System> {
       ctx.renderer.domElement.style.filter = lastFilter = filter;
   }
 
-  return { update };
+  return {
+    update,
+    get covers() {
+      return map.open;
+    },
+  };
 }

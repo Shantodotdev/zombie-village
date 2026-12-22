@@ -17,6 +17,7 @@ Double-click `play.sh` (or run it in a terminal). It starts the game and opens i
 | Q                        | Ease the bow back without shooting                                 |
 | Right click              | Zoom while drawing; heavy stab with the knife                      |
 | E                        | Pick up arrows, talk, lead someone home, mend a door, light arrows |
+| T                        | Map: wheel zooms, drag moves it, click sets or removes your mark   |
 | Esc                      | Pause                                                              |
 | R                        | Start again after death                                            |
 

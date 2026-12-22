@@ -252,7 +252,9 @@ async function boot() {
         for (const s of systems) step(s, dt);
       }
       for (const f of ctx.beforeRender) f(dt);
-      if (env?.render) env.render(dt);
+      if (hud.covers) {
+        // the last picture stays where it is, under the full map
+      } else if (env?.render) env.render(dt);
       else renderer.render(scene, camera);
 
       if (ctx.playing && !document.hidden)

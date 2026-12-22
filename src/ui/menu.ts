@@ -22,6 +22,7 @@ const TIPS = [
   "After dark, the fire in the square lights five arrows at a time.",
   "A mended door buys time. Clear the doorstep first, then press E.",
   "An arrow in the back turns the dead away from a door and on to you.",
+  "Press T for the map. Click a place on it and dots show you the way.",
   "Tomas has arrows and Marta treats wounds, once by day and once by night.",
 ];
 
@@ -102,6 +103,7 @@ export const MENU_HTML = `
       <span>${key("Q")}</span><span>Ease the bow back without shooting</span>
       <span>${key("1")}${key("2")}</span><span>Bow or knife, or turn the wheel</span>
       <span>${key("E")}</span><span>Pick up arrows<span class="vod-ifolk">, talk, mend a door, light arrows</span></span>
+      <span>${key("T")}</span><span>Map. Click on it to mark a place</span>
       <span>${key("Esc")}</span><span>Pause</span>
     </div>
   </div>

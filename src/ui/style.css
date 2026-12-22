@@ -696,13 +696,123 @@ body {
   }
 }
 
-/* weapon and quiver, bottom right */
+/* weapon and quiver, over the small map */
 #vod-arms {
   position: absolute;
   right: 2.6rem;
-  bottom: 1.9rem;
+  bottom: 19.4rem;
   width: 19rem;
   height: 9rem;
+  transform: scale(0.78);
+  transform-origin: 100% 100%;
+}
+
+/* the small map, bottom right */
+#vod-map {
+  position: absolute;
+  right: 1.2rem;
+  bottom: 0.8rem;
+  width: 18rem;
+  height: 18rem;
+}
+#vod-map.away {
+  visibility: hidden;
+}
+
+/* the full map: a worn sheet on a dark table */
+#vod-chart {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 0;
+  visibility: hidden;
+  text-shadow: var(--soot);
+  background: #0f0b08;
+}
+#vod-chart.show {
+  opacity: 1;
+  visibility: visible;
+}
+#vod-chart > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#vod-chart .side {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 26rem;
+  padding: 2.6rem 0 0 2.8rem;
+  box-sizing: border-box;
+  background: linear-gradient(
+    90deg,
+    rgba(8, 6, 4, 0.94) 0%,
+    rgba(8, 6, 4, 0.88) 62%,
+    transparent 100%
+  );
+}
+#vod-chart h2 {
+  margin: 0;
+  font: 400 3rem/1 var(--cut);
+}
+#vod-chart .vod-rule {
+  width: 19rem;
+  height: 0.9rem;
+  margin: 0.6rem 0 0.7rem -0.9rem;
+}
+#vod-chart .signs {
+  display: grid;
+  grid-template-columns: 2.6rem auto;
+  column-gap: 0.8rem;
+  grid-auto-rows: 2.42rem;
+  align-items: center;
+  justify-content: start;
+  font-size: 1.35rem;
+}
+#vod-chart .signs canvas {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+#vod-chart .foot {
+  position: absolute;
+  left: 2.8rem;
+  bottom: 1.3rem;
+  font-size: 1.25rem;
+}
+#vod-chart .foot p {
+  display: flex;
+  align-items: center;
+  margin: 0.35rem 0 0;
+}
+#vod-chart .foot .key {
+  margin-right: 0.6rem;
+}
+#vod-chart .foot .key:nth-child(n + 2) {
+  margin-left: 1.4rem;
+}
+#vod-chart .hand {
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 40px;
+  height: 40px;
+  background: url("/assets/ui/cursor.png") 0 0 no-repeat;
+}
+#vod-goon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 62vh;
+  text-align: center;
+  font-size: 1.6rem;
+  text-shadow: var(--soot);
+  opacity: 0;
+}
+#vod-goon.show {
+  opacity: 1;
 }
 #vod-arms::before {
   content: "";
