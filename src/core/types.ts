@@ -75,6 +75,8 @@ export interface Damageable {
   /** World y of the top of the head and head radius, used to detect head shots. */
   headPosition(out: THREE.Vector3): THREE.Vector3;
   headRadius: number;
+  /** Set on fire, if it can burn. */
+  ignite?(): void;
 }
 
 export interface Quality {

@@ -5,6 +5,8 @@ import { BOW, KNIFE } from "../core/config";
 import { playerStatus as ps, weaponStatus as ws } from "../player/status";
 import { sfx } from "../player/audio";
 import { impact } from "../world/impact";
+import { flames, type Flame } from "../world/flames";
+import { FIRE, fireHeat } from "../world/village/bonfire";
 import { SolidIndex } from "./solids";
 import { loadArms, placeArm } from "./arms";
 import {
@@ -25,6 +27,9 @@ const MAX_ARROWS_IN_WORLD = 80;
 const GRAVITY = 9.81;
 const PICKUP_WALK = 1.0;
 const PICKUP_LOOK = 2.5;
+/** Standing this close to the fire lights this many arrows. */
+const FIRE_REACH = 2.3;
+const FIRE_ARROWS = 5;
 const SWITCH_DOWN = 0.16;
 const SWITCH_UP = 0.22;
 const REST_Z = 0.06; // string rest (local z of limb tips)
@@ -48,6 +53,8 @@ interface ArrowInst {
     p: THREE.Vector3;
     q: THREE.Quaternion;
   } | null;
+  /** Burning head. */
+  fire: Flame | null;
   /** Shaft vibration after sticking (s since impact, strength). */
   hum: number;
   humAmp: number;
@@ -393,6 +400,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
       life: 0,
       body: null,
       prop: null,
+      fire: null,
       hum: 99,
       humAmp: 0,
       rest: new THREE.Quaternion(),
@@ -402,6 +410,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
 
   function removeArrow(a: ArrowInst) {
     a.mesh.removeFromParent();
+    if (a.fire) a.fire.left = 0;
     if (a.body) ctx.physics?.remove(a.body);
     a.body = null;
     const i = arrows.indexOf(a);
@@ -590,6 +599,10 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     for (let i = arrows.length - 1; i >= 0; i--) {
       const a = arrows[i];
       a.age += dt;
+      if (a.fire) {
+        if (a.fire.left <= 0) a.fire = null;
+        else a.mesh.getWorldPosition(a.fire.at);
+      }
       if (!a.flying) {
         if (a.stuckTo) followBody(a);
         else if (a.body) {
@@ -700,6 +713,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
           if (w !== null && p0.y > w && p1.y <= w) {
             impact.splash(v4.set(p1.x, w, p1.z), 0.7, volumeAt(p1));
             a.vel.multiplyScalar(0.3);
+            if (a.fire) a.fire.left = 0;
           }
           pos.copy(p1);
         }
@@ -768,6 +782,10 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
       const holder = hit.bone ?? d.root;
       holder.updateWorldMatrix(true, false);
       holder.attach(a.mesh);
+      if (a.fire) {
+        a.fire.left = 0;
+        d.ignite?.();
+      }
       d.takeHit(dmg, hit.point.clone(), dirCopy, !!hit.head);
       sfx.impact("flesh", volumeAt(hit.point));
       return;
@@ -875,6 +893,35 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     pickEdge = false;
   }
 
+  // ---------------------------------------------------------- fire arrows
+  /** Arrows left that burn: a rag dipped in the fire of the square. */
+  let pitch = 0;
+  let tipFlame: Flame | null = null;
+  function updateFire(ePressed: boolean) {
+    const P = ctx.player.position;
+    const atFire =
+      weapon === "bow" &&
+      fireHeat() > 0.3 &&
+      Math.hypot(P.x - FIRE.x, P.z - FIRE.z) < FIRE_REACH;
+    if (atFire && pitch < FIRE_ARROWS && quiver > 0 && ws.hint === "") {
+      ws.hint = `Light ${FIRE_ARROWS} arrows  [E]`;
+      if (ePressed) {
+        pitch = FIRE_ARROWS;
+        ws.hint = "";
+        sfx.whoosh(1);
+      }
+    }
+    const show = pitch > 0 && weapon === "bow" && nocked && arrowVM.visible;
+    if (show) {
+      if (!tipFlame || tipFlame.left <= 0)
+        tipFlame = flames.light(arrowVM.getWorldPosition(v1), 0.16, 1e6);
+      arrowVM.getWorldPosition(tipFlame.at);
+    } else if (tipFlame) {
+      tipFlame.left = 0;
+      tipFlame = null;
+    }
+  }
+
   // ============================================================ bow logic
   function fireArrow(power: number, sway: number) {
     const drawT = clamp01(drawTime / BOW.maxDrawTime);
@@ -898,6 +945,11 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
       .addScaledVector(v2, -0.05);
     const vel = dirV.clone().multiplyScalar(speed);
     spawnArrow(origin, vel);
+    if (pitch > 0) {
+      pitch--;
+      arrows[arrows.length - 1]!.fire = flames.light(origin, 0.34, 9);
+      sfx.whoosh(0.9);
+    }
     quiver--;
     emitArrows();
     nocked = false;
@@ -1391,7 +1443,9 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     }
 
     updateArrows(dt);
+    const ePressed = pickEdge;
     updatePickups(dt, pickEdge);
+    updateFire(ePressed);
     if (!ctx.playing) pickEdge = false;
   }
 

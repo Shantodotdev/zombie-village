@@ -10,6 +10,7 @@ import { createWater } from "./world/water";
 import { createGrass } from "./world/grass";
 import { createVillage } from "./world/village";
 import { createEnvironment, type EnvironmentSystem } from "./env/environment";
+import { createFlames } from "./world/flames";
 import { createImpact } from "./world/impact";
 import { createDoors } from "./world/village/doors";
 import { createLife } from "./world/life";
@@ -124,6 +125,7 @@ async function boot() {
   await load("physics", () => createPhysics(ctx));
   await load("impact", () => createImpact(ctx));
   await load("life", () => createLife(ctx));
+  await load("flames", async () => createFlames(ctx));
   const doors = await load("doors", () => createDoors(ctx));
   if (doors) ctx.doors = doors;
   await load("cows", () => createCows(ctx));

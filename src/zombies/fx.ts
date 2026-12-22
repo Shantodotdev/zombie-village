@@ -96,6 +96,8 @@ export class ZombieFx {
     this.sPts = new THREE.Points(
       this.sGeo,
       new THREE.PointsMaterial({
+        // soot: the night exposure turns anything lighter into steam
+        color: 0x2c2a2a,
         size: 0.9,
         map: tex,
         vertexColors: true,

@@ -10,6 +10,7 @@ import type { Prey } from "./prey";
 import { TUNE } from "./tuning";
 import { sfx } from "../player/audio";
 import { impact } from "../world/impact";
+import { flames, type Flame } from "../world/flames";
 import type { Ragdoll } from "../physics/ragdoll";
 
 export const S = {
@@ -124,6 +125,9 @@ export class Zombie implements Damageable {
   private aggro = false;
   private hasScreamed = false;
   private lastSeen = 0;
+  /** Seconds of burning left, and the flames on the body. */
+  private fireT = 0;
+  private fires: { flame: Flame; bone: THREE.Object3D }[] = [];
   /** What it is after; null = the player. */
   prey: Prey | null = null;
   private lastX = 0;
@@ -306,6 +310,9 @@ export class Zombie implements Damageable {
     this.active = false;
     this.sh.ctx.damageables.delete(this);
     this.root.visible = false;
+    for (const f of this.fires) f.flame.left = 0;
+    this.fires.length = 0;
+    this.fireT = 0;
     this.dropDoll();
     this.mixer.stopAllAction();
     this.cur = null;
@@ -373,6 +380,60 @@ export class Zombie implements Damageable {
       else this.setAnim("hit", 1.25, 0.08, true);
     }
     return false;
+  }
+
+  ignite(): void {
+    if (this.inWater || !this.active) return;
+    if (this.fireT <= 0) this.kindle(TUNE.fire.time + 2.5);
+    this.fireT = TUNE.fire.time;
+  }
+
+  /** Flames on chest, back and an arm for `seconds`. */
+  private kindle(seconds: number): void {
+    for (const [name, size] of [
+      ["spine_03", 0.95],
+      ["spine_01", 0.75],
+      ["lowerarm_l", 0.5],
+    ] as const) {
+      const bone = this.model.getObjectByName(name) ?? this.headBone;
+      bone.getWorldPosition(_v);
+      this.fires.push({ flame: flames.light(_v, size, seconds), bone });
+    }
+  }
+
+  private burnOn(dt: number): void {
+    for (let i = this.fires.length - 1; i >= 0; i--) {
+      const f = this.fires[i]!;
+      if (f.flame.left <= 0 || this.inWater) {
+        f.flame.left = 0;
+        this.fires.splice(i, 1);
+      } else f.bone.getWorldPosition(f.flame.at);
+    }
+    if (this.fireT <= 0 || !this.alive) return;
+    this.fireT -= dt;
+    if (this.inWater) {
+      this.fireT = 0;
+      return;
+    }
+    const p = this.root.position;
+    this.smokeT -= dt;
+    if (this.smokeT <= 0) {
+      this.smokeT = 0.12;
+      this.sh.fx.smoke(p.x, p.y + 1.5, p.z);
+    }
+    if (Math.random() < TUNE.fire.spread * dt)
+      for (const o of this.sh.zombies)
+        if (
+          o !== this &&
+          o.alive &&
+          o.fireT <= 0 &&
+          o.root.position.distanceTo(p) < TUNE.fire.reach
+        ) {
+          o.ignite();
+          break;
+        }
+    this.health -= TUNE.fire.damage * dt;
+    if (this.health <= 0) this.die(false, null, false);
   }
 
   private die(
@@ -877,6 +938,7 @@ export class Zombie implements Damageable {
     const p = this.root.position;
     this.stateT += dt;
     if (this.hitCd > 0) this.hitCd -= dt;
+    if (this.fires.length || this.fireT > 0) this.burnOn(dt);
     if (this.attackCd > 0) this.attackCd -= dt;
 
     if (this.state === S.Dead) {
@@ -888,6 +950,7 @@ export class Zombie implements Damageable {
     if (this.dawn && !this.burning && sh.now >= this.burnAt) {
       this.burning = true;
       this.burnT = 0;
+      if (this.distToCam < 60) this.kindle(TUNE.burnDuration + 3);
     }
     if (this.burning) {
       this.burnT += dt;

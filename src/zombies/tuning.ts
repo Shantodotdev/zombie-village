@@ -40,6 +40,9 @@ export const TUNE = {
   preyDropRange: 7,
   raidPace: 2.4, // m/s at most while still far from the home
 
+  /** On fire: seconds, health lost per second, chance per second to pass it on by touch. */
+  fire: { time: 5, damage: 17, spread: 0.35, reach: 0.95 },
+
   /** Corpses. */
   corpseLife: 30,
   corpseSink: 5,
