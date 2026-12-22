@@ -53,8 +53,7 @@ export const vertexMat = (rough = 0.6, metal = 0.1) =>
   });
 
 /** Arrow with its TIP at the origin, pointing -Z, tail at +Z * ARROW_LEN. */
-export function buildArrowProcedural(): THREE.Object3D {
-  const L = ARROW_LEN;
+export function buildArrowProcedural(L = ARROW_LEN): THREE.Object3D {
   const parts: Part[] = [];
   const shaft = new THREE.CylinderGeometry(0.0042, 0.0042, L - 0.06, 8);
   shaft.rotateX(Math.PI / 2);

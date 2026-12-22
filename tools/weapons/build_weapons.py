@@ -5,7 +5,7 @@ Bow, arrow and knife for the first-person view, built from scratch with numpy + 
 
 Every model is authored at its final size in the frame the game uses (metres, glTF axes):
   bow    grip centre at the origin, limbs along Y, archer on +Z, arrow pass on -X
-  arrow  tip at the origin, flies towards -Z, nock at z = 0.62
+  arrow  see build_arrow.py
   knife  blade towards -Z, cutting edge towards -Y, handle centre at z = 0.075
 Wood is a solid texture: growth rings are evaluated at the 3D position of each texel, so the
 grain follows the tapering surfaces the way it does on carved wood.
@@ -355,190 +355,13 @@ def build_bow():
 
 # -------------------------------------------------------------------------- arrow
 
-A_LEN = 0.62
-SHAFT_R = 0.0036
-A_BIND = [(0.0725, 0.012), (0.5010, 0.008), (0.6045, 0.007)]  # thread bindings: centre z, width
-
-
-def arrow_tex():
-    """2048 x 512: shaft rows 0-127 (u = z), iron 128-191, red feather left / grey right 192-511."""
-    W = 2048
-    zmax = 0.624
-    H = 128
-    z = (np.arange(W) + 0.5) / W * zmax
-    th = (np.arange(H) + 0.5) / H * TAU
-    x, yy = np.cos(th)[:, None] * SHAFT_R, np.sin(th)[:, None] * SHAFT_R
-    r = np.hypot(x - noise(1, W, 1, 500, 51)[0] * 0.0009, 0.022 + yy + noise(1, W, 1, 400, 52)[0] * 0.0006) + noise(H, W, 14, 300, 53) * 0.00012
-    f = (r / 0.0011) % 1
-    late = ss(0.4, 0.92, f) * (1 - ss(0.94, 1, f))
-    fib = noise(H, W, 1.5, 60, 54)
-    c = mix((0.66, 0.46, 0.27), (0.44, 0.265, 0.135), late * 0.9) * (1 + 0.08 * fib + 0.07 * noise(H, W, 40, 300, 55))[..., None]
-    c *= (1 - 0.35 * ss(0.8, 2.4, fbm(H, W, 40, 90, 56)))[..., None]
-    c *= (1 - 0.45 * np.exp(-((z - 0.08) / 0.03).clip(0) ** 2) - 0.2 * np.exp(-((0.61 - z) / 0.03).clip(0) ** 2))[None, :, None]
-    hgt = 0.02 * fib - 0.03 * late
-    rough = 0.55 + 0.06 * late + 0.04 * noise(H, W, 20, 60, 57)
-    ao = np.ones((H, W))
-    # painted cresting in front of the feathers
-    for z0, w, rgb in ((0.476, 0.006, (0.34, 0.07, 0.05)), (0.4685, 0.002, (0.10, 0.08, 0.07)), (0.4835, 0.002, (0.10, 0.08, 0.07))):
-        k = (np.abs(z - z0) < w / 2) * ss(-2.2, -0.9, fbm(H, W, 10, 14, 58))
-        c = mix(c, np.array(rgb), k * 0.92)
-        rough = rough + 0.0 * k
-    # horn nock
-    k = ss(0.6085, 0.6090, z)[None] * np.ones((H, 1))
-    horn = mix((0.085, 0.062, 0.05), (0.30, 0.20, 0.12), ss(0.0, 2.2, fbm(H, W, 10, 60, 59)))
-    c = mix(c, horn, k)
-    rough = rough * (1 - k) + 0.38 * k
-    for z0, w in A_BIND:
-        k = (np.abs(z - z0) < w / 2) * 1.0
-        ft = ((z[None] + th[:, None] / TAU * 0.0009) / 0.0009) % 1
-        rnd = np.sqrt(np.clip(1 - ((ft - 0.5) / 0.52) ** 2, 0, 1))
-        tc = mix((0.30, 0.215, 0.125), (0.56, 0.44, 0.28), 0.4 * rnd + 0.3 + 0.1 * noise(H, W, 8, 8, 60)) * (0.35 + 0.65 * rnd)[..., None]
-        c = mix(c, tc, k * np.ones((H, 1)))
-        hgt = hgt * (1 - k) + 0.22 * rnd * k
-        rough = rough * (1 - k) + 0.7 * k
-        e = np.exp(-(((np.abs(z - z0) - w / 2).clip(0)) / 0.0010) ** 2) * (1 - k)
-        ao = ao * (1 - 0.5 * e)
-        c = c * (1 - 0.4 * e)[None, :, None]
-    S = dict(diff=c, nor=normal_map(hgt, 0.305, 0.18, 0.9), orm=orm(ao, rough, 0), a=np.ones((H, W)))
-    # iron: left half the blade (v across, ridge in the middle), right half the socket
-    H2, W2 = 64, W
-    v = np.abs((np.arange(H2) + 0.5) / H2 * 2 - 1)[:, None]
-    blotch = fbm(H2, W2, 22, 40, 61)
-    c = mix((0.31, 0.295, 0.28), (0.46, 0.44, 0.415), ss(-1.2, 1.6, blotch))
-    left = (np.arange(W2) < W2 // 2)[None] * 1.0
-    ground = ss(0.66, 0.72, v) * left
-    lines = noise(H2, W2, 6, 1.2, 62)
-    c = mix(c, np.array((0.56, 0.55, 0.53)), ground * 0.85) * (1 + 0.07 * lines * ground)[..., None]
-    rust = ss(0.75, 1.8, fbm(H2, W2, 14, 18, 63) + 0.5 * (1 - left)) * (1 - 0.7 * ground)
-    c = mix(c, mix((0.25, 0.115, 0.055), (0.38, 0.19, 0.09), ss(-1, 1, noise(H2, W2, 3, 3, 64))), rust * 0.8)
-    hg = 0.09 * noise(H2, W2, 16, 24, 65) * (1 - ground) + 0.008 * lines + 0.03 * rust * noise(H2, W2, 2, 2, 66)
-    I = dict(diff=c, nor=normal_map(hg, 0.1, 0.3, 1.0), orm=orm(1.0, 0.50 + 0.10 * blotch.clip(-1, 1) - 0.1 * ground + 0.3 * rust, 0.80 * (1 - rust)), a=np.ones((H2, W2)))
-    # feathers: u = front (0) -> nock (1), v = 0 at the quill
-    H3, W3 = 320, 1024
-    t = ((np.arange(H3) + 0.5) / H3)[:, None]
-    s = ((np.arange(W3) + 0.5) / W3)[None]
-    out = []
-    for k, seed in ((0, 70), (1, 90)):
-        q = s * W3 - t * H3 * 0.62 - 26 * t**2 * noise(1, W3, 1, 120, seed)[0]  # barbs sweep back
-        n1 = noise(1, W3, 1, 2.2, seed + 1)[0]
-        n2 = noise(1, W3, 1, 9, seed + 2)[0]
-        gap = (np.random.default_rng(seed + 3).random(W3) > 0.9925) * 1.0
-        gap = np.convolve(np.r_[gap, gap, gap], [0.5, 1, 1, 0.5], "same")[W3:2 * W3]
-        depth = np.random.default_rng(seed + 4).random(W3 // 24 + 1).repeat(24)[:W3]
-        qi = np.floor(q).astype(int) % W3
-        barb = n1[qi]
-        prof = feather_profile(s) / FEATHER_H
-        edge = prof + 0.022 * barb + 0.012 * n2[qi]
-        a = 1 - ss(-0.006, 0.006, t - edge)
-        a = a * (1 - np.clip(gap, 0, 1)[qi] * ss(0.0, 0.10, t - depth[qi] * 0.8 * prof - 0.1))
-        fluff = ss(-1.0, 1.4, barb)
-        if k == 0:
-            c = mix((0.40, 0.075, 0.052), (0.60, 0.145, 0.095), fluff)
-            c *= (1 + 0.10 * n2[qi] - 0.30 * ss(0.55, 1.0, t / prof.clip(0.05)))[..., None]
-        else:
-            bars = 0.5 + 0.5 * np.sin((q / W3 * 6.4 + 0.15 * n2[qi] * t) * TAU)
-            c = mix((0.47, 0.405, 0.325), (0.215, 0.165, 0.125), ss(0.42, 0.72, bars) * 0.85)
-            c = c * (0.86 + 0.28 * fluff)[..., None]
-            c = mix(c, (0.62, 0.57, 0.49), 0.45 * (1 - ss(0.05, 0.30, t)))
-        quill = 1 - ss(0.050, 0.075, t)
-        c = mix(c, np.array((0.60, 0.51, 0.385)), quill * 0.9)
-        c *= (1 - 0.55 * np.exp(-((t - 0.085) / 0.022) ** 2))[..., None]
-        a = np.maximum(a, quill * (s > 0.004))
-        hg = 0.05 * barb * (1 - quill) + 0.03 * n2[qi]
-        out.append(dict(diff=c, nor=normal_map(hg, 0.11, 0.045, 0.8, False), orm=orm(1 - 0.3 * (1 - ss(0.05, 0.2, t)) * np.ones((1, W3)), 0.72 * np.ones((H3, W3)), 0), a=a))
-    F = {k: np.hstack([out[0][k], out[1][k]]) for k in out[0]}
-    m = {k: np.vstack([S[k], I[k], F[k]]) for k in S}
-    diff = np.concatenate([m["diff"], m["a"][..., None]], -1)
-    return dict(name="arrow", diff=np.clip(diff, 0, 1), nor=m["nor"], orm=np.clip(m["orm"], 0, 1), double=True)
-
-
-FEATHER_H = 0.0125
-F0, F1 = 0.505, 0.6005
-
-
-def feather_profile(s):
-    """Vane height over its length: long low rise from the front, short scoop at the back."""
-    s = np.asarray(s, float)
-    return FEATHER_H * 0.94 * np.clip(s, 0, 1) ** 0.62 * (1 - 0.92 * ss(0.86, 1.0, s) ** 1.4) + 0.0006
-
 
 def build_arrow():
-    g = Geo()
-    zmax = 0.624
-    R = lambda r0, r1: (r0 / 512, r1 / 512)
-    # shaft with raised bindings
-    st = [(0.050, 0.0030), (0.066, 0.0035)]
-    for z0, w in A_BIND:
-        st += [(z0 - w / 2, SHAFT_R), (z0 - w / 2 + 0.0003, SHAFT_R + 0.0004), (z0 + w / 2 - 0.0003, SHAFT_R + 0.0004), (z0 + w / 2, SHAFT_R)]
-    st += [(0.300, SHAFT_R), (0.6090, 0.0037), (0.6150, 0.0040)]
-    st.sort()
-    z, r = np.array(st).T
-    th = np.linspace(0, TAU, 11)
-    P = np.stack([np.outer(np.cos(th), r), np.outer(np.sin(th), r), np.repeat(z[None], 11, 0)], -1)
-    vv, uu = np.meshgrid(th / TAU, z / zmax, indexing="ij")
-    g.grid(P, closed_v=True, flip=True, uv=np.stack([uu, vv * 126 / 512 + 1 / 512], -1))
-    # nock: two horn prongs either side of the string groove (string runs along Y)
-    for sg in (1, -1):
-        an = np.linspace(-1.19, 1.19, 6)
-        rows = []
-        for zz, rr in ((0.6148, 0.0040), (0.6200, 0.0039), (0.6232, 0.0031), (0.6240, 0.0022)):
-            rows.append(np.stack([sg * np.maximum(np.cos(an) * rr, 0.0015), np.sin(an) * rr, np.full(6, zz)], -1))
-        P = np.stack(rows, 1)
-        vv, uu = np.meshgrid(np.linspace(4, 60, 6) / 512, P[0, :, 2] / zmax - 0.004, indexing="ij")
-        g.grid(P, uv=np.stack([uu, vv], -1), flip=sg > 0)
-        ins = np.stack([P[0], P[-1]])  # inner face of the groove
-        ins[..., 0] = sg * 0.0015
-        g.grid(ins, uv=np.stack([uu[[0, 1]], vv[[0, 1]]], -1), flip=sg < 0)
-    g.fan(np.stack([np.cos(th[:-1]) * 0.0040, np.sin(th[:-1]) * 0.0040, np.full(10, 0.6150)], -1), np.array([0, 0, 0.6150]), (0.985, 0.02), (0, 0, 1))
-    # iron socket
-    v0, v1 = 129 / 512, 191 / 512
-    z = np.array([0.0340, 0.0400, 0.0520, 0.0655, 0.0670, 0.0672])
-    r = np.array([0.0012, 0.0026, 0.0039, 0.0045, 0.0045, 0.0035])
-    P = np.stack([np.outer(np.cos(th), r), np.outer(np.sin(th), r), np.repeat(z[None], 11, 0)], -1)
-    g.grid(P, (0.52, v0, 0.98, v1), closed_v=True, flip=True)
-    # leaf-shaped broadhead: hollow-ground diamond section
-    z = np.array([0.0, 0.004, 0.010, 0.018, 0.027, 0.034, 0.039, 0.0425, 0.0450])
-    w = np.array([0.0002, 0.0024, 0.0047, 0.0070, 0.0086, 0.0088, 0.0074, 0.0050, 0.0026])
-    t = np.array([0.0002, 0.0008, 0.0012, 0.0015, 0.0018, 0.0021, 0.0023, 0.0024, 0.0024])
-    for sy in (1, -1):
-        for sx in (1, -1):
-            k = np.array([0, 0.70, 1.0])
-            h = np.array([1.0, 0.36, 0.0])
-            P = np.stack([sx * np.outer(k, w), sy * np.outer(h, t), np.repeat(z[None], 3, 0)], -1)
-            vm = (v0 + v1) / 2
-            vv, uu = np.meshgrid(vm + sx * k * (v1 - v0) / 2, 0.01 + z / 0.045 * 0.47, indexing="ij")
-            for a, b in ((0, 2), (1, 3)):  # ridge facet and edge bevel, creased between
-                g.grid(P[a:b], uv=np.stack([uu, vv], -1)[a:b], flip=sx * sy > 0)
-    # three vanes
-    s = np.array([0, 0.03, 0.10, 0.22, 0.38, 0.55, 0.72, 0.86, 0.95, 1.0])
-    top = np.maximum.accumulate(feather_profile(s))
-    top = np.minimum(np.maximum(feather_profile(s), 0) * 1.12 + 0.0008, FEATHER_H)
-    for i in range(3):
-        a0 = np.pi + i * TAU / 3  # cock feather away from the bow (-X)
-        rows = []
-        for k in (0, 0.5, 1.0):
-            hh = top * k
-            an = a0 + (s - 0.5) * 0.24 + 0.10 * k * k * (1 if i % 2 else -1)
-            rr = SHAFT_R - 0.0003 + hh
-            rows.append(np.stack([np.cos(an) * rr, np.sin(an) * rr, F0 + s * (F1 - F0)], -1))
-        P = np.stack(rows)
-        u0 = 0.0 if i == 0 else 0.5
-        uu = np.repeat((u0 + 0.002 + s * 0.496)[None], 3, 0)
-        vv = (193 + 318 * np.stack([top * 0, top * 0.5, top]) / FEATHER_H) / 512
-        g.grid(P, uv=np.stack([uu, vv], -1))
-        # quill: a low ridge glued to the shaft
-        an = a0 + (s - 0.5) * 0.24
-        rr = SHAFT_R
-        side = np.stack([-np.sin(an), np.cos(an), 0 * an], -1) * 0.0007
-        out = np.stack([np.cos(an), np.sin(an), 0 * an], -1)
-        zc = np.stack([0 * s, 0 * s, F0 + s * (F1 - F0)], -1)
-        sel = [0, 2, 4, 6, 9]
-        Q = np.stack([zc + out * (rr - 0.0002) - side, zc + out * (rr + 0.0009), zc + out * (rr - 0.0002) + side])[:, sel]
-        uq = np.repeat((u0 + 0.01 + s[sel] * 0.48)[None], 3, 0)
-        vq = np.repeat((np.array([194, 200, 206]) / 512)[:, None], len(sel), 1)
-        g.grid(Q, uv=np.stack([uq, vq], -1), flip=True)
-    print("arrow", g.tris, "tris")
-    write_glb(os.path.join(OUT, "arrow.glb"), [("arrow", g, arrow_tex())])
+    """The arrow and the marks it leaves have a script of their own."""
+    import build_arrow as a
+
+    a.build()
+    a.marks()
 
 
 # -------------------------------------------------------------------------- knife

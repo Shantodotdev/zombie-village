@@ -148,8 +148,11 @@ class Geo:
         return sum(len(i) for i in self.i)
 
 
-def write_glb(path, parts):
-    """parts: [(name, Geo, material dict(diff, nor, orm, alpha?, double?, name))], one node + mesh each."""
+def write_glb(path, parts, webp=False):
+    """
+    parts: [(name, Geo, material dict(diff, nor, orm, alpha?, double?, name))], one node + mesh each.
+    Material None = that of the part before. A Geo may carry `extra` = {"_NAME": (verts, 4) floats}.
+    """
     blob, views, acc, images, textures, mats, meshes, nodes = b"", [], [], [], [], [], [], []
 
     def view(data, target=None):
@@ -165,6 +168,11 @@ def write_glb(path, parts):
     def tex(arr, name, png=False, q=92):
         b = io.BytesIO()
         im = Image.fromarray(u8(arr))
+        if webp:
+            im.save(b, "WEBP", quality=q, method=6, exact=True)
+            images.append({"name": name, "bufferView": view(b.getvalue()), "mimeType": "image/webp"})
+            textures.append({"sampler": 0, "extensions": {"EXT_texture_webp": {"source": len(images) - 1}}})
+            return {"index": len(textures) - 1}
         if png:
             im.save(b, "PNG", optimize=True)
         else:
@@ -183,7 +191,16 @@ def write_glb(path, parts):
                 a["min"], a["max"] = arr.min(0).tolist(), arr.max(0).tolist()
             acc.append(a)
             at[key] = len(acc) - 1
+        for key, arr in getattr(g, "extra", {}).items():
+            arr = np.asarray(arr, "<f4")
+            acc.append({"bufferView": view(arr.tobytes(), 34962), "componentType": 5126, "count": len(arr), "type": "VEC4"})
+            at[key] = len(acc) - 1
         acc.append({"bufferView": view(i.astype(ity[0]).tobytes(), 34963), "componentType": ity[1], "count": i.size, "type": "SCALAR"})
+        if m is None:
+            meshes.append({"name": name, "primitives": [{"attributes": at, "indices": len(acc) - 1, "material": len(mats) - 1}]})
+            nodes.append({"name": name, "mesh": len(meshes) - 1})
+            print(f"  {name}: {g.tris} tris, {len(p)} verts")
+            continue
         alpha = m["diff"].shape[-1] == 4
         orm = tex(m["orm"], m["name"] + "_orm", q=88)
         mat = {
@@ -208,6 +225,8 @@ def write_glb(path, parts):
         "textures": textures, "images": images, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": len(blob)}],
         "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}],
     }
+    if webp:
+        js["extensionsUsed"] = js["extensionsRequired"] = ["EXT_texture_webp"]
     j = json.dumps(js, separators=(",", ":")).encode()
     j += b" " * (-len(j) % 4)
     with open(path, "wb") as f:
