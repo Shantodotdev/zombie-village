@@ -1,6 +1,6 @@
 # Phase 2: villagers to protect
 
-Status: planned, not started. Begins after phase 1 is finished and only on the user's go-ahead.
+Status: the first version is built (villagers, bell, raids, doors, fletcher, healer). "Later" below is still open.
 
 Core idea: the player protects the villagers. The number left alive is the real score.
 

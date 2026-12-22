@@ -1,0 +1,36 @@
+# Village of the Dead
+
+A first-person survival game in the browser. Six villagers live here. By day they work; at night the dead come for them. How many are still alive at dawn is your score.
+
+## Start
+
+Double-click `play.sh` (or run it in a terminal). It starts the game and opens it in your browser at http://localhost:5173. Keep the terminal open while you play.
+
+## Controls
+
+| Key                      | What it does                                                       |
+| ------------------------ | ------------------------------------------------------------------ |
+| W A S D, mouse           | Walk, look                                                         |
+| Shift, C, Space          | Sprint, crouch, jump                                               |
+| 1 / 2 or wheel           | Bow / knife                                                        |
+| Hold left click, release | Draw and shoot; quick stab with the knife                          |
+| Right click              | Zoom while drawing; heavy stab with the knife                      |
+| E                        | Pick up arrows, talk, lead someone home, mend a door, light arrows |
+| Esc                      | Pause                                                              |
+| R                        | Start again after death                                            |
+
+## A day and a night
+
+- The day lasts 3 minutes. Collect arrows, learn the paths, visit Tomas (arrows) and Marta (treats wounds). Each helps once by day and once by night.
+- The evening bell sends everyone home. One person always stays out too long: find them, press E, and walk them back.
+- The night lasts 8 minutes. The dead attack homes that have people in them. Pull them away with an arrow, clear the doorstep, then mend the door with E. Once a door breaks, whoever is inside has only seconds.
+- The fire in the square lights five arrows at a time. Burning zombies set others alight. Water puts them out.
+- The dead burn at dawn. Whoever lives comes out again; whoever died stays dead, and their house stays dark.
+
+## Debug
+
+Add `?debug` to the address: F1-F4 jump to day, dusk, night, dawn; F6 speeds time up; F7-F9 spawn a walker, runner, crawler.
+
+## Building
+
+`npm run build` writes a version to `dist/` that any web server can host. Credits for all free assets are in `public/assets/CREDITS.md`, `public/assets/sounds/CREDITS.md` and `public/assets/villagers/CREDITS.md`.
