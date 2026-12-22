@@ -59,7 +59,7 @@ export function rippleTexture(): THREE.DataTexture {
   return t;
 }
 
-const COMMON = /* glsl */ `
+export const COMMON = /* glsl */ `
 ${GROUND_GLSL}
 uniform float uTime;
 uniform float uWaterY;
@@ -96,7 +96,7 @@ vec3 mirrorAt(vec2 slope, float lod) {
 `;
 
 /** Replaces the standard BRDF: Gaussian slopes for the glints, plain Lambert for the murk. */
-const LIGHTS = /* glsl */ `
+export const LIGHTS = /* glsl */ `
 void RE_Direct_Water(const in IncidentLight l, const in vec3 gp, const in vec3 gn, const in vec3 gv, const in vec3 gc, const in PhysicalMaterial m, inout ReflectedLight o) {
   vec3 L = (vec4(l.direction, 0.0) * viewMatrix).xyz;
   o.directDiffuse += max(L.y, 0.0) * l.color;

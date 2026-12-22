@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import type { GameContext } from "../core/types";
 import { POND } from "./layout";
-import { getGround, pondPoint } from "./ground/ground";
+import { getGround, pondPoint, pondQ } from "./ground/ground";
+import { RIVER_LINE, riverAt } from "./ground/riverShape";
 
 /**
- * Planar mirror for the pond: renders the trees and the sky from below the water line at half
- * resolution. Only the part of the screen the pond covers is rendered (cropped frustum), small
- * things are left out and a coarse stand-in replaces the terrain.
+ * Planar mirror for the pond and the river, which lie at one level: renders the trees and the sky
+ * from below the water line at half resolution. Only the part of the screen the water covers is
+ * rendered (cropped frustum), small things are left out and a coarse stand-in replaces the terrain.
  */
 export interface PondMirror {
   texture: THREE.Texture;
@@ -16,16 +17,23 @@ export interface PondMirror {
   uvMax: THREE.Vector2;
   /** 0 = too far, not rendered; 1 = full mirror. */
   strength: { value: number };
+  /** The same for the river. */
+  riverStrength: { value: number };
   dispose(): void;
 }
 
 /** Too small, too far behind the trees or too costly to matter in rippled water. */
 const SKIP =
   /grass|flower|cover_|^rock_|^shrub|^bush|^pond|halos|^terrain|garden|^prop_|pebble|woodpile|hay_|^fence|lamp_posts|ivy|^pads|^litter/i;
-/** People and beasts are drawn only when they stand by the pond. */
+/** People and beasts are drawn only when they stand by the water. */
 const FOLK = /cow|villager|zombie/i;
 const FOLK_R2 = 34 * 34;
 const FAR = 85;
+/** The river is narrow: from further off it shows too little to be worth a mirror. */
+const RIVER_FAR = 42;
+/** How far along the river the mirror still looks for water, and how finely (samples of ~1 m). */
+const RIVER_VIEW = 130;
+const RIVER_STEP = 4;
 /** Room around the pond for the bent rays, in NDC. */
 const PAD_X = 0.14;
 const PAD_Y = 0.3;
@@ -54,6 +62,26 @@ function landGeometry() {
       }
     }
   });
+  // and both banks of the river
+  const steps = [0, 1.6, 4, 8, 14, 24];
+  for (const side of [-1, 1])
+    for (let i = 0, row = 0; i < RIVER_LINE.length; i += 4, row++) {
+      const s = RIVER_LINE[i];
+      steps.forEach((d, j) => {
+        const off = side * (s.half + d);
+        const x = s.x - s.dz * off;
+        const z = s.z + s.dx * off;
+        pos.push(x, ground.heightAt(x, z), z);
+        if (j < 1) col.push(0.045, 0.034, 0.022);
+        else col.push(0.05, 0.062, 0.02);
+        if (row && j) {
+          const b = pos.length / 3 - 1;
+          const a = b - steps.length;
+          if (side > 0) idx.push(a - 1, b - 1, a, a, b - 1, b);
+          else idx.push(a - 1, a, b - 1, a, b, b - 1);
+        }
+      });
+    }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
@@ -94,6 +122,7 @@ export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
   const matrix = new THREE.Matrix4();
   const uvMax = new THREE.Vector2(1, 1);
   const strength = { value: 0 };
+  const riverStrength = { value: 0 };
   const bias = new THREE.Matrix4();
   const flip = new THREE.Matrix4().makeScale(1, -1, 1);
   flip.elements[13] = 2 * waterY;
@@ -111,6 +140,18 @@ export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
     edge.push(new THREE.Vector3(pt.x, waterY, pt.z));
   }
   const radius = Math.max(POND.rx, POND.rz) + 2;
+  // both shores of the river, as two lines
+  const shores = [-1, 1].map((side) =>
+    RIVER_LINE.filter((_, i) => i % RIVER_STEP === 0).map(
+      (s) =>
+        new THREE.Vector3(
+          s.x - s.dz * side * (s.half + 0.6),
+          waterY,
+          s.z + s.dx * side * (s.half + 0.6),
+        ),
+    ),
+  );
+  const v2 = new THREE.Vector4();
 
   // everything the mirror leaves out; looked up again now and then as things come and go
   const skip: THREE.Object3D[] = [];
@@ -120,7 +161,9 @@ export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
     const m = o.matrixWorld.elements;
     const dx = m[12] - POND.x;
     const dz = m[14] - POND.z;
-    return dx * dx + dz * dz > FOLK_R2;
+    if (dx * dx + dz * dz < FOLK_R2) return false;
+    const r = riverAt(m[12], m[14]);
+    return !r || Math.abs(r.off) > r.mid.half + 9;
   };
   const collect = (o: THREE.Object3D) => {
     if (o === camera)
@@ -164,34 +207,75 @@ export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
     const dist =
       Math.hypot(camPos.x - POND.x, camPos.z - POND.z) - radius * 0.7;
     strength.value = THREE.MathUtils.clamp((FAR - dist) / 20, 0, 1);
-    if (strength.value <= 0 || camPos.y <= waterY + 0.02) {
-      strength.value = 0;
-      return;
-    }
+    const river = riverAt(camPos.x, camPos.z);
+    let away = river ? Math.max(0, Math.abs(river.off) - river.mid.half) : 1e9;
+    if (!river)
+      for (const e of shores[0])
+        away = Math.min(away, Math.hypot(e.x - camPos.x, e.z - camPos.z));
+    riverStrength.value = THREE.MathUtils.clamp((RIVER_FAR - away) / 20, 0, 1);
+    if (camPos.y <= waterY + 0.02) strength.value = riverStrength.value = 0;
+    if (strength.value <= 0 && riverStrength.value <= 0) return;
 
-    // the part of the screen the pond covers
+    // the part of the screen the water covers
     vp.copy(camera.matrixWorld).invert().premultiply(camera.projectionMatrix);
     let x0 = 9;
     let x1 = -9;
     let y0 = 9;
     let y1 = -9;
-    let behind = 0;
-    for (const e of edge) {
-      v.set(e.x, e.y, e.z, 1).applyMatrix4(vp);
-      if (v.w < 0.3) {
-        behind++;
-        continue;
+    if (strength.value > 0) {
+      let behind = 0;
+      for (const e of edge) {
+        v.set(e.x, e.y, e.z, 1).applyMatrix4(vp);
+        if (v.w < 0.3) {
+          behind++;
+          continue;
+        }
+        x0 = Math.min(x0, v.x / v.w);
+        x1 = Math.max(x1, v.x / v.w);
+        y0 = Math.min(y0, v.y / v.w);
+        y1 = Math.max(y1, v.y / v.w);
       }
-      x0 = Math.min(x0, v.x / v.w);
-      x1 = Math.max(x1, v.x / v.w);
-      y0 = Math.min(y0, v.y / v.w);
-      y1 = Math.max(y1, v.y / v.w);
+      if (behind && behind < EDGE) {
+        // over or beside the pond: all of it, unless it lies wholly to one side
+        if (pondQ(camPos.x, camPos.z) < 1.3 || (x0 < 1 && x1 > -1)) {
+          x0 = -LIMIT;
+          x1 = LIMIT;
+          y0 = -LIMIT;
+        }
+      }
+      if (behind === EDGE || x0 > 1 || x1 < -1 || y0 > 1 || y1 < -1) {
+        x0 = y0 = 9;
+        x1 = y1 = -9;
+      }
     }
-    if (behind === EDGE) return;
-    if (behind) {
-      x0 = -LIMIT;
-      x1 = LIMIT;
-      y0 = -LIMIT;
+    if (riverStrength.value > 0) {
+      for (const line of shores)
+        for (let i = 1; i < line.length; i++) {
+          const p = line[i - 1];
+          const e = line[i];
+          if (Math.abs(e.x - camPos.x) > RIVER_VIEW) continue;
+          v.set(p.x, p.y, p.z, 1).applyMatrix4(vp);
+          v2.set(e.x, e.y, e.z, 1).applyMatrix4(vp);
+          if (v.w < 0.3 && v2.w < 0.3) continue;
+          if (v.w < 0.3) v.lerp(v2, (0.3 - v.w) / (v2.w - v.w));
+          else if (v2.w < 0.3) v2.lerp(v, (0.3 - v2.w) / (v.w - v2.w));
+          const ax = v.x / v.w;
+          const ay = v.y / v.w;
+          const bx = v2.x / v2.w;
+          const by = v2.y / v2.w;
+          if (Math.min(ax, bx) > 1 || Math.max(ax, bx) < -1) continue;
+          if (Math.min(ay, by) > 1 || Math.max(ay, by) < -1) continue;
+          x0 = Math.min(x0, ax, bx);
+          x1 = Math.max(x1, ax, bx);
+          y0 = Math.min(y0, ay, by);
+          y1 = Math.max(y1, ay, by);
+        }
+      // in the water or on the bridge the near part has no shore line in view
+      if (away < 0.8) {
+        x0 = y0 = -LIMIT;
+        x1 = LIMIT;
+        if (y1 < -LIMIT) y1 = LIMIT;
+      }
     }
     if (x0 > 1 || x1 < -1 || y0 > 1 || y1 < -1) return;
     if (reuse && steady()) return;
@@ -272,7 +356,7 @@ export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
       renderer.render(scene, cam);
     } catch (err) {
       failed = true;
-      strength.value = 0;
+      strength.value = riverStrength.value = 0;
       console.warn("[water] planar reflection disabled", err);
     } finally {
       renderer.setRenderTarget(prev);
@@ -290,6 +374,7 @@ export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
     matrix,
     uvMax,
     strength,
+    riverStrength,
     dispose() {
       const i = ctx.beforeRender.indexOf(render);
       if (i >= 0) ctx.beforeRender.splice(i, 1);

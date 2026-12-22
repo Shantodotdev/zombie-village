@@ -5,6 +5,9 @@
  * back buffer that is swapped in when complete.
  */
 import type { CollisionWorld } from "../core/collision";
+import { deckAt } from "../world/ground/decks";
+import { bankAt } from "../world/ground/riverBed";
+import { pondQ } from "../world/ground/ground";
 import { PLAY_HALF } from "../world/layout";
 import { TUNE } from "./tuning";
 
@@ -12,7 +15,9 @@ const HALF = PLAY_HALF + 2;
 const N = HALF * 2 + 1;
 const CELLS = N * N;
 const INF = 0x7fffffff;
-const BUCKETS = 32; // must exceed the largest step cost
+const BUCKETS = 64; // must exceed the largest step cost
+/** Extra cost of a metre of wading: crossing the river is worth a detour of some 20 m. */
+const WADE = 22;
 
 const OX = [1, -1, 0, 0, 1, 1, -1, -1];
 const OZ = [0, 0, 1, -1, 1, -1, 1, -1];
@@ -21,7 +26,8 @@ const STEP = [10, 10, 10, 10, 14, 14, 14, 14];
 export class NavField {
   private blocked = new Uint8Array(CELLS);
   private mask = new Uint8Array(CELLS); // bit k: may step to neighbour k
-  private extra = new Uint8Array(CELLS); // penalty for hugging obstacles
+  private extra = new Uint8Array(CELLS); // penalty for hugging obstacles and wading
+  private wet = new Uint8Array(CELLS);
   private front = new Int32Array(CELLS).fill(INF);
   private back = new Int32Array(CELLS).fill(INF);
   private head = new Int32Array(BUCKETS);
@@ -84,8 +90,18 @@ export class NavField {
     return c < 0 || field[c] === INF ? Infinity : field[c]! / 10;
   }
 
-  /** True if a body can walk the straight segment a -> b. */
-  clear(ax: number, az: number, bx: number, bz: number): boolean {
+  /**
+   * True if a body can walk the straight segment a -> b. From dry land a line into the water does
+   * not count (`dry`), so that the field decides where to wade and when to take the bridge; only
+   * the last few steps to a player who stands in the shallows are always straight.
+   */
+  clear(
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    dry = !this.isWet(ax, az) && !this.closing(ax, az, bx, bz),
+  ): boolean {
     const dx = bx - ax;
     const dz = bz - az;
     const len = Math.hypot(dx, dz);
@@ -95,6 +111,7 @@ export class NavField {
       const x = ax + dx * t;
       const z = az + dz * t;
       const c = this.cellAt(x, z);
+      if (dry && c >= 0 && this.wet[c]) return false;
       if (c >= 0 && !this.blocked[c]) continue;
       // the ends may legitimately be pressed against a wall: test those exactly
       const along = t * len;
@@ -143,6 +160,8 @@ export class NavField {
       out.z = ((best / N) | 0) - HALF;
       return true;
     }
+    // on a dry way, such as over the bridge, do not cut a corner through the water
+    let dry = !this.wet[c];
     for (let s = 0; s < TUNE.navLookAhead; s++) {
       let next = -1;
       let low = dist[c]!;
@@ -158,7 +177,8 @@ export class NavField {
       if (next < 0) break;
       const wx = (next % N) - HALF;
       const wz = ((next / N) | 0) - HALF;
-      if (s > 0 && !this.clear(x, z, wx, wz)) break;
+      if (this.wet[next]) dry = false;
+      if (s > 0 && !this.clear(x, z, wx, wz, dry)) break;
       c = next;
       out.x = wx;
       out.z = wz;
@@ -168,6 +188,19 @@ export class NavField {
       out.z = ((c / N) | 0) - HALF;
     }
     return true;
+  }
+
+  /** The segment is the last stretch to the player. */
+  private closing(ax: number, az: number, bx: number, bz: number): boolean {
+    if (this.goal < 0 || Math.hypot(bx - ax, bz - az) > 5) return false;
+    const gx = (this.goal % N) - HALF;
+    const gz = ((this.goal / N) | 0) - HALF;
+    return Math.hypot(bx - gx, bz - gz) < 2.5;
+  }
+
+  private isWet(x: number, z: number): boolean {
+    const c = this.cellAt(x, z);
+    return c >= 0 && this.wet[c] === 1;
   }
 
   private cellAt(x: number, z: number): number {
@@ -196,7 +229,7 @@ export class NavField {
 
   private build(): void {
     const r = TUNE.navRadius;
-    const { blocked, mask, extra } = this;
+    const { blocked, mask, extra, wet } = this;
     this.colliders = this.world.all.length;
     const limit = this.world.bound - r;
     for (let j = 0; j < N; j++)
@@ -240,7 +273,13 @@ export class NavField {
           else if (k < 4 || (open(i + x, j) && open(i, j + z))) m |= 1 << k;
         }
         mask[j * N + i] = m;
-        extra[j * N + i] = near;
+        const x = i - HALF;
+        const z = j - HALF;
+        const deep =
+          (pondQ(x, z) < 0.98 || (bankAt(x, z)?.d ?? 1) < -0.3) &&
+          deckAt(x, z) === null;
+        wet[j * N + i] = deep ? 1 : 0;
+        extra[j * N + i] = near + (deep ? WADE : 0);
       }
     this.fixed.clear();
     this.goal = -1;

@@ -15,6 +15,7 @@ import {
   SQUARE,
 } from "../layout";
 import { fbm, mix, smoothstep, tileableNoise, valueNoise } from "./noise";
+import { carveRiver, millDist, riverCover } from "./riverBed";
 
 export const CELLS = MAP_HALF * 2; // 1 m cells
 export const GRID = CELLS + 1;
@@ -231,7 +232,10 @@ export function groundHeightBase(x: number, z: number): number {
 
   // paths sunk ~5 cm
   h -= 0.05 * pathMask(x, z, 1);
-  return h;
+
+  // the river, clear of the pond's own shore
+  const clear = smoothstep(1.2, 1.6, q);
+  return clear > 0 ? mix(h, carveRiver(h, x, z, WATER_Y), clear) : h;
 }
 
 function furrowMask(x: number, z: number): number {
@@ -348,6 +352,7 @@ function bakeSplats() {
   const B = new Uint8Array(S * S * 4);
   const cell = (MAP_HALF * 2) / S;
   const u8 = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
+  const river = { mud: 0, gravel: 0, d: 0 };
   for (let j = 0; j < S; j++) {
     const z = -MAP_HALF + (j + 0.5) * cell;
     for (let i = 0; i < S; i++) {
@@ -373,10 +378,22 @@ function bakeSplats() {
       }
 
       // pond mud
-      const mud =
+      let mud =
         Math.abs(x - POND.x) > 45 || Math.abs(z - POND.z) > 45
           ? 0
           : 1 - smoothstep(1.02, 1.6, pondQ(x, z));
+
+      // river mud and gravel; the lane ends at the water, the mill stands on bare ground
+      riverCover(x, z, river);
+      if (river.d < 30) {
+        mud = Math.max(mud, river.mud);
+        dirt *= smoothstep(-0.2, 1.2, river.d);
+        dirt = Math.max(
+          dirt,
+          0.85 * (1 - smoothstep(0.2, 2.4, millDist(x, z))),
+        );
+        dirt = Math.min(dirt, smoothstep(-0.2, 0.8, river.d));
+      }
 
       // forest floor
       const m =
@@ -406,7 +423,7 @@ function bakeSplats() {
       A[o + 2] = u8(forest);
       A[o + 3] = u8(crop);
       B[o] = u8(pasture);
-      B[o + 1] = 0;
+      B[o + 1] = u8(river.gravel);
       B[o + 2] = u8(furrow);
       B[o + 3] = 255;
     }

@@ -6,12 +6,15 @@ import { getGround, pondPoint, pondQ } from "./ground/ground";
 import { chunksPresent } from "./ground/glsl";
 import { valueNoise } from "./ground/noise";
 import { rings } from "./impact";
+import { createRiverPlants } from "./river-plants";
+import { createRiverSurface } from "./river-surface";
 import { createPondMirror } from "./water-mirror";
 import { rippleTexture, waterMaterial } from "./water-surface";
 
 /**
  * The pond: its surface (water-surface.ts), the mirror of trees and sky (water-mirror.ts), and
- * wind-animated reeds, cattails, lily pads and fallen leaves placed from the terrain.
+ * wind-animated reeds, cattails, lily pads and fallen leaves placed from the terrain. The river
+ * (river-surface.ts, river-plants.ts) shares its uniforms and its mirror.
  */
 
 function mulberry32(seed: number) {
@@ -253,6 +256,15 @@ export async function createWater(ctx: GameContext): Promise<System> {
   objs.push(water);
   disposables.push(geo, mat, ripples, mirror);
 
+  // the river lies at the same level and shares everything but the strength of the mirror
+  const river = createRiverSurface(
+    { ...uniforms, uReflK: mirror.riverStrength },
+    ground.waterY,
+  );
+  ctx.scene.add(river.group);
+  objs.push(river.group);
+  disposables.push(river);
+
   /* ---------- plants ---------- */
   const rnd = mulberry32(77);
   const shared = { uTime: uniforms.uTime, uNoise: uniforms.uNoise };
@@ -364,6 +376,13 @@ export async function createWater(ctx: GameContext): Promise<System> {
   disposables.push(leaf, cat, leafMat, catMat);
   makeInstanced(leaf, leafMat, reedMats, reedCols);
   makeInstanced(cat, catMat, catMats, catCols);
+  const riverPlants = createRiverPlants(
+    { leaf, leafMat, cattail: cat, cattailMat: catMat },
+    mulberry32(1203),
+  );
+  ctx.scene.add(riverPlants.group);
+  objs.push(riverPlants.group);
+  disposables.push(riverPlants);
 
   // lily pads
   const padGeo = new THREE.CircleGeometry(
@@ -456,6 +475,8 @@ export async function createWater(ctx: GameContext): Promise<System> {
   return {
     update(_dt, time) {
       uniforms.uTime.value = time;
+      river.update(ctx.camera.position);
+      riverPlants.update(ctx.camera.position);
       // only once it is truly dark: dusk and dawn are bright enough
       uniforms.uNight.value = Math.pow(ctx.time?.nightFactor ?? 0, 6);
     },
