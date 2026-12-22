@@ -143,15 +143,18 @@ async function boot() {
   if (villagers) ctx.villagers = villagers;
   ctx.events.emit("game-start", {});
 
+  let width = 0;
+  let height = 0;
   const resize = () => {
-    const w = Math.max(1, innerWidth);
-    const h = Math.max(1, innerHeight);
+    width = innerWidth;
+    height = innerHeight;
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
     env?.resize?.(w, h);
   };
-  addEventListener("resize", resize);
 
   if (DEBUG) installDebug(ctx);
 
@@ -189,6 +192,9 @@ async function boot() {
   renderer.setAnimationLoop((timestamp) => {
     // An exception escaping this callback would stop the loop for good.
     try {
+      // Compared every frame, not on "resize": the window can change size while
+      // the game is still loading, and that event would be missed.
+      if (innerWidth !== width || innerHeight !== height) resize();
       timer.update(timestamp);
       const raw = Math.max(0, timer.getDelta());
       let dt = Math.min(raw, 0.05);
