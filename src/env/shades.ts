@@ -25,7 +25,9 @@ const SHADES = {
   /** They come when the fog is at least this thick, and go when it lifts. */
   fog: 0.8,
   lift: 0.45,
-  walk: 1.05,
+  walk: 1.4,
+  /** All of them are larger than people. */
+  big: 1.35,
 };
 
 /** How each is out of shape: once people, but it has been a long time. */
@@ -394,7 +396,7 @@ export async function createShades(ctx: GameContext) {
       let put = 0;
       for (let i = 0; i < n; i++) {
         // one behind the other when they walk, a loose line when they stand
-        const back = i * between(2.6, 4.2) * (walks ? 1 : side);
+        const back = i * between(4, 6.5) * (walks ? 1 : side);
         const px = x - dx * back + between(-0.5, 0.5);
         const pz = z - dz * back + between(-0.5, 0.5);
         if (i && !good(px, pz)) break;
@@ -458,7 +460,7 @@ export async function createShades(ctx: GameContext) {
             .multiplyScalar(0.1 + 0.42 * Math.min(1, far / SHADES.far));
         // and drawn a little larger than they are
         s.root.scale.setScalar(
-          s.size * (1 + 0.45 * Math.min(1, far / SHADES.far)),
+          s.size * SHADES.big * (1 + 0.45 * Math.min(1, far / SHADES.far)),
         );
         s.warp.undo();
         s.mixer.update(dt);
