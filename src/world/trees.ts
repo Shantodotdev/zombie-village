@@ -230,6 +230,12 @@ void RE_Direct_Leaf( const in IncidentLight directLight, const in vec3 geometryP
 }
 #undef RE_Direct
 #define RE_Direct RE_Direct_Leaf
+// light bounced from leaf to leaf: crowns never go black inside
+void RE_IndirectDiffuse_Leaf( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+  reflectedLight.indirectDiffuse += 1.7 * irradiance * BRDF_Lambert( material.diffuseColor );
+}
+#undef RE_IndirectDiffuse
+#define RE_IndirectDiffuse RE_IndirectDiffuse_Leaf
 `;
 
 const SOFT_NORMAL =

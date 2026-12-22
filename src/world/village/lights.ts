@@ -130,7 +130,8 @@ export function createNightLights(
 
   return {
     update(dt: number, time: number) {
-      const nf = ctx.time ? ctx.time.nightFactor : 0;
+      // lit early in the dusk, put out late in the dawn
+      const nf = ctx.time ? Math.min(1, ctx.time.nightFactor * 3.5) : 0;
       reassign -= dt;
       if (reassign <= 0) {
         reassign = 1;

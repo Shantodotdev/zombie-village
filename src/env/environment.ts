@@ -36,7 +36,7 @@ export const ENV_TUNING = {
   envIntensityNight: 0.12,
   hemiDay: 0.75,
   hemiNight: 2.9,
-  hemiTwilight: 3.0,
+  hemiTwilight: 5.2,
   /** Film grain and vignette. */
   grainNight: 0.1,
   grainDay: 0.02,

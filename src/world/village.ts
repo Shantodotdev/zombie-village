@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { GameContext, System } from "../core/types";
 import { buildFences } from "./village/fences";
 import { buildHouses, type LanternSpot } from "./village/houses";
+import { createBonfire } from "./village/bonfire";
 import { createNightLights } from "./village/lights";
 import { buildProps } from "./village/props";
 import { buildScatter, type ScatterOut } from "./village/scatter";
@@ -67,6 +68,8 @@ export async function createVillage(ctx: GameContext): Promise<System> {
     createNightLights(ctx, mats, lanterns, lightsGroup),
   );
   if (lights) systems.push(lights);
+  const fire = await attempt("bonfire", async () => createBonfire(ctx, mats));
+  if (fire) systems.push(fire);
 
   return {
     update(dt, time) {
