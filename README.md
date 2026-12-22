@@ -4,7 +4,9 @@ A first-person survival game in the browser. Seven villagers live here. By day t
 
 ## Start
 
-Double-click `play.sh` (or run it in a terminal). It starts the game and opens it in your browser at http://localhost:5173. Keep the terminal open while you play.
+Play it online: https://zombie-village-alpha.vercel.app (a large download, so the first start takes a while).
+
+Or on your own computer: double-click `play.sh` (or run it in a terminal). It starts the game and opens it in your browser at http://localhost:5173. Keep the terminal open while you play.
 
 ## Controls
 
