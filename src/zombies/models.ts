@@ -358,15 +358,16 @@ async function loadHumans(ctx: GameContext): Promise<ModelSet> {
     HUMANS.map(async (name): Promise<Template | null> => {
       try {
         const dir = "zombies/human/";
-        const [gl, sd, sn, sa, cd, cn] = await Promise.all([
+        const [gl, sd, sn, sa, cd, cn, ca] = await Promise.all([
           ctx.assets.gltf(`${dir}human_${name}.glb`),
           ctx.assets.texture(`${dir}${name}_skin_diff.jpg`, true),
           ctx.assets.texture(`${dir}${name}_skin_nor.jpg`, false),
           ctx.assets.texture(`${dir}${name}_skin_arm.jpg`, false),
           ctx.assets.texture(`${dir}${name}_cloth_diff.webp`, true),
           ctx.assets.texture(`${dir}${name}_cloth_nor.jpg`, false),
+          ctx.assets.texture(`${dir}${name}_cloth_arm.jpg`, false),
         ]);
-        for (const t of [sd, sn, sa, cd, cn]) {
+        for (const t of [sd, sn, sa, cd, cn, ca]) {
           t.flipY = false; // glTF uv convention
           t.anisotropy = 4;
           t.needsUpdate = true;
@@ -380,7 +381,7 @@ async function loadHumans(ctx: GameContext): Promise<ModelSet> {
         clips.attackRun = clips.attack1;
         // same textures, different complexion and dye per variant
         const skinTint = [0xffffff, 0xe6ecd8, 0xd8dce6, 0xf2e2cc];
-        const clothTint = [0xffffff, 0xb9c4a4, 0x9fb0cf, 0xd9c08f];
+        const clothTint = [0xffffff, 0xc6ccb2, 0xb8c0cc, 0xdcc8a2];
         const variants = (mesh: THREE.Mesh): THREE.Material[] => {
           const cloth = mesh.name.includes("cloth");
           return (cloth ? clothTint : skinTint).map(
@@ -391,8 +392,12 @@ async function loadHumans(ctx: GameContext): Promise<ModelSet> {
                       color: tint,
                       map: cd,
                       normalMap: cn,
-                      roughness: 0.93,
-                      metalness: 0,
+                      // leather, hair, dried blood and the buckle each have their own sheen
+                      roughnessMap: ca,
+                      metalnessMap: ca,
+                      aoMap: ca, // keeps the sky's sheen off the hair
+                      roughness: 1,
+                      metalness: 1,
                       alphaTest: 0.5,
                       side: THREE.DoubleSide,
                       envMapIntensity: 0.5,
@@ -402,7 +407,7 @@ async function loadHumans(ctx: GameContext): Promise<ModelSet> {
                       map: sd,
                       normalMap: sn,
                       aoMap: sa,
-                      aoMapIntensity: 0.25, // the albedo already carries most of it
+                      // mouth, nostrils and lids go dark; elsewhere the albedo carries the shading
                       roughnessMap: sa,
                       roughness: 1,
                       metalness: 0,

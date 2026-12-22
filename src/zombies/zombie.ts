@@ -525,7 +525,7 @@ export class Zombie implements Damageable {
     const doll = phys.ragdoll(this.tpl.ragdoll, this.root.scale.x);
     // an arrow is light, but this is what a hit should feel like: most of it
     // carries the whole body along, the rest jerks the part that was struck
-    const j = !dir ? 0 : headshot ? 55 : Math.min(85, 40 + amount * 0.4);
+    const j = !dir ? 0 : headshot ? 55 : Math.min(66, 34 + amount * 0.3);
     const carry = (0.75 * j) / 75;
     doll.start(
       this.root,

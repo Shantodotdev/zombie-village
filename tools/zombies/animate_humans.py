@@ -329,11 +329,13 @@ for a in list(bpy.data.actions):
 for im in list(bpy.data.images): bpy.data.images.remove(im)
 for ob in ("zombie_skin", "zombie_cloth"):
     o = bpy.data.objects[ob]
-    m = o.data.materials[0]; m.name = ob
+    m = o.data.materials[0]; m.name = ob; o.data.name = ob
+    while len(o.data.materials) > 1: o.data.materials.pop(index=len(o.data.materials) - 1)   # hair shares the cloth draw call
+    for q in o.data.polygons: q.material_index = 0
     nt = m.node_tree; nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial"); b = nt.nodes.new("ShaderNodeBsdfPrincipled"); nt.links.new(b.outputs[0], out.inputs[0])
     for a in list(o.data.attributes):
-        if a.name in ("scalp", "lips", "nails", "kind", "garment", "hem"): o.data.attributes.remove(a)
+        if a.name in ("scalp", "lips", "nails", "kind", "garment", "hem", "onx", "ony", "onz", "piece", "over"): o.data.attributes.remove(a)
     # only skinning groups are exported
     keep = {x.name for x in rig.data.bones}
     for g in list(o.vertex_groups):

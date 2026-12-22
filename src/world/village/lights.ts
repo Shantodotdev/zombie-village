@@ -19,6 +19,8 @@ export const NIGHT = {
   lightDistance: 17,
   haloSize: 0.85,
   windowGlow: 1.7,
+  /** Fill light carried by the player (candela). */
+  eyes: 0.9,
 };
 
 function radialTexture(): THREE.Texture {
@@ -128,6 +130,10 @@ export function createNightLights(
   };
   if (count) assign();
 
+  // night eyes: a faint moonlit fill around the player, so a face up close is never a black shape
+  const fill = new THREE.PointLight(0xa9bbe6, 0, 9, 1.4);
+  group.add(fill);
+
   return {
     update(dt: number, time: number) {
       // lit early in the dusk, put out late in the dawn
@@ -137,6 +143,9 @@ export function createNightLights(
         reassign = 1;
         if (count && nf > 0.02) assign();
       }
+      const c = ctx.camera.position;
+      fill.position.set(c.x, c.y + 0.35, c.z);
+      fill.intensity = nf * NIGHT.eyes;
       const on = nf > 0.01;
       halo.visible = on;
       cores.visible = on;
@@ -164,7 +173,7 @@ export function createNightLights(
       });
     },
     dispose() {
-      group.remove(halo, cores, ...lights);
+      group.remove(halo, cores, fill, ...lights);
     },
   };
 }
