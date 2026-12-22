@@ -30,7 +30,12 @@ export async function open(query = "debug", size = [1600, 900]) {
     timeout: 120000,
     polling: 500,
   });
-  await new Promise((r) => setTimeout(r, 4000));
+  // the loop (and with it the debug overlay) starts once the loading screen is done
+  await page.waitForFunction(
+    () => [...document.body.children].some((e) => /\d fps/.test(e.textContent)),
+    { timeout: 120000, polling: 300 },
+  );
+  await new Promise((r) => setTimeout(r, 2500));
   return { browser, page, logs };
 }
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
