@@ -4,6 +4,7 @@ import { dread, shudder } from "../audio/dread";
 import * as sound from "../audio/nightSounds";
 import { unrest } from "../world/village/unrest";
 import { createCrows } from "./crows";
+import { createShades } from "./shades";
 import { calmStorm, strikeFar } from "./storm";
 import { createWatcher } from "./watcher";
 
@@ -55,6 +56,7 @@ interface Event {
 export async function createHorror(ctx: GameContext): Promise<System> {
   const crows = createCrows(ctx);
   const watcher = createWatcher(ctx);
+  const shades = await createShades(ctx);
   const _at = new THREE.Vector3();
 
   /* ------------------------------------------------------------- sounds */
@@ -200,6 +202,7 @@ export async function createHorror(ctx: GameContext): Promise<System> {
   function reset(): void {
     calm = true;
     unrest.level = unrest.dip = 0;
+    unrest.night = ctx.time?.nightNumber ?? 0;
     dipT = Infinity;
     voiceIn = 12;
     scareIn = between(25, 60);
@@ -207,6 +210,7 @@ export async function createHorror(ctx: GameContext): Promise<System> {
     lastVoice = lastScare = "";
     crows.clear();
     watcher.clear();
+    shades.clear();
     calmStorm();
   }
 
@@ -237,6 +241,7 @@ export async function createHorror(ctx: GameContext): Promise<System> {
         turn,
         crows,
         watcher,
+        shades,
       },
     });
 
@@ -258,9 +263,11 @@ export async function createHorror(ctx: GameContext): Promise<System> {
         if (!calm) reset();
         unrest.level = t.horror * 0.6;
         lastU = 0;
+        shades.update(dt, 0, true);
         return;
       }
       calm = false;
+      unrest.night = t.nightNumber;
       const h = t.horror;
       unrest.level = h;
 
@@ -281,6 +288,7 @@ export async function createHorror(ctx: GameContext): Promise<System> {
 
       // in the middle of a fight nobody would notice, and it would not be fair
       const busy = dread.level > 0.72;
+      shades.update(dt, h, busy);
       voiceIn -= dt;
       if (voiceIn <= 0) {
         voiceIn = mix(34, 11, h) * between(0.6, 1.5);
@@ -308,6 +316,7 @@ export async function createHorror(ctx: GameContext): Promise<System> {
       reset();
       crows.dispose();
       watcher.dispose();
+      shades.dispose();
     },
   };
 }

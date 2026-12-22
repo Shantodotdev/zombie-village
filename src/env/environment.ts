@@ -51,10 +51,10 @@ export const ENV_TUNING = {
   grainDay: 0.02,
   vignetteDay: 0.14,
   vignetteNight: 0.38,
-  /** The worst of the night: more of both, and a little more exposure to make up for it. */
+  /** The worst of the night: more of both, and darker all round (a share of the exposure). */
   grainHorror: 0.17,
   vignetteHorror: 0.55,
-  exposureHorror: 1.0,
+  exposureHorror: 0.62,
   /** Shadow frustum half-size in metres (covers 2*size). */
   shadowHalfExtent: 72,
   /** How far ahead of the camera the frustum is centred, as a fraction of its half-size. */
@@ -337,7 +337,7 @@ export async function createEnvironment(
 
     renderer.toneMappingExposure = lerp(
       lerp(T.exposureDay, T.exposureGold, gold),
-      T.exposureNight * lerp(1, T.exposureHorror, bad),
+      T.exposureNight * lerp(1, T.exposureHorror, smoothstep(0.3, 0.9, bad)),
       nightSky,
     );
 

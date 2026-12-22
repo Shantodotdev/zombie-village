@@ -200,7 +200,7 @@ export function createNightLights(
         lit > 0
           ? (Math.max(nf, glow[i]! * 0.8) / lit) *
             (1 + 0.5 * glow[i]!) *
-            lampMood(i, time)
+            lampMood(i, time, care[i]! > 0)
           : 0;
       if (moved || first > 0.01 || uneasy || stirred)
         for (let i = 0; i < n; i++) {
