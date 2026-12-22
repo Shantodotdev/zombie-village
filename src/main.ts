@@ -7,6 +7,9 @@ import { PLAY_HALF } from "./world/layout";
 
 import { createTerrain } from "./world/terrain";
 import { createWater } from "./world/water";
+import { createBridge } from "./world/bridge";
+import { createMill } from "./world/mill";
+import { createRiverLife } from "./world/riverlife";
 import { createGrass } from "./world/grass";
 import { createVillage } from "./world/village";
 import { createEnvironment, type EnvironmentSystem } from "./env/environment";
@@ -124,9 +127,14 @@ async function boot() {
     load("grass", () => createGrass(ctx)),
     load("village", () => createVillage(ctx)),
   ]);
+  await Promise.all([
+    load("bridge", () => createBridge(ctx)),
+    load("mill", () => createMill(ctx)),
+  ]);
   await load("physics", () => createPhysics(ctx));
   await load("impact", () => createImpact(ctx));
   await load("life", () => createLife(ctx));
+  await load("river life", () => createRiverLife(ctx));
   await load("flames", async () => createFlames(ctx));
   const doors = await load("doors", () => createDoors(ctx));
   if (doors) ctx.doors = doors;
