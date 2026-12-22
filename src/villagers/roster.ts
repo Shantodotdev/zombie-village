@@ -172,7 +172,7 @@ export const PEOPLE: Person[] = [
     walk: 1.3,
     run: 3.3,
     day: [
-      at(12.3, -1.55, STUMP, "chop", 40, { tool: "axe" }),
+      at(12.3, -1.7, STUMP, "chop", 40, { tool: "axe" }),
       at(-1.6, 1.6, [0, -0.5], "idle2", 12),
       bench(...T1, -1, 0.2),
     ],

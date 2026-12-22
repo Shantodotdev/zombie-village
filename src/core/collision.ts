@@ -29,11 +29,14 @@ export interface BoxCollider {
 export type Collider = CircleCollider | BoxCollider;
 
 const CELL = 8;
+/** Grid cell to map key; numbers, because this runs thousands of times per frame. */
+const key = (i: number, j: number) => (i + 512) * 1024 + (j + 512);
 
 export class CollisionWorld {
-  private grid = new Map<string, Collider[]>();
+  private grid = new Map<number, Collider[]>();
   private seen = new Set<Collider>();
   readonly all: Collider[] = [];
+  private probe = { x: 0, z: 0 };
   /** Half-size of the walkable square, centred at the origin. */
   constructor(public readonly bound: number) {}
 
@@ -73,7 +76,7 @@ export class CollisionWorld {
     const z1 = Math.floor((c.z + radius) / CELL);
     for (let i = x0; i <= x1; i++)
       for (let j = z0; j <= z1; j++) {
-        const k = i + "," + j;
+        const k = key(i, j);
         let arr = this.grid.get(k);
         if (!arr) this.grid.set(k, (arr = []));
         arr.push(c);
@@ -93,7 +96,7 @@ export class CollisionWorld {
     const cj = Math.floor(pos.z / CELL);
     for (let i = ci - 1; i <= ci + 1; i++)
       for (let j = cj - 1; j <= cj + 1; j++) {
-        const arr = this.grid.get(i + "," + j);
+        const arr = this.grid.get(key(i, j));
         if (!arr) continue;
         for (const c of arr) {
           if (seen.has(c)) continue;
@@ -160,7 +163,8 @@ export class CollisionWorld {
 
   /** True if a circle at (x,z) with radius r overlaps nothing. Used for spawning/placement. */
   isFree(x: number, z: number, r: number): boolean {
-    const p = { x, z };
-    return !this.resolve(p, r);
+    this.probe.x = x;
+    this.probe.z = z;
+    return !this.resolve(this.probe, r);
   }
 }

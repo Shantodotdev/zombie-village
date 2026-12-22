@@ -27,7 +27,61 @@ const FALLBACK: Partial<Record<Act, Act>> = {
   run: "walk",
 };
 
-export const PACE = { walk: 1.3, run: 4 };
+/** Measured per person: ground speed of the walk and run clips, and how a tool sits in hand_r. */
+const FIT: Record<
+  string,
+  {
+    walk: number;
+    run: number;
+    grip: [number, number, number];
+    turn: [number, number, number, number];
+  }
+> = {
+  bram: {
+    walk: 1.34,
+    run: 4.06,
+    grip: [-0.0257, 0.1124, 0.0155],
+    turn: [0.1971, -0.2556, -0.6421, 0.6953],
+  },
+  elsa: {
+    walk: 1.3,
+    run: 4.05,
+    grip: [-0.0262, 0.0806, 0.0185],
+    turn: [0.2192, -0.2674, -0.6341, 0.6916],
+  },
+  marta: {
+    walk: 1.23,
+    run: 3.66,
+    grip: [-0.0257, 0.0834, 0.0172],
+    turn: [0.2143, -0.2729, -0.6351, 0.6901],
+  },
+  osric: {
+    walk: 1.21,
+    run: 3.61,
+    grip: [-0.0243, 0.0989, 0.0153],
+    turn: [0.1957, -0.2657, -0.6423, 0.6918],
+  },
+  tomas: {
+    walk: 1.3,
+    run: 3.98,
+    grip: [-0.025, 0.1056, 0.0157],
+    turn: [0.1948, -0.2575, -0.6426, 0.6949],
+  },
+  wren: {
+    walk: 1.33,
+    run: 4.19,
+    grip: [-0.0256, 0.0983, 0.0162],
+    turn: [0.2051, -0.2645, -0.6389, 0.6926],
+  },
+};
+
+/** Lay a tool into the right hand. */
+export function fitTool(id: string, tool: THREE.Object3D): void {
+  const f = FIT[id] ?? FIT.tomas!;
+  tool.position.fromArray(f.grip);
+  tool.quaternion.fromArray(f.turn);
+  tool.scale.setScalar(1);
+}
 
 export async function loadBody(ctx: GameContext, id: string): Promise<Body> {
   const dir = "villagers/";
@@ -75,7 +129,7 @@ export async function loadBody(ctx: GameContext, id: string): Promise<Body> {
     const m = o as THREE.Mesh;
     if (m.isMesh) m.material = m.name.includes("cloth") ? cloth : skin;
   });
-  return finish(source, gl.animations);
+  return finish(source, gl.animations, FIT[id]);
 }
 
 /** Any other humanoid with the same skeleton, while the real people are missing. */
@@ -94,7 +148,11 @@ export async function loadStandIn(ctx: GameContext): Promise<Body> {
   return finish(source, gl.animations);
 }
 
-function finish(source: THREE.Object3D, anims: THREE.AnimationClip[]): Body {
+function finish(
+  source: THREE.Object3D,
+  anims: THREE.AnimationClip[],
+  pace = { walk: 1.3, run: 4 },
+): Body {
   source.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(source, true);
   source.position.y -= box.min.y;
@@ -103,14 +161,7 @@ function finish(source: THREE.Object3D, anims: THREE.AnimationClip[]): Body {
   for (const c of anims) clips.set(c.name as Act, c);
   for (const [k, v] of Object.entries(FALLBACK) as [Act, Act][])
     if (!clips.has(k) && clips.has(v)) clips.set(k, clips.get(v)!);
-  return { source, clips, pace: PACE, rig: buildRagdollRig(source) };
-}
-
-export interface ToolFit {
-  mesh: THREE.Object3D;
-  bone: string;
-  position: [number, number, number];
-  rotation: [number, number, number];
+  return { source, clips, pace, rig: buildRagdollRig(source) };
 }
 
 export async function loadTools(

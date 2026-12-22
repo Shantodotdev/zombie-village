@@ -5,7 +5,7 @@ import type { HouseDoor } from "../world/village/doors";
 import type { Ragdoll } from "../physics/ragdoll";
 import type { Prey } from "../zombies/prey";
 import { sfx } from "../player/audio";
-import type { Body } from "./models";
+import { fitTool, type Body } from "./models";
 import type { Act, Person, Spot, Tool } from "./roster";
 
 export const LIFE = {
@@ -131,6 +131,7 @@ export class Villager implements Prey {
   attach(tool: Tool, mesh: THREE.Object3D): void {
     const hand = this.model.getObjectByName("hand_r");
     if (!hand) return;
+    fitTool(this.who.id, mesh);
     hand.add(mesh);
     mesh.visible = false;
     mesh.traverse((o) => {
@@ -647,8 +648,8 @@ export class Villager implements Prey {
     const fz = Math.cos(cow.yaw);
     const side =
       (p.x - cow.position.x) * fz - (p.z - cow.position.z) * fx > 0 ? 1 : -1;
-    const x = cow.position.x + fx * 0.35 + fz * side * 0.76;
-    const z = cow.position.z + fz * 0.35 - fx * side * 0.76;
+    const x = cow.position.x + fx * 0.35 + fz * side * 0.86;
+    const z = cow.position.z + fz * 0.35 - fx * side * 0.86;
     const gap = Math.hypot(x - p.x, z - p.z);
     if (gap > (this.cur === "pet" ? 0.7 : 0.3)) {
       if (!nav?.clear(p.x, p.z, x, z)) return false;
