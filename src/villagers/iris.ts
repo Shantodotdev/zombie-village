@@ -13,7 +13,7 @@ const DIR = "villagers/";
 const lamp = {
   /** Its place in view space; w = strength in candela. */
   at: { value: new THREE.Vector4(0, 0, 0, 0) },
-  color: { value: new THREE.Color(0xffa45c) },
+  color: { value: new THREE.Color(0xffc48a) },
 };
 
 const swap = (s: string, from: string, to: string) => {
@@ -21,7 +21,28 @@ const swap = (s: string, from: string, to: string) => {
   return s.replace(from, to);
 };
 
-const DIRECT = THREE.ShaderChunk.lights_physical_pars_fragment;
+/**
+ * The sun of the game and a lamp an arm's length away are both strong enough to turn her into one
+ * flat patch. Strong light is held back a little, and very orange light loses some of its colour.
+ */
+const DIRECT = swap(
+  swap(
+    THREE.ShaderChunk.lights_physical_pars_fragment,
+    "void RE_Direct_Physical( const in IncidentLight directLight,",
+    `vec3 tame(vec3 c) {
+	float top = max(c.r, max(c.g, c.b));
+	float low = min(c.r, min(c.g, c.b));
+	float tint = top > 0.0 ? (top - low) / top : 0.0;
+	c = mix(c, vec3(dot(c, vec3(0.3, 0.55, 0.15))), smoothstep(0.35, 0.9, tint) * 0.55);
+	return c / (1.0 + top * HOLD);
+}
+void RE_Direct_Physical( const in IncidentLight rawLight,`,
+  ),
+  "float dotNL = saturate( dot( geometryNormal, directLight.direction ) );",
+  `IncidentLight directLight = rawLight;
+	directLight.color = tame(rawLight.color);
+	float dotNL = saturate( dot( geometryNormal, directLight.direction ) );`,
+);
 const LAMP = /* glsl */ `
 #include <lights_fragment_begin>
 if (uLampAt.w > 0.0) {
@@ -38,7 +59,7 @@ const SKIN = swap(
   DIRECT,
   "reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );",
   /* glsl */ `
-	vec3 round_ = vec3(0.24, 0.11, 0.08);
+	vec3 round_ = vec3(0.50, 0.36, 0.31);
 	vec3 soft = saturate((dot(geometryNormal, directLight.direction) + round_) / (1.0 + round_)) / (1.0 + round_ * 0.35);
 	reflectedLight.directDiffuse += soft * directLight.color * diffuseBRDF * ( 1.0 - F );`,
 );
@@ -65,7 +86,11 @@ void RE_Direct_Physical(`,
 	vec3 specularBRDF = vec3(0.05) * strand(hairH, strandJ - 0.10, 70.0) + material.diffuseColor * 0.62 * strand(hairH, strandJ + 0.10, 18.0);`,
 );
 
+/** How far towards the sun a surface looks for shade (m): the shadow map is too coarse for a nose. */
+const CLEAR = { skin: 0.4, hair: 0.3, cloth: 0.1 };
+
 function light(m: THREE.Material, direct: string | null): void {
+  const key = direct === HAIR ? "hair" : direct ? "skin" : "cloth";
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uLampAt = lamp.at;
     sh.uniforms.uLampColor = lamp.color;
@@ -75,7 +100,31 @@ function light(m: THREE.Material, direct: string | null): void {
       "#include <common>\nuniform vec4 uLampAt;\nuniform vec3 uLampColor;",
     );
     f = swap(f, "#include <lights_fragment_begin>", LAMP);
-    if (direct) f = swap(f, "#include <lights_physical_pars_fragment>", direct);
+    f = swap(
+      f,
+      "#include <lights_physical_pars_fragment>",
+      `#define HOLD ${key === "skin" ? "0.09" : "0.05"}\n${direct ?? DIRECT}`,
+    );
+    // fine strands and lashes keep their body when the picture is small
+    if (key !== "skin")
+      f = swap(
+        f,
+        "#include <map_fragment>",
+        `#include <map_fragment>
+vec2 texel = vMapUv * vec2(textureSize(map, 0));
+vec2 ddx = dFdx(texel), ddy = dFdy(texel);
+diffuseColor.a *= 1.0 + 0.25 * max(0.0, 0.5 * log2(max(dot(ddx, ddx), dot(ddy, ddy))));`,
+      );
+    sh.vertexShader = swap(
+      sh.vertexShader,
+      "#include <shadowmap_vertex>",
+      `#include <shadowmap_vertex>
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+  // along the light, whatever its depth range: the third row of the matrix is that direction
+  vec3 toSun = vec3(directionalShadowMatrix[0][0][2], directionalShadowMatrix[0][1][2], directionalShadowMatrix[0][2][2]);
+  vDirectionalShadowCoord[0].z -= ${CLEAR[key].toFixed(2)} * length(toSun);
+#endif`,
+    );
     if (direct === HAIR) {
       // both sides of a lock are lit as the outside of the head of hair is
       f = swap(
@@ -98,7 +147,6 @@ strandJ = (diffuseColor.r - 0.12) * 0.5;`,
     }
     sh.fragmentShader = f;
   };
-  const key = direct === HAIR ? "hair" : direct ? "skin" : "cloth";
   m.customProgramCacheKey = () => "iris-" + key;
 }
 
@@ -141,6 +189,7 @@ export async function irisLook(
   // the sun of the game is strong: fair skin and linen need room before they turn white
   skin.color.setRGB(0.61, 0.545, 0.515);
   cloth.color.setRGB(0.8, 0.79, 0.77);
+  cloth.alphaToCoverage = true; // lashes and fringes
   light(hair, HAIR);
   light(skin, SKIN);
   light(cloth, null);
@@ -314,7 +363,7 @@ export function carry(
 /** Lights her by the lantern she holds; call once a frame, null when it is not there. */
 export function lampLight(ctx: GameContext, thing: THREE.Object3D | null) {
   const k = thing ? Math.min(1, 0.25 + (ctx.time?.nightFactor ?? 0) * 2) : 0;
-  lamp.at.value.w = k * 0.3;
+  lamp.at.value.w = k * 0.22;
   if (!thing) return;
   thing.getWorldPosition(_w);
   _w.y += 0.12;

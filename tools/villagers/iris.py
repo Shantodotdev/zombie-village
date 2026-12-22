@@ -32,10 +32,36 @@ decimate0 = B.decimate
 B.decimate = lambda ob, tris: decimate0(ob, {"p_head": 8200, "p_hands": 3000}.get(ob.name, tris))     # the face is what she is for; hands as fine as they need to be
 
 
+leg_weights0 = B.leg_weights
+
+
+def leg_weights(K, stiff=0.72, half=0.085):
+    """Behind, each half of the skirt goes with its own shin, or the back foot steps through the cloth."""
+    front, back = leg_weights0(K, stiff, half), leg_weights0(K, 0.98, min(half, 0.13))
+
+    def W(V):
+        k = B.ss(-0.04, 0.07, V[:, 1])[:, None]; w = back(V); knee = K.H["calf_l"][2]; low = B.ss(knee + 0.07, knee - 0.07, V[:, 2])
+        for s in "lr": t, c = K.bones.index(f"thigh_{s}"), K.bones.index(f"calf_{s}"); m = w[:, t] * low; w[:, t] -= m; w[:, c] += m
+        return front(V) * (1 - k) + w * k
+    return W
+
+
+B.leg_weights = leg_weights
+skirt0 = B.skirt
+
+
+def skirt(K, *a, **k):
+    """Room for the heel behind: the hem trails a little."""
+    ob = skirt0(K, *a, **k); q = B.co(ob); knee = K.H["calf_l"][2]; q[:, 1] += 0.040 * B.ss(knee + 0.12, knee - 0.22, q[:, 2]) * B.ss(-0.02, 0.09, q[:, 1]); B.set_co(ob, q); return ob
+
+
+B.skirt = skirt
+
+
 def shawl(K, parts, waist, rope=False):
     """A light shawl over the shoulders: open at the throat, its ends crossed at the top of the bodice, a point down the back."""
     H = K.H; nk = H["neck_01"]; vest = [bpy.data.objects[n] for n in ("g_vest",) if n in bpy.data.objects]; T = B.bvh_of(parts + vest + [bpy.data.objects["collider"]]); n_, m_ = 72, 15; C0 = np.array([0, nk[1] + 0.005, nk[2] - 0.125]); ph = np.arange(n_) / n_ * 2 * np.pi; af = np.abs((ph + np.pi) % (2 * np.pi) - np.pi); ss = B.ss
-    wt = np.radians(-24 + 76 * ss(0.0, 0.95, af) - 6 * ss(2.2, np.pi, af))      # upper edge: open V in front, close to the neck behind
+    wt = np.radians(-24 + 85 * ss(0.0, 0.80, af) - 13 * ss(2.2, np.pi, af))      # upper edge: open V in front, close to the neck behind
     side = -0.052; wb = side + (-0.105 - side) * np.clip(1 - af / 0.62, 0, 1) ** 0.8; wb = np.where(af > 1.8, side + (-0.215 - side) * np.clip((af - 1.8) / 1.34, 0, 1) ** 1.15, wb); wb = wb / 0.2
     for _ in range(3): wb = (np.roll(wb, 1) + 2 * wb + np.roll(wb, -1)) / 4
     O, D, R = np.zeros((m_, n_, 3)), np.zeros((m_, n_, 3)), np.zeros((m_, n_)); mid_y = H["spine_02"][1]

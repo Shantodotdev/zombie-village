@@ -113,7 +113,7 @@ def wreath(M,S,hl,ez,rng):
     return dict(C=C,N=Nn)
 def make(P,Fh,scalp,ears,wear,ez,mouth,H,SG=-1,seed=11,parts=None):
     """P,Fh: body and its head/neck triangles; wear: Soup of everything the braid may lie on; ez: eye height"""
-    rng=np.random.default_rng(seed); M=Mesh(); parts=parts or {"cap","base","top","hairline","part","ear","frame","fly","braid","wreath"}; J=lambda s:rng.normal(0,s)
+    rng=np.random.default_rng(seed); M=Mesh(); parts=parts or {"cap","base","top","ear","frame","fly","braid","wreath"}; J=lambda s:rng.normal(0,s)
     fy=P[scalp][:,1].min(); top=P[scalp][:,2].max(); hl=P[scalp&(np.abs(P[:,0])<.012)]; hl0=hl[hl[:,1].argmin()]; hl=P[np.unique(Fh)]; hl=hl[(np.abs(hl[:,0])<.012)&(hl[:,1]<-.09)&(hl[:,2]>ez+.03)]; hl=hl[np.argsort(hl[:,2])]; hl=np.array([0,np.interp(ez+.0645,hl[:,2],hl[:,1]),ez+.0645]); c=(0,-.035,ez+.026); S=Shell(P,Fh,scalp,ears,c,-.035,ez); c=S.c; dr=lambda p: nz(np.asarray(p,float)-c)
     G=np.array([SG*.060,.026,mouth[2]-.018]); part=-SG*.014                                       # hair is parted away from the braid
     def path(d0,n,k0,k1,side,lift=1.0,lay=1.0,end=None,wob=0.0):
@@ -151,16 +151,16 @@ def make(P,Fh,scalp,ears,wear,ez,mouth,H,SG=-1,seed=11,parts=None):
         W=np.array(W);Q=np.array(Q);F=np.array(F); fn=np.cross(W[F[:,1]]-W[F[:,0]],W[F[:,2]]-W[F[:,0]]); fl=(fn*Q[F[:,0]]).sum(1)<0; F[fl]=F[fl][:,::-1]; M.add(W,Q,np.array(CU),F,tag="cap")
     if "cap" in parts:                                                                          # an opaque core where all the hair gathers behind the ear
         A=[np.array(p) for p in ((SG*.036,.010,ez+.000),(SG*.050,.017,ez-.026),(SG*.057,.021,ez-.050),(SG*.062,.028,mouth[2]-.014),(SG*.066,.026,mouth[2]-.034))]; C=np.array(A); Rr=np.array([.018,.020,.0195,.017,.013]); k=10; an=np.arange(k+1)/k*2*np.pi; T=nz(np.gradient(C,axis=0)); u=nz(np.cross(T,(0,1.,0))); v=np.cross(T,u); Nc=u[:,None]*np.cos(an)[None,:,None]+v[:,None]*np.sin(an)[None,:,None]; V=C[:,None]+Nc*Rr[:,None,None]; U=np.stack([np.tile(.01+.23*np.abs((np.arange(k+1)/k*4)%2-1),(5,1)),np.tile((VH*np.linspace(.3,.7,5))[:,None],(1,k+1))],2); F=grid_faces(5,k+1); q=V.reshape(-1,3); fl=np.cross(q[F[0,1]]-q[F[0,0]],q[F[0,2]]-q[F[0,0]])@Nc.reshape(-1,3)[F[0,0]]; M.add(V,Nc,U,F if fl>0 else F[:,::-1],tag="cap")
-    wid=lambda t,w: w*(.62+.38*ss(0,.12,t))*(1-.70*ss(.55,1.0,t))
+    wid=lambda t,w: w*(.62+.38*ss(0,.12,t))*(1-.58*ss(.55,1.0,t))
     ends=lambda: np.array([SG*(.002+rng.normal(0,.007)),rng.normal(0,.009),rng.normal(0,.006)])
     if "base" in parts:
         for i in range(23):
-            a=np.linspace(-2.5,2.5,23)[i]+J(.05); C,N,t=fan(a,14,.30,.92+J(.05),ends()); w=rng.uniform(.030,.040); ribbon(M,C,N,wid(t,w),COL['a' if rng.random()<.5 else 'b'],.02,VH*rng.uniform(.88,.99),bulge=.09,roll=J(.07),tag='base',flip=rng.random()<.5)
+            a=np.linspace(-2.5,2.5,23)[i]+J(.05); C,N,t=fan(a,14,.30,.92+J(.05),ends()); w=rng.uniform(.030,.040); ribbon(M,C,N,wid(t,w),COL['dense' if i%2 else 'a' if rng.random()<.5 else 'b'],.02,VH*rng.uniform(.66,.78),bulge=.09,roll=J(.07),tag='base',flip=rng.random()<.5)
         for side,nn in ((SG,14),(-SG,16)):
             for i in range(nn):
-                f=(i+.4+J(.18))/nn*.86; d0=nz(onpart(f)+np.array([side*.012,0,0])); C,N,t=path(d0,14,.30,.90+J(.05),side,1,end=ends()); w=rng.uniform(.030,.038); ribbon(M,C,N,wid(t,w),COL["a" if rng.random()<.5 else "b"],.02,VH*rng.uniform(.86,.99),bulge=.09,roll=J(.08),tag="base",flip=rng.random()<.5)
-            for d0 in hairline(side,21):
-                d0=nz(d0+np.array([0,.02,.02])*abs(J(1))); C,N,t=path(d0,13,.04,.80+J(.05),side,1,end=ends()); w=rng.uniform(.013,.019); ribbon(M,C,N,wid(t,w),COL["a" if rng.random()<.5 else "b"],.02,VH*rng.uniform(.84,.99),bulge=.08,roll=J(.08),tag="base",flip=rng.random()<.5)
+                f=(i+.4+J(.18))/nn*.86; d0=nz(onpart(f)+np.array([side*-.004,0,0])); C,N,t=path(d0,14,.42,.90+J(.05),side,1,end=ends()); w=rng.uniform(.030,.038); ribbon(M,C,N,wid(t,w),COL["dense" if i%2 else "a" if rng.random()<.5 else "b"],.04 if i%2 else .02,VH*rng.uniform(.64,.78),bulge=.09,roll=J(.08),tag="base",flip=rng.random()<.5)
+            for d0 in hairline(side,34):
+                d0=nz(d0+np.array([0,.02,.02])*abs(J(1))); C,N,t=path(d0,13,.04,.80+J(.05),side,1,end=ends()); w=rng.uniform(.012,.017); ribbon(M,C,N,wid(t,w)*(.55+.45*ss(0,.16,t)),COL["a" if rng.random()<.5 else "b"],.06,VH*rng.uniform(.64,.76),bulge=.015,round_=.18,roll=J(.03),tag="base",flip=rng.random()<.5)
     if "top" in parts:
         for i in range(13):
             a=rng.uniform(-2.4,2.4); C,N,t=fan(a,14,.5,1.08+J(.07),ends(),rng.uniform(.12,.5)); w=rng.uniform(.012,.020); ribbon(M,C,N,wid(t,w),COL["lock" if rng.random()<.5 else "a"],.02,VH*.98,bulge=.12,roll=J(.14),tag="top",flip=rng.random()<.5)                                                                          # looser, narrower locks over them
@@ -169,9 +169,9 @@ def make(P,Fh,scalp,ears,wear,ez,mouth,H,SG=-1,seed=11,parts=None):
                 f=np.clip((i+.5)/nn+J(.03),0,1); d0=nz(onpart(f)+np.array([side*rng.uniform(.03,.30),J(.05),0])); C,N,t=path(d0,13,.55,1.10+J(.09),side,1,end=ends()); am=rng.uniform(.0015,.0045); C=C+nz(np.cross(nz(np.gradient(C,axis=0)),N))*(am*np.sin(t*rng.uniform(5,9)+rng.uniform(0,6)))[:,None]; w=rng.uniform(.011,.019); ribbon(M,C,N,wid(t,w),COL["lock" if rng.random()<.55 else "a"],.02,VH*rng.uniform(.8,.99),bulge=.12,roll=J(.16),tag="top",flip=rng.random()<.5)
     if "hairline" in parts:                                                                     # soft beginning of the hair
         for side in (SG,-SG):
-            for q in range(105):
+            for q in range(46):
                 f=rng.beta(1,1.25)*86; q0=np.radians(f); z=np.interp(f,LINE[:,0],LINE[:,1]); down=abs(J(.0042))-.0022; d=nz(np.array([side*np.sin(q0)*.076,-np.cos(q0)*.090,ez+z-down+.035-.035])-c+np.array([0,-.035,0])); far=down>0; C,N,t=path(d,6,0,0,side); L=rng.uniform(.011,.019) if far else rng.uniform(.016,.030); C0=c+d*(S.look(S.r0,d[None])[0]+.0004); C1=c+d*(S.look(S.r0,d[None])[0]); w_=nz(C[1]-C[0]); w_=nz(w_*.55+(np.array([side*(.75+J(.3)),J(.2),-.05+J(.35)-.3*f/86]) if far else np.array([side*(.3+J(.3)),.2+J(.2),.35*(1-f/86)+J(.25)]))); tt=np.linspace(0,1,4); bend=np.array([side*J(.25),0,-abs(J(.35))])
-                X=C0+w_*(L*tt)[:,None]+bend*(L*tt**2*.5)[:,None]; dd=nz(X-c); rr=S.look(S.r0,dd)+.0007+(S.thick(dd)*.55+.0022)*ss(0,1,tt); X=c+dd*rr[:,None]; vv=.5 if far else rng.choice([0,.25,.5]); ribbon(M,X,nz(dd),np.full(4,rng.uniform(.006,.010) if far else rng.uniform(.008,.013)),COL["fuzz"],vv+.005,vv+.245,bulge=.03,cross=2,round_=.3,tag="fuzz",flip=rng.random()<.5)
+                X=C0+w_*(L*tt)[:,None]+bend*(L*tt**2*.5)[:,None]; dd=nz(X-c); rr=S.look(S.r0,dd)+.0007+(S.thick(dd)*.55+.0022)*ss(0,1,tt); X=c+dd*rr[:,None]; vv=.5 if far else rng.choice([0,.25,.5]); ribbon(M,X,nz(dd),np.full(4,rng.uniform(.006,.010) if far else rng.uniform(.007,.010)),COL["fuzz"],vv+.005,vv+.245,bulge=.03,cross=2,round_=.3,tag="fuzz",flip=rng.random()<.5)
     if "part" in parts:                                                                         # the parting: a pale line of scalp from the forehead to the wreath
         n=9; D=np.array([onpart(f) for f in np.linspace(-.005,.42,n)]); X=S.at(D,.62); X[0]=c+D[0]*(S.look(S.r0,D[:1])[0]+.0005); X[1]=(X[0]+X[2])/2+D[1]*.0004; X[:,0]+=.0012*np.sin(np.arange(n)*1.7); ribbon(M,X,D,np.linspace(.0050,.0034,n),COL["part"],.02,VH*.98,bulge=0,cross=2,round_=.1,tag="part")
     if "frame" in parts:                                                                        # curtain locks: from the parting out over the temple, then free beside the cheek
@@ -180,14 +180,14 @@ def make(P,Fh,scalp,ears,wear,ez,mouth,H,SG=-1,seed=11,parts=None):
             q=np.radians(f); zl=np.interp(f,LINE[:,0],LINE[:,1]); d=nz(np.array([side*np.sin(q)*.078,-.035-np.cos(q)*.088,ez+zl-.0008+J(.0012)])-c); r0=c+d*S.look(S.r0,d[None])[0]; far=.0030*z; k=float(ss(0,45,f))
             K=np.array([r0,r0+d*(.0042+far)+np.array([side*(.010+.004*(1-k)),0,.0035*(1-k)]),(side*(.050+.012*k),-.112+.018*k,ez+.050-.008*k),(side*(.0715+far*.5+J(.0015)),-.092+J(.003),ez+.024+J(.003)),(side*(.0765+far*.5+J(.0015)),-.090+J(.003),ez-.014),(side*(.0745+far*.5+tip*.4+J(.003)),-.094+J(.004),ez-.014-(fall-.014)*.5),(side*(.0685+tip+J(.005)),-.099+J(.006),ez-fall)],float); kk=np.linspace(0,len(K)-1,n); C=np.stack([np.interp(kk,range(len(K)),K[:,a]) for a in range(3)],1); t=np.linspace(0,1,n)
             for _ in range(9): C[1:-1]=(C[:-2]+2*C[1:-1]+C[2:])/4
-            e=ss(.38,.72,t); am=(.0022+.0050*t)*wave; C[:,0]+=side*am*np.sin(t*11+ph)*e; C[:,1]+=am*.9*np.cos(t*11+ph)*e; g=.0016+.0010*z; C[2:]=S.soup.out(C[2:],g)[0]
+            e=ss(.38,.72,t); am=(.0010+.0017*t)*wave; C[:,0]+=side*am*np.sin(t*11+ph)*e; C[:,1]+=am*.9*np.cos(t*11+ph)*e; g=.0016+.0010*z; C[2:]=S.soup.out(C[2:],g)[0]
             for _ in range(3): C[1:-1]=(C[:-2]+2*C[1:-1]+C[2:])/4
-            N=C-np.array([0,-.030,0]); N[:,2]=(C[:,2]-c[2])*(1-ss(.25,.55,t)); N=nz(N); T=nz(np.gradient(C,axis=0)); N=nz(N-T*(N*T).sum(1,keepdims=True)); ribbon(M,C,N,w*(.42+.58*ss(0,.22,t))*(1-.62*ss(.55,1,t)),COL[col],.01,VH*.995,bulge=.14,roll=J(.25)+np.linspace(0,J(.7),n),cross=cross,tag="frame",flip=rng.random()<.5)
+            N=C-np.array([0,-.030,0]); N[:,2]=(C[:,2]-c[2])*(1-ss(.25,.55,t)); N=nz(N); T=nz(np.gradient(C,axis=0)); N=nz(N-T*(N*T).sum(1,keepdims=True)); ribbon(M,C,N,w*(.42+.58*ss(0,.22,t))*(1-.62*ss(.55,1,t)),COL[col],.01,VH*.995,bulge=.04,round_=.22,roll=J(.12)+np.linspace(0,J(.15),n),cross=cross,tag="frame",flip=rng.random()<.5)
         for side,dl in ((SG,.0),(-SG,.016)):
             p0=J(1.0)
-            for i in range(7): lock(side,rng.uniform(3,17),.098+dl+rng.uniform(-.018,.020),rng.uniform(.0070,.0115),i%4,("lock","b","lock","a")[i%4],tip=.004+J(.004),ph=p0+J(.35))                # the curtain
-            for i in range(6): lock(side,rng.uniform(22,50),.066+rng.uniform(-.016,.024),rng.uniform(.0050,.0085),i%3,("lock","sparse")[i%2],tip=-.002+J(.005),wave=1.3,ph=p0+.8+J(.5))        # shorter ones against the cheek
-            for i in range(4): lock(side,rng.uniform(5,40),.140+rng.uniform(-.020,.024),rng.uniform(.0040,.0065),1+i%3,("sparse","wisp")[i%2],tip=.004+J(.008),wave=1.7,ph=p0+J(.9),cross=2)     # a few long single ones
+            for i in range(4): lock(side,rng.uniform(4,16),.088+dl+rng.uniform(-.016,.016),rng.uniform(.0075,.0110),i%4,("lock","b","lock","sparse")[i%4],tip=.004+J(.004),ph=p0+J(.35))                # the curtain
+            for i in range(3): lock(side,rng.uniform(22,46),.066+rng.uniform(-.016,.024),rng.uniform(.0050,.0085),i%3,("lock","sparse")[i%2],tip=-.002+J(.005),wave=1.3,ph=p0+.8+J(.5))        # shorter ones against the cheek
+            for i in range(2): lock(side,rng.uniform(5,40),.120+rng.uniform(-.020,.024),rng.uniform(.0040,.0065),1+i%3,("sparse","wisp")[i%2],tip=.004+J(.008),wave=1.7,ph=p0+J(.9),cross=2)     # a few long single ones
     if "ear" in parts:                                                                          # hair drawn back over the top of the ear
         for side in (SG,-SG):
             for i in range(9):
@@ -197,7 +197,7 @@ def make(P,Fh,scalp,ears,wear,ez,mouth,H,SG=-1,seed=11,parts=None):
                 for _ in range(5): C[1:-1]=(C[:-2]+2*C[1:-1]+C[2:])/4
                 C[1:]=S.soup.out(C[1:],.0022+.0040*rng.random())[0]
                 for _ in range(3): C[1:-1]=(C[:-2]+2*C[1:-1]+C[2:])/4
-                N=nz(C-np.array([0,-.030,ez+.01])*[0,1,1]-np.stack([0*t,0*t,(C[:,2]-ez-.01)*.5],1)); T=nz(np.gradient(C,axis=0)); N=nz(N-T*(N*T).sum(1,keepdims=True)); ribbon(M,C,N,rng.uniform(.014,.020)*(.45+.55*ss(0,.2,t))*(1-.55*ss(.6,1,t)),COL["b" if i%2 else "a"],.01,VH*.97,bulge=.10,roll=J(.08),tag="ear",flip=rng.random()<.5)
+                N=nz(C-np.array([0,-.030,ez+.01])*[0,1,1]-np.stack([0*t,0*t,(C[:,2]-ez-.01)*.5],1)); T=nz(np.gradient(C,axis=0)); N=nz(N-T*(N*T).sum(1,keepdims=True)); ribbon(M,C,N,rng.uniform(.014,.020)*(.45+.55*ss(0,.2,t))*(1-.55*ss(.6,1,t)),COL["b" if i%2 else "a"],.01,VH*.76,bulge=.05,roll=J(.05),tag="ear",flip=rng.random()<.5)
     if "fly" in parts:
         for i in range(30):
             side=SG if rng.random()<.5 else -SG; d0=nz(onpart(rng.uniform(.05,1))+np.array([side*rng.uniform(.02,.7),J(.12),0])); C,N,t=path(d0,12,.9,1.08+abs(J(.07)),side); a=int(rng.integers(0,3)); b=int(rng.integers(6,10)); C=C[a:b]+0; N=N[a:b]; t=np.linspace(0,1,len(C)); C=C+N*(.0012+.0028*abs(J(1))*np.sin(t*np.pi))[:,None]; ribbon(M,C,N,np.full(len(C),rng.uniform(.010,.018)),COL["sparse" if rng.random()<.6 else "wisp"],.02,VH*.98,bulge=.05,cross=2,round_=.4,roll=J(.3),tag="fly")

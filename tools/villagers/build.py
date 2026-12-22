@@ -766,7 +766,7 @@ def build(name, c):
     fall = 0.10 if c["collar"] else 0.42; drop = -0.006 if c["collar"] else -0.030
     if c.get("vest") == "bodice": fall, drop = 0.75, -0.052
     if c.get("own"): fall, drop = 0.40, -0.036                                  # Iris: a gathered blouse, closed higher
-    neckw = shx * (0.75 if c["collar"] else 0.62 if c.get("vest") == "bodice" else 1.15); cuts.append((nk + (0, 0, drop), (0, -fall, 1), lambda q: abs(q.x) < neckw and q.z > nk[2] - 0.20)); cuts.append(((0, 0, waist - 0.045), (0, 0, -1), lambda q: abs(q.x) < shx + 0.05 and q.z < waist + 0.1))
+    neckw = shx * (0.75 if c["collar"] else 0.62 if c.get("vest") == "bodice" else 1.15); cuts.append((nk + (0, 0, drop), (0, -fall, 1), lambda q: abs(q.x) < neckw and q.z > nk[2] - 0.20)); cuts.append(((0, 0, waist + (0.015 if c.get("own") else -0.045)), (0, 0, -1), lambda q: abs(q.x) < shx + 0.05 and q.z < waist + 0.1))
     for s in "lr":
         A, B = H[f"lowerarm_{s}"], H[f"hand_{s}"]; sg = 1 if A[0] > 0 else -1; d = (B - A) / np.linalg.norm(B - A); q0 = A + d * np.linalg.norm(B - A) * (f - 1); cuts.append((q0, d, lambda q, sg=sg, A=A: q.x * sg > shx + 0.03 and (q - Vector(A)).length < 0.45 and q.z < A[2] + 0.12 and (q - Vector(A)).dot(Vector(d)) > -0.05))
     sel = (tor & (P[:, 2] > waist - 0.09)) | arm; g = garment(K, "g_shirt", SHIRT, sel, cuts, 11); q = co(g); hem = get_attr(g, "hem"); armv = np.abs(q[:, 0]) > shx * 1.02

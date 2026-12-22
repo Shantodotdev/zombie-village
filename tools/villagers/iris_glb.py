@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import iris_hair as HAIR
 
 WORK, OUT = sys.argv[1:3]; DT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}; NC = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
-SMILE = {"expression/units/caucasian/mouth-corner-puller": 0.42, "mouth/mouth-angles-up": 0.25, "expression/units/caucasian/eye-left-slit": 0.22, "expression/units/caucasian/eye-right-slit": 0.24, "cheek/l-cheek-volume-incr": 0.18, "cheek/r-cheek-volume-incr": 0.18, "cheek/l-cheek-trans-up": 0.25, "cheek/r-cheek-trans-up": 0.25}
+SMILE = {"expression/units/caucasian/mouth-corner-puller": 0.30, "expression/units/caucasian/mouth-open": -0.10, "mouth/mouth-angles-up": 0.22, "cheek/l-cheek-volume-incr": 0.18, "cheek/r-cheek-volume-incr": 0.18, "cheek/l-cheek-trans-up": 0.25, "cheek/r-cheek-trans-up": 0.25}
 TARGETS = glob.glob(os.path.expanduser("~/.config/blender/*/extensions/user_default/mpfb/data/targets"))[-1]
 gl = lambda P: np.stack([P[:, 0], P[:, 2], -P[:, 1]], 1)
 path = os.path.join(OUT, "iris.glb"); keep = os.path.join(WORK, "iris_nohair.glb"); src = path
@@ -45,7 +45,15 @@ def sparse(D):
 
 
 # ---- hair and wreath
-M = HAIR.from_head(d); P, N, U, F, tag = M.get(); bones = [str(b) for b in d["bones"]]; W = HAIR.weights(P, tag, bones, H, float(d["mouth"][2]) - 0.05)
+M = HAIR.from_head(d); P, N, U, F, tag = M.get(); bones = [str(b) for b in d["bones"]]; W = HAIR.weights(P, tag, bones, H, float(d["mouth"][2]) - 0.05); node = next(n for n in g["nodes"] if n.get("mesh") is not None and "cloth" in g["meshes"][n["mesh"]]["name"]); lie = []
+# the braid moves with whatever it lies on, taken from the clothes and the skin themselves; only its first hand's breadth goes with the head
+for me_ in g["meshes"]:
+    a_ = me_["primitives"][0]["attributes"]; q_ = read(a_["POSITION"]).astype(float); q_ = np.stack([q_[:, 0], -q_[:, 2], q_[:, 1]], 1); w_ = read(a_["WEIGHTS_0"]).astype(float); w_ /= w_.sum(1, keepdims=True); j_ = read(a_["JOINTS_0"]).astype(int); names = [g["nodes"][j]["name"] for j in g["skins"][node["skin"]]["joints"]]; full = np.zeros((len(q_), len(bones)))
+    for c_ in range(4): np.add.at(full, (np.arange(len(q_)), [bones.index(names[j]) if names[j] in bones else 0 for j in j_[:, c_]]), w_[:, c_])
+    k_ = full[:, bones.index("head")] < 0.3; lie.append((q_[k_], full[k_]))
+Lq, Lw = (np.vstack([x[i] for x in lie]) for i in (0, 1)); C = M.info["C"]; near_ = np.exp(-(np.linalg.norm(C[:, None] - Lq[None], axis=2) - np.linalg.norm(C[:, None] - Lq[None], axis=2).min(1, keepdims=True)) / 0.006); Cw = near_ @ Lw; Cw /= Cw.sum(1, keepdims=True)
+for _ in range(12): Cw[1:-1] = (Cw[:-2] + 2 * Cw[1:-1] + Cw[2:]) / 4
+arc = M.info["s"]; hd = 1 - HAIR.ss(0.005, 0.105, arc); Cw = Cw * (1 - hd)[:, None]; Cw[:, bones.index("head")] += hd * 0.8; Cw[:, bones.index("neck_01")] += hd * 0.2; br = np.isin(tag, ("braid", "bwisp", "wrap", "tuft", "tie")); W[br] = Cw[np.linalg.norm(P[br][:, None] - C[None], axis=2).argmin(1)]
 key = np.round(np.hstack([P * 2e5, N * 100, U * 4e4]), 0); _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); TG, TS = HAIR.tangents(P, N, U, F); order = np.argsort(first); rank = np.empty_like(order); rank[order] = np.arange(len(order)); ix = first[order]; F = rank[inv.ravel()[F]]; P, N, U, W = P[ix], N[ix], U[ix], W[ix]
 node = next(n for n in g["nodes"] if n.get("mesh") is not None and "cloth" in g["meshes"][n["mesh"]]["name"]); joints = {g["nodes"][j]["name"]: k for k, j in enumerate(g["skins"][node["skin"]]["joints"])}; top = np.argsort(-W, 1)[:, :4]; w = np.take_along_axis(W, top, 1); w = w / w.sum(1, keepdims=True); q = np.rint(w * 255).astype(int); q[np.arange(len(q)), q.argmax(1)] += 255 - q.sum(1); J = np.array([joints[b] for b in bones], np.uint8)[top]; J[q == 0] = 0
 n8 = np.zeros((len(N), 4), np.int8); n8[:, :3] = np.rint(gl(N) * 127); t8 = np.zeros((len(N), 4), np.int8); t8[:, :3] = np.rint(gl(TG[ix]) * 127); t8[:, 3] = np.where(TS[ix] < 0, -127, 127); prim = {"attributes": {"POSITION": acc(gl(P).astype(np.float32), "VEC3", bounds=True), "NORMAL": acc(n8, "VEC3", True, stride=4), "TANGENT": acc(t8, "VEC4", True), "TEXCOORD_0": acc(np.rint(np.clip(U, 0, 1) * 65535).astype(np.uint16), "VEC2", True), "JOINTS_0": acc(J, "VEC4"), "WEIGHTS_0": acc(q.astype(np.uint8), "VEC4", True)}, "indices": acc(F.astype(np.uint16).ravel(), "SCALAR", target=34963)}

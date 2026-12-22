@@ -16,7 +16,7 @@ from people import PEOPLE
 from iris_hair import front as hairline
 
 f32 = np.float32; ME = PEOPLE["iris"]; LOOK = ME["look"]; PHOTO = os.path.join(HERE, "../../raw-assets/makehuman/system/skins__young_caucasian_female2__young_lightskinned_female_diffuse2.png")
-BROW = [(4, 4.4, 4.4, 70), (9, 5.0, 5.3, 48), (17, 6.3, 5.2, 24), (25, 7.3, 4.4, 8), (32, 6.9, 3.4, -12), (39, 5.0, 2.1, -26), (45, 2.4, 0.8, -32)]      # mm from 22 inside / 10 above the eye: x, z, width, lie of the hairs
+BROW = [(4, 6.3, 2.2, 60), (9, 6.9, 4.1, 40), (17, 7.9, 4.6, 20), (25, 8.4, 4.2, 4), (32, 7.7, 3.3, -14), (39, 5.7, 2.2, -26), (45, 3.1, 0.9, -32)]      # mm from 22 inside / 10 above the eye: x, z, width, lie of the hairs
 
 
 def tint(c, m, k): return c * (1 + (f32(m) - 1) * np.asarray(k, f32)[..., None])
@@ -41,7 +41,7 @@ def brow_image(rng, pts, n=330, px=20.0):
         al = int(rng.uniform(115, 235) * (1 if u > 0.08 else 0.7)); Q = [((p[0] + 2) * px, (24 - p[1]) * px) for p in Q]
         for k in range(5): dr.line([Q[k], Q[k + 1]], fill=al, width=max(1, int(px * 0.27 * (1 - k * 0.16))))
     a = np.asarray(im.filter(ImageFilter.GaussianBlur(px * 0.05)), f32) / 255; im = Image.new("L", (W, H), 0); dr = ImageDraw.Draw(im)
-    for u in np.linspace(0, 1, 120): x, z, w, _ = at(u); r = w * 0.36; dr.ellipse([((x - r * 1.2 + 2) * px, (24 - z - r) * px), ((x + r * 1.2 + 2) * px, (24 - z + r) * px)], fill=int(135 * ss(0, 0.22, u) + 18))
+    for u in np.linspace(0, 1, 120): x, z, w, _ = at(u); r = w * 0.36; dr.ellipse([((x - r * 1.2 + 2) * px, (24 - z - r) * px), ((x + r * 1.2 + 2) * px, (24 - z + r) * px)], fill=int(150 * ss(0, 0.25, u) + 45))
     return np.maximum(a, np.asarray(im.filter(ImageFilter.GaussianBlur(px * 0.8)), f32) / 255 * 0.80)
 
 
@@ -50,14 +50,15 @@ def skin(p, nr, lip, scalp, ph, eyes, er, mouth, nose, seed=5, hands=None):
     x, y, z = p.T; ax = np.abs(x); photo_, soft, red, det = ph[:, :3], ph[:, 3:6], ph[:, 6], ph[:, 7]; ez = (eyes["l"][2] + eyes["r"][2]) / 2; ex = abs(eyes["l"][0]); head = ss(mouth[2] - 0.075, mouth[2] - 0.045, z) * (ax < 0.10); front = ss(0.25, -0.25, nr[:, 1]) * head
     n1 = fbm(p, 60, seed); n2 = fbm(p, 300, seed + 1); n3 = fbm(p, 900, seed + 2, 2); near = np.minimum(np.linalg.norm(p - eyes["l"], axis=1), np.linalg.norm(p - eyes["r"], axis=1)) / er; eb = lambda px, pz, rx, rz: np.exp(-(((ax - px) / rx) ** 2 + ((z - pz) / rz) ** 2))
     # ---- even, warm, healthy: the photo keeps its detail, its grey patches go towards one living hue
-    base = f32(LOOK["skin"]); rel = np.clip(photo_ / np.maximum(soft, 1), 0.6, 1.3) ** (0.95 - 0.55 * (1 - ss(1.6, 3.2, near)) * front)[:, None]; calm = (1 - ss(0.2, 0.8, lip)) * (1 - ss(0.05, 0.4, scalp) * head); k = 0.55 * calm * np.where(head > 0.5, 1 + 0.55 * (1 - ss(1.5, 3.0, near)) * front, 1) * (1 if hands is None else 1 - 0.55 * hands); lift = f32((1.05, 1.035, 1.03)); c = photo_ * lift * (1 - k[:, None]) + base * rel * k[:, None]; c = c * (1 + 0.05 * (n1 - 0.5) + 0.05 * (n3 - 0.5))[:, None]; c = tint(c, (1.02, 0.96, 0.94), ss(0.45, 0.7, n1) * 0.35)
+    base = f32(LOOK["skin"]); rel = np.clip(photo_ / np.maximum(soft, 1), 0.6, 1.3) ** (0.95 - 0.55 * (1 - ss(1.6, 3.2, near)) * front)[:, None]; calm = (1 - ss(0.2, 0.8, lip)) * (1 - ss(0.05, 0.4, scalp) * head); k = 0.72 * calm * np.where(head > 0.5, 1 + 0.55 * (1 - ss(1.5, 3.0, near)) * front, 1) * (1 if hands is None else 1 - 0.55 * hands); lift = f32((1.05, 1.035, 1.03)); c = photo_ * lift * (1 - k[:, None]) + base * rel * k[:, None]; c = c * (1 + 0.05 * (n1 - 0.5) + 0.05 * (n3 - 0.5))[:, None]; c = tint(c, (1.02, 0.96, 0.94), ss(0.45, 0.7, n1) * 0.35)
     # ---- blood near the surface: cheeks, tip of the nose, chin
-    chz = mouth[2] * 0.45 + ez * 0.55 - 0.004; fl = (0.95 * eb(ex * 1.42, chz, 0.021, 0.0165) + 0.60 * g(np.linalg.norm(p - nose - f32((0, 0.006, 0.002)), axis=1), 0.013) + 0.35 * eb(0, mouth[2] - 0.034, 0.014, 0.009)) * front; c = tint(c, (1.0, 0.80, 0.775), fl * 0.62 * (0.8 + 0.4 * n1)); chest = ss(mouth[2] - 0.09, mouth[2] - 0.14, z) * (ax < 0.09) * ss(0.2, -0.3, nr[:, 1]); c = tint(c, (1.0, 0.93, 0.91), chest * 0.5)
+    chz = mouth[2] * 0.45 + ez * 0.55 - 0.004; fl = (0.72 * eb(ex * 1.45, chz, 0.022, 0.0165) + 0.28 * g(np.linalg.norm(p - nose - f32((0, 0.006, 0.002)), axis=1), 0.013) + 0.35 * eb(0, mouth[2] - 0.034, 0.014, 0.009)) * front; c = tint(c, (1.0, 0.80, 0.775), fl * 0.62 * (0.8 + 0.4 * n1)); chest = ss(mouth[2] - 0.09, mouth[2] - 0.14, z) * (ax < 0.09) * ss(0.2, -0.3, nr[:, 1]); c = tint(c, (1.0, 0.93, 0.91), chest * 0.5)
     # ---- round the eyes: a breath of shade in the fold, lighter below, a fine dark line where the lashes grow
-    dx, dz = (ax - ex) / er, (z - ez) / er; c = tint(c, (0.93, 0.88, 0.86), np.exp(-(dx / 1.25) ** 2 - ((dz - 0.90) / 0.26) ** 2) * front * 0.45); c = tint(c, (1.07, 1.08, 1.09), np.exp(-((dx + 0.1) / 1.0) ** 2 - ((dz + 1.0) / 0.35) ** 2) * front * 0.6)
-    c = tint(c, (0.26, 0.19, 0.17), (1 - ss(1.06, 1.20, near)) * ss(-0.15, 0.12, dz) * front * 0.95); c = tint(c, (0.62, 0.46, 0.42), (1 - ss(1.05, 1.13, near)) * ss(0, -0.25, dz) * front * 0.7 * ss(-0.9, 0.4, dx + 0.2)); c = tint(c, (0.45, 0.36, 0.33), np.exp(-((dx - 1.20) / 0.20) ** 2 - ((dz - 0.02 - (dx - 1.2) * 0.25) / 0.06) ** 2) * front * 0.55)
+    dx, dz = (ax - ex) / er, (z - ez) / er; c = tint(c, (0.93, 0.88, 0.86), np.exp(-(dx / 1.25) ** 2 - ((dz - 0.90) / 0.26) ** 2) * front * 0.45); c = tint(c, (1.07, 1.08, 1.09), np.exp(-((dx + 0.1) / 1.0) ** 2 - ((dz + 1.0) / 0.35) ** 2) * front * 0.15)
+    c = tint(c, (0.13, 0.08, 0.07), (1 - ss(1.12, 1.29, near)) * ss(-0.15, 0.12, dz) * front * 0.97); c = tint(c, (0.62, 0.46, 0.42), (1 - ss(1.05, 1.13, near)) * ss(0, -0.25, dz) * front * 0.7 * ss(-0.9, 0.4, dx + 0.2)); c = tint(c, (0.25, 0.17, 0.15), np.exp(-((dx - 1.22) / 0.22) ** 2 - ((dz - 0.02 - (dx - 1.2) * 0.25) / 0.06) ** 2) * front * 0.55)
     # ---- lips
-    lm = ss(1.36, 1.62, red) * ss(0.02, 0.35, lip) * front; upl = ss(-0.0005, 0.002, z - mouth[2]); c = c * (1 - 0.62 * lm[:, None]) + f32(LOOK["lips"]) * (1 - 0.12 * upl)[:, None] * np.clip(det, 0.8, 1.2)[:, None] * 0.62 * lm[:, None]
+    lm = ss(1.36, 1.62, red) * ss(0.02, 0.35, lip) * front; upl = ss(-0.0005, 0.002, z - mouth[2]); c = c * (1 - 0.80 * lm[:, None]) + f32(LOOK["lips"]) * (1 - 0.12 * upl)[:, None] * np.clip(det, 0.8, 1.2)[:, None] * 0.80 * lm[:, None]
+    seam = ss(0.25, 0.6, lip) * front; low = f32(LOOK["lips"]) * 0.74; c = np.where(seam[:, None] > 0, np.maximum(c, low * seam[:, None]), c)      # the line between the lips stays soft
     # ---- freckles: many faint, few strong; over the bridge of the nose and under the eyes, some on shoulders and arms
     zone = np.clip(eb(ex, chz + 0.008, 0.027, 0.013) + eb(0, nose[2] + 0.015, 0.020, 0.014) + 0.22 * eb(0, ez + 0.03, 0.05, 0.03) + 0.12, 0, 1) * front * calm + 0.30 * (1 - head)
     for f, thr, sz, op, sd in ((430, 0.25, 0.32, 0.44, 1), (300, 0.45, 0.32, 0.54, 2), (190, 0.66, 0.29, 0.52, 3)):
@@ -66,12 +67,12 @@ def skin(p, nr, lip, scalp, ph, eyes, er, mouth, nose, seed=5, hands=None):
     rng = np.random.default_rng(seed); hb = np.zeros(len(p), f32)
     for sg, up in ((1, 0.35), (-1, 0.0)):
         cen = eyes["l"] if eyes["l"][0] * sg > 0 else eyes["r"]; im = brow_image(rng, [(a, b + up, w, an) for a, b, w, an in BROW]); u, v = ((x * sg - abs(cen[0])) * 1000 + 24) / 56, (34 - (z - cen[2]) * 1000) / 36; ok = (u > 0.01) & (u < 0.99) & (v > 0.01) & (v < 0.99); a = np.where(ok, look_up(im, np.clip(u, 0, 1), np.clip(v, 0, 1))[:, 0], 0) * front; hb = np.maximum(hb, a)
-    c = c * (1 - 0.90 * hb[:, None]) + f32((66, 40, 30)) * (0.85 + 0.3 * n2)[:, None] * 0.90 * hb[:, None]
+    c = c * (1 - 0.90 * hb[:, None]) + f32((56, 31, 22)) * (0.85 + 0.3 * n2)[:, None] * 0.90 * hb[:, None]
     # ---- hair roots fade in behind the hairline
     s_, ph_ = hairline(p.astype(float), ez); lie = np.stack([ph_ * 0.021, z * 0.10, y * 0.10], 1).astype(f32); streak = fbm(lie, 210, seed + 21, 3); sc = np.where(ph_ < 89, ss(-0.0045, 0.0105, s_ + (streak - 0.5) * 0.013 + (n1 - 0.5) * 0.006), ss(0.25, 1.0, scalp + (n2 - 0.5) * 0.5)) * (0.55 + 0.45 * ss(ez - 0.045, ez - 0.015, z)) * head; c = c * (1 - 0.85 * sc[:, None]) + f32(LOOK["hair"]) * (0.6 + 0.5 * n3)[:, None] * 0.85 * sc[:, None]
     # ---- relief and shine
     pore = worley(p, 760, seed + 13)[0]; oily = np.clip(eb(0, nose[2] + 0.006, 0.018, 0.020) + 0.6 * eb(ex * 1.15, chz + 0.004, 0.022, 0.014) + 0.5 * eb(0, ez + 0.045, 0.045, 0.02) + 0.3 * eb(0, mouth[2] - 0.035, 0.018, 0.011), 0, 1) * front; h = -(1 - ss(0.10, 0.52, pore)) * (0.000035 + 0.00007 * oily) * head + (n3 - 0.5) * 0.00012 + (np.clip(det, 0.85, 1.15) - 1) * 0.0010 * (1 - 0.6 * sc) + hb * 0.00018
-    r = 0.55 + 0.08 * (n3 - 0.5) + 0.08 * (n2 - 0.5) - 0.10 * oily; r = r * (1 - lm) + 0.36 * lm; return c, h, r + 0.25 * sc + 0.10 * hb - 0.10 * (1 - ss(1.035, 1.10, near)) * head
+    r = 0.55 + 0.08 * (n3 - 0.5) + 0.08 * (n2 - 0.5) - 0.05 * oily; r = r * (1 - lm) + 0.36 * lm; return c, h, r + 0.25 * sc + 0.10 * hb - 0.10 * (1 - ss(1.035, 1.10, near)) * head
 
 
 def eyes_(p, eyeL, eyeR, er, ao, seed):
@@ -91,9 +92,9 @@ def paint_skin(d):
     c, h, r = skin(p, nr, mk[:, 1], mk[:, 0], look_up(photo(), mh[:, 0], 1 - mh[:, 1]), dict(l=d["eye_l"], r=d["eye_r"]), er, d["mouth"], d["nose"], hands=hands)
     nail = ss(0.35, 0.7, mk[:, 2]) * (hands > 0.2); c = mix(c, (226, 172, 158), nail * 0.35); r = r - 0.18 * nail
     # light bleeds red through skin, so what lies in shade goes warm, never grey; the hair and clothes shade it too
-    a = np.clip(ao, 0.02, 1); a = a + (1 - a) * (0.30 + 0.45 * np.exp(-(np.minimum(np.linalg.norm(p - d["eye_l"], axis=1), np.linalg.norm(p - d["eye_r"], axis=1)) / er / 2.1) ** 2) * (kk[:, 0] != 1)); c = c * np.stack([0.66 + 0.34 * a ** 0.7, 0.54 + 0.46 * a ** 0.95, 0.50 + 0.50 * a ** 1.05], -1)
+    a = np.clip(ao, 0.02, 1); a = a + (1 - a) * (0.30 + 0.25 * (p[:, 2] > d["mouth"][2] - 0.03) + 0.45 * np.exp(-(np.minimum(np.linalg.norm(p - d["eye_l"], axis=1), np.linalg.norm(p - d["eye_r"], axis=1)) / er / 2.1) ** 2) * (kk[:, 0] != 1)); c = c * np.stack([0.66 + 0.34 * a ** 0.7, 0.54 + 0.46 * a ** 0.95, 0.50 + 0.50 * a ** 1.05], -1)
     x, y, z = p.T; knit = (kk[:, 0] == 0) & (kk[:, 1] == 0) & (z < H["pelvis"][2]); an = np.arctan2(y - H["calf_l"][1], np.abs(x) - abs(H["calf_l"][0])); rib = np.sin(an * 60) * 0.5 + 0.5; c = np.where(knit[:, None], f32(LOOK["stocking"]) * (0.82 + 0.18 * rib + 0.14 * np.sin(z * 2 * np.pi / 0.0035) * 0.5)[:, None] * (0.55 + 0.45 * a)[:, None], c); h = np.where(knit, rib * 0.0011, h); r = np.where(knit, 0.92, r)
-    e, er_ = eyes_(p, d["eye_l"], d["eye_r"], er, ao, 5); eye = kk[:, 0] == 1; c = np.where(eye[:, None], e, c); r = np.where(eye, er_, r); h = np.where(eye, 0, h); c = np.where((kk[:, 0] == 5)[:, None], f32((66, 28, 26)), c)
+    e, er_ = eyes_(p, d["eye_l"], d["eye_r"], er, ao, 5); eye = kk[:, 0] == 1; c = np.where(eye[:, None], e, c); r = np.where(eye, er_, r); h = np.where(eye, 0, h); c = np.where((kk[:, 0] == 5)[:, None], f32((150, 74, 68)), c)
     im = B.full(c, mask, res); P3 = B.full(p, mask, res); m = mask.reshape(res, res)
     for _ in range(4):                                                         # no seams in the mipmaps
         for sh, axs in ((1, 0), (-1, 0), (1, 1), (-1, 1)): k = np.roll(m, sh, axs) & ~m; im[k] = np.roll(im, sh, axs)[k]; m = m | k
