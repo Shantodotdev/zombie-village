@@ -237,6 +237,7 @@ export class NavField {
         blocked[j * N + i] =
           Math.abs(i - HALF) > limit || Math.abs(j - HALF) > limit ? 1 : 0;
     for (const c of this.world.all) {
+      if (c.span?.to !== undefined) continue; // under the bridge
       const reach = (c.kind === "circle" ? c.r : Math.hypot(c.hx, c.hz)) + r;
       const cos = c.kind === "box" ? Math.cos(c.rot) : 1;
       const sin = c.kind === "box" ? Math.sin(c.rot) : 0;

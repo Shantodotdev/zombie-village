@@ -46,12 +46,15 @@ export interface TimeOfDay {
 
 /** Implemented by src/world/terrain.ts. */
 export interface TerrainQuery {
-  /** Ground height (world y) at x,z. Under the pond it returns the pond bed height. */
-  heightAt(x: number, z: number): number;
+  /**
+   * Ground height (world y) at x,z; in water, the height of the bed. On the bridge it is the deck,
+   * unless `y` says that the feet are below it.
+   */
+  heightAt(x: number, z: number, y?: number): number;
   /** World-space ground normal at x,z (writes into `out`). */
   normalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3;
   /** Water surface height if (x,z) is inside the pond, otherwise null. */
-  waterAt(x: number, z: number): number | null;
+  waterAt(x: number, z: number, y?: number): number | null;
   /** The terrain mesh (for arrow raycasts). */
   mesh: THREE.Object3D;
 }

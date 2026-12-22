@@ -14,8 +14,8 @@ import { COMMON, LIGHTS, type WaterUniforms } from "./water-surface";
  */
 
 /** Stones close enough to shape the water in view. */
-const STONES = 18;
-const STONE_FAR = 42;
+const STONES = 20;
+const STONE_FAR = 60;
 /** Cross-sections per culled piece. */
 const PIECE = 56;
 
@@ -43,10 +43,12 @@ wV /= wDist;
 vec2 fd = normalize(vFlow);
 vec2 fc = vec2(-fd.y, fd.x);
 float u = clamp(abs(vCourse.y) / vCourse.z, 0.0, 1.2);
-float deep = smoothstep(0.0, 0.55, wDepth);
+float deep = smoothstep(0.0, 0.8, wDepth);
 float riffle = (1.0 - smoothstep(0.16, 0.46, wDepth)) * smoothstep(0.015, 0.1, wDepth) * (1.0 - smoothstep(0.75, 1.0, u));
 // metres per second; as in ground/current.ts
-float speed = mix(0.2, 1.5, deep) * (1.0 - 0.6 * u * u) + riffle * 0.6;
+float speed = mix(0.3, 2.9, deep) * (1.0 - 0.68 * u * u) + riffle * 0.5;
+// where the bed rises under a full stream, the water stands in waves and breaks white
+float rapid = smoothstep(2.5, 1.5, wDepth) * smoothstep(0.7, 1.25, wDepth) * smoothstep(0.85, 0.45, u);
 
 // stones: a cushion in front, a V of ripples, broken water and foam in the lee
 vec2 wake = vec2(0.0);
@@ -73,7 +75,7 @@ for (int i = 0; i < ${STONES}; i++) {
 speed *= 1.0 - 0.6 * lee;
 
 // two copies of the moving surface; the start is scattered so that they never all jump at once
-const float SPAN = 2.4;
+const float SPAN = 2.0;
 float cyc = uTime / SPAN + texture2D(uNoise, vCourse.xy * vec2(0.013, 0.04)).r * 1.7;
 float t0 = fract(cyc);
 float t1 = fract(cyc + 0.5);
@@ -82,18 +84,21 @@ vec2 p0 = vec2(vCourse.x - speed * SPAN * (t0 - 0.5) + floor(cyc) * 3.71, vCours
 vec2 p1 = vec2(vCourse.x - speed * SPAN * (t1 - 0.5) + floor(cyc + 0.5) * 3.71 + 1.9, vCourse.y);
 
 // smooth tongues and rough lanes drift down between each other
-float drift = vCourse.x - uTime * 1.0;
+float drift = vCourse.x - uTime * 2.2;
 float n0 = texture2D(uNoise, vec2(drift * 0.017, vCourse.y * 0.075)).g;
 float n1 = texture2D(uNoise, vec2(drift * 0.05, vCourse.y * 0.21 + 0.4)).b;
 float lane = smoothstep(0.30, 0.72, n0 * 0.6 + n1 * 0.4);
-float amp = mix(0.32, 1.15, lane) * mix(0.35, 1.0, deep) + riffle * 0.95 + lee * 0.9;
+float amp = mix(0.4, 1.2, lane) * mix(0.35, 1.0, deep) + riffle * 0.9 + rapid * 0.55 + lee * 0.9;
 
 vec2 a = mix(slopeAt(p0, 7.3, 0.62, vec2(0.96, 0.28), 0.0), slopeAt(p1, 7.3, 0.62, vec2(0.96, 0.28), 0.0), w1);
 vec2 b = mix(slopeAt(p0, 2.7, 0.7, vec2(0.93, -0.37), 0.0), slopeAt(p1, 2.7, 0.7, vec2(0.93, -0.37), 0.0), w1);
 vec2 c = mix(slopeAt(p0, 0.97, 0.8, vec2(0.80, 0.60), -0.6), slopeAt(p1, 0.97, 0.8, vec2(0.80, 0.60), -0.6), w1);
 // still waves that stand over the shallows while the water runs through them
 vec2 st = slopeAt(vCourse.xy + vec2(sin(uTime * 0.7) * 0.05, 0.0), 1.9, 1.25, vec2(0.99, 0.12), 0.0);
-vec2 fs = a * 0.017 * mix(0.6, 1.0, amp) + b * 0.024 * amp + c * 0.028 * amp * amp + st * 0.035 * riffle;
+// the big water: long swells on their way down, and boils that well up and turn
+vec2 g = mix(slopeAt(p0, 19.0, 0.55, vec2(0.98, 0.2), 0.0), slopeAt(p1, 19.0, 0.55, vec2(0.98, 0.2), 0.0), w1);
+vec2 sw = slopeAt(vCourse.xy + vec2(sin(uTime * 0.9) * 0.12, 0.0), 6.1, 1.5, vec2(0.995, 0.1), 0.0);
+vec2 fs = g * 0.02 * deep * mix(0.6, 1.2, lane) + sw * 0.05 * rapid + a * 0.019 * mix(0.6, 1.0, amp) + b * 0.024 * amp + c * 0.028 * amp * amp + st * 0.035 * riffle;
 wSlope = fd * fs.x + fc * fs.y + wake;
 wNet = length(b * 1.1 + a * 0.7 + c * 0.5);
 
@@ -114,7 +119,7 @@ wSpark = wSlope + (fd * c.y + fc * c.x) * (0.022 + 0.03 * amp);
 
 // foam: torn into threads, carried along, born behind stones and on the shallows
 float bank = smoothstep(0.86, 0.98, u) * smoothstep(0.02, 0.08, wDepth) * 0.25;
-float foamK = clamp(lee * 0.78 + cushion * 0.75 + riffle * smoothstep(0.45, 0.8, n1 + riffle * 0.15) * 0.36 + bank * lane, 0.0, 1.0);
+float foamK = clamp(lee * 0.78 + cushion * 0.75 + riffle * smoothstep(0.45, 0.8, n1 + riffle * 0.15) * 0.36 + rapid * smoothstep(0.4, 0.75, n1 * 0.7 + n0 * 0.3 + sw.x * 0.12) * 0.6 + deep * smoothstep(0.6, 0.85, lane * 0.6 + n1 * 0.5) * 0.2 + bank * lane, 0.0, 1.0);
 float foam = 0.0;
 if (foamK > 0.03) {
   float f0 = texture2D(uNoise, p0 * vec2(0.21, 0.55) + fs * 0.6).a;
@@ -124,6 +129,8 @@ if (foamK > 0.03) {
   float lace = mix(1.0 - abs(f0 * 2.0 - 1.0) * 1.6, 1.0 - abs(f1 * 2.0 - 1.0) * 1.6, w1);
   float grain = mix(g0, g1, w1);
   foam = smoothstep(1.12 - foamK, 1.6 - foamK * 0.8, lace + (grain - 0.5) * 0.9 + 0.12);
+  // far off the threads are finer than a pixel: a thin veil of them, not a crust
+  foam = mix(foam, foamK * foamK * (0.25 + 0.5 * f0), smoothstep(0.05, 0.3, px));
 }
 `;
 
@@ -150,7 +157,7 @@ const COMPOSE = /* glsl */ `
 
   // clearer than the pond: the bed shows through half a metre of it
   float path = d + d / sqrt(1.0 - (1.0 - wV.y * wV.y) * 0.5625);
-  float T = exp(-path * 0.72);
+  float T = exp(-path * 0.8);
   vec3 sun = reflectedLight.directDiffuse;
   vec3 all_ = (sun + reflectedLight.indirectDiffuse) * RECIPROCAL_PI;
   vec3 murk = mix(vec3(0.0150, 0.0270, 0.0165), vec3(0.062, 0.062, 0.030), exp(-d * 2.0));
@@ -164,7 +171,7 @@ const COMPOSE = /* glsl */ `
   float al = 1.0 - (1.0 - F) * T * 0.74;
   // air in the water scatters the daylight back
   float froth = foam * (0.40 + 0.3 * lee) * (1.0 - 0.5 * uNight);
-  col = mix(col, vec3(0.62, 0.64, 0.60) * all_ * (1.0 + 0.4 * uNight), froth);
+  col = mix(col, vec3(0.74, 0.78, 0.77) * all_ * (1.0 + 0.4 * uNight), froth);
   al = mix(al, 1.0, froth);
   diffuseColor.a = clamp(al * edge, 0.0, 1.0);
   outgoingLight = col / max(al, 0.02);
@@ -180,7 +187,7 @@ function riverMaterial(uniforms: WaterUniforms, stones: THREE.Vector3[]) {
     transparent: true,
     premultipliedAlpha: true,
   });
-  mat.customProgramCacheKey = () => "village-river-water-1";
+  mat.customProgramCacheKey = () => "village-river-water-2";
   mat.onBeforeCompile = (shader) => {
     if (
       !chunksPresent(
@@ -229,7 +236,7 @@ vFlow = flow;`,
 
 /** Room beside the mean width for the shore line's wandering; the shader finds the exact edge. */
 const ROOM = 1.2;
-const COLS = [-1, -0.6, -0.25, 0.25, 0.6, 1];
+const COLS = [-1, -0.75, -0.4, 0, 0.4, 0.75, 1];
 
 function pieceGeometry(from: number, to: number, y: number) {
   const pos: number[] = [];

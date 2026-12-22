@@ -2,7 +2,7 @@ import { RIVER } from "../layout";
 import { riverAt } from "./riverShape";
 
 /** Mean speed of the water in mid-stream, in metres a second. */
-const MEAN = 1.5;
+const MEAN = 2.7;
 
 /**
  * How the water moves at (x, z), in metres a second: fastest in mid-stream and where the banks

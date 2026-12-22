@@ -1,3 +1,4 @@
+import { footing } from "../world/ground/afloat";
 import { currentAt } from "../world/ground/current";
 import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
@@ -1128,7 +1129,7 @@ export class Zombie implements Damageable {
     const toX = P.x - p.x;
     const toZ = P.z - p.z;
     const d = Math.hypot(toX, toZ);
-    const water = ctx.terrain.waterAt(p.x, p.z);
+    const water = ctx.terrain.waterAt(p.x, p.z, p.y);
     this.inWater = water !== null;
 
     // ---- perception
@@ -1543,11 +1544,11 @@ export class Zombie implements Damageable {
     p.z += (this.vz + this.kbz) * dt;
     if (this.inWater) {
       // the current pulls at the legs, and carries off whoever crawls
-      const deep = (ctx.terrain.waterAt(p.x, p.z) ?? p.y) - p.y;
+      const deep = (ctx.terrain.waterAt(p.x, p.z, p.y) ?? p.y) - p.y;
       const pull = Math.min(1, deep / (this.kind === "crawler" ? 0.5 : 1.8));
       currentAt(p.x, p.z, this.drift);
-      p.x += this.drift.x * pull * 0.8 * dt;
-      p.z += this.drift.z * pull * 0.8 * dt;
+      p.x += this.drift.x * pull * TUNE.swept * dt;
+      p.z += this.drift.z * pull * TUNE.swept * dt;
     }
     // never stand inside the player: keep them at arm's length, in view
     if (ctx.player.alive) {
@@ -1574,8 +1575,10 @@ export class Zombie implements Damageable {
         this.vz,
         this.kind === "crawler" ? MOVER_LOW : MOVER,
       );
-    ctx.collision.resolve(p, TUNE.bodyRadius);
-    p.y = ctx.terrain.heightAt(p.x, p.z);
+    ctx.collision.resolve(p, TUNE.bodyRadius, p.y);
+    // out of its depth it comes on with head and shoulders above the water
+    const sink = this.kind === "crawler" ? TUNE.sink.low : TUNE.sink.tall;
+    p.y = footing(ctx.terrain, p.x, p.z, p.y, sink);
 
     // ---- facing
     let desiredYaw = this.yaw;
@@ -1883,7 +1886,7 @@ export class Zombie implements Damageable {
       if (thud > 0)
         sfx.bodyFall(Math.min(1, thud / 4) / (1 + this.distToCam * 0.09), p);
       doll.position(_v);
-      p.set(_v.x, ter.heightAt(_v.x, _v.z), _v.z);
+      p.set(_v.x, ter.heightAt(_v.x, _v.z, _v.y), _v.z);
       // carried out of the valley by the river
       if (Math.max(Math.abs(p.x), Math.abs(p.z)) > PLAY_HALF + 2) {
         this.release();
@@ -1899,8 +1902,8 @@ export class Zombie implements Damageable {
     this.kbz *= kd;
     p.x += this.kbx * dt;
     p.z += this.kbz * dt;
-    this.sh.ctx.collision.resolve(p, 0.3);
-    p.y = ter.heightAt(p.x, p.z);
+    this.sh.ctx.collision.resolve(p, 0.3, p.y);
+    p.y = ter.heightAt(p.x, p.z, p.y);
     this.mixer.update(dt);
     if (this.corpseT > 3.5) this.layDown();
   }

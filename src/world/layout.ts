@@ -57,30 +57,30 @@ export const POND = { x: -62, z: 42, rx: 20, rz: 14, depth: 2.2, rot: 0.4 };
  */
 export const RIVER = {
   pts: [
-    [-215, 100],
-    [-180, 90],
-    [-148, 82],
-    [-112, 90],
-    [-78, 84],
-    [-50, 68],
-    [-26, 60],
-    [-1, 64],
-    [26, 69.5],
-    [54, 66],
-    [80, 50],
-    [108, 40],
-    [142, 50],
-    [180, 46],
-    [215, 54],
+    [-215, 107.5],
+    [-180, 95.9],
+    [-148, 86.9],
+    [-112, 97.3],
+    [-78, 91.1],
+    [-50, 73.6],
+    [-26, 66.7],
+    [-1, 70.7],
+    [26, 74.8],
+    [54, 72.6],
+    [80, 58.4],
+    [108, 46.5],
+    [142, 55.7],
+    [180, 52.9],
+    [215, 59.8],
   ] as [number, number][],
   /** Mean width at the water line, in metres; riverShape.ts varies it along the way. */
-  width: 9,
-  /** Mid-stream depth: over it in the pools a person floats, on the riffles between it is a ford. */
-  depth: 1.35,
+  width: 21,
+  /** Mid-stream depth. Nowhere but along its banks can a person stand in it. */
+  depth: 3.4,
 };
 
 /** Timber bridge where the lane crosses the river. Local +z runs along the lane (south). */
-export const BRIDGE = { x: -1, z: 64, rot: -0.197, length: 15, width: 3.6 };
+export const BRIDGE = { x: -2.1, z: 70.5, rot: -0.197, length: 28, width: 3.6 };
 
 /** Watermill on the north bank; its wheel side (local +z) faces the river. */
 export const MILL = { x: 30, z: 60.2, rot: 0.05, w: 7, d: 6 };

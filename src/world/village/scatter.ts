@@ -650,9 +650,9 @@ export async function buildScatter(
     const ends = RIVER_LINE.filter(
       (s) => Math.abs(s.x) > MAP_HALF - 14 && Math.abs(s.x) < MAP_HALF - 2,
     );
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < 110; i++) {
       const s = ends[Math.floor(er() * ends.length)];
-      const off = (er() * 2 - 1) * 13;
+      const off = (er() * 2 - 1) * (s.half + 8);
       const x = s.x - s.dz * off;
       const z = s.z + s.dx * off;
       if (Math.abs(x) > MAP_HALF - 1) continue;
@@ -1028,9 +1028,11 @@ export async function buildScatter(
         const m4 = placeMatrix(0, 0, 0, sr() * 6.283, 1, 0.5, sr);
         if (kind !== kindOf) return;
         const f = (st.r * 2.5) / m.width;
-        m4.scale(new V3(f, f, f)).setPosition(
+        // the ones in the deep are stretched down to the bed
+        const fy = Math.max(f, (st.top + st.deep + 0.35) / m.height);
+        m4.scale(new V3(f, fy, f)).setPosition(
           st.x,
-          waterY + st.top - m.height * f,
+          waterY + st.top - m.height * fy,
           st.z,
         );
         list.push(m4);

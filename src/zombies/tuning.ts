@@ -108,6 +108,10 @@ export const TUNE = {
   turnRate: { walker: 3.2, runner: 7, crawler: 4 } as Record<string, number>,
   accel: { walker: 5, runner: 10, crawler: 5 } as Record<string, number>,
   bodyRadius: 0.33,
+  /** How far below the surface the feet hang in deep water (m), upright and on all fours. */
+  sink: { tall: 1.02, low: 0.36 },
+  /** Share of the river's speed that takes hold of one who is up to the chest in it. */
+  swept: 0.5,
   /** Closest a zombie's centre may get to the player (m). */
   playerGap: 1.05,
   playerGapCrawler: 0.92, // must stay below the crawler's attack range (1.1)

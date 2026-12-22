@@ -22,7 +22,7 @@ const SEEN = 95;
 /** Banks kept open: the bridge and its approach, and the mill with its view of the water. */
 export function openBank(x: number, z: number): boolean {
   return (
-    Math.hypot(x - BRIDGE.x, z - BRIDGE.z) < 12 ||
+    Math.hypot(x - BRIDGE.x, z - BRIDGE.z) < BRIDGE.length / 2 + 4.5 ||
     Math.hypot(x - MILL.x, z - MILL.z - 6) < 11
   );
 }

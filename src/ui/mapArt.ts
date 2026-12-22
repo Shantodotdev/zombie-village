@@ -4,6 +4,7 @@ import { fbm, hash2 } from "../world/ground/noise";
 import { RIVER_LINE, riverAt } from "../world/ground/riverShape";
 import {
   BRIDGE,
+  RIVER,
   CROP_FIELD,
   FOREST_INNER,
   GARDENS,
@@ -122,7 +123,8 @@ function pondPath(q: number): Path2D {
 }
 
 const wet = (x: number, z: number, by: number) =>
-  pondQ(x, z) < 1 + by / POND.rz || (riverAt(x, z)?.q ?? 9) < 1 + by / 4.5;
+  pondQ(x, z) < 1 + by / POND.rz ||
+  (riverAt(x, z)?.q ?? 9) < 1 + by / (RIVER.width / 2);
 
 /**
  * Paints the ground, `half` metres each way from the square, `ppm` pixels to the metre.
@@ -288,7 +290,11 @@ export function paintGround(
   for (const b of colliders) {
     if (b.kind !== "box" || Math.min(b.hx, b.hz) > 0.3) continue;
     const l = Math.max(b.hx, b.hz);
-    if (l < 0.6 || Math.hypot(b.x - BRIDGE.x, b.z - BRIDGE.z) < 9) continue;
+    if (
+      l < 0.6 ||
+      Math.hypot(b.x - BRIDGE.x, b.z - BRIDGE.z) < BRIDGE.length / 2 + 1.5
+    )
+      continue;
     const a = b.hx > b.hz ? b.rot : b.rot + Math.PI / 2;
     const ux = Math.cos(a) * l;
     const uz = -Math.sin(a) * l;

@@ -6,6 +6,7 @@ import { PLAY_HALF } from "../world/layout";
 import { sfx } from "../player/audio";
 import { impact } from "../world/impact";
 import { currentAt } from "../world/ground/current";
+import { decks } from "../world/ground/decks";
 import { GROUP } from "./groups";
 import { MOVABLE, movables, type Movable, type MovableSpec } from "./movables";
 import { Ragdoll, type RagdollRig } from "./ragdoll";
@@ -98,16 +99,32 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
     const h = new Float32Array((n + 1) * (n + 1));
     for (let i = 0; i <= n; i++)
       for (let j = 0; j <= n; j++)
-        h[i * (n + 1) + j] = ctx.terrain.heightAt(i - half, j - half);
+        h[i * (n + 1) + j] = ctx.terrain.heightAt(
+          i - half,
+          j - half,
+          -Infinity,
+        );
     world.createCollider(
       rapier.ColliderDesc.heightfield(n, n, h, { x: n, y: 1, z: n })
         .setFriction(0.9)
         .setCollisionGroups(GROUP.ground),
     );
   }
+  // decks are boxes of their own, so that the river can carry things through below them
+  for (const d of decks)
+    for (const s of d.slabs) {
+      _q.setFromEuler(new THREE.Euler(s.pitch, s.yaw, 0, "YXZ"));
+      world.createCollider(
+        rapier.ColliderDesc.cuboid(s.hx, s.hy, s.hz)
+          .setTranslation(s.x, s.y, s.z)
+          .setRotation({ x: _q.x, y: _q.y, z: _q.z, w: _q.w })
+          .setFriction(0.9)
+          .setCollisionGroups(GROUP.ground),
+      );
+    }
   for (const m of movables) if (m.holder) ctx.collision.remove(m.holder);
   const addStatic = (c: Flat) => {
-    const y0 = ctx.terrain.heightAt(c.x, c.z);
+    const y0 = ctx.terrain.heightAt(c.x, c.z, c.span?.to);
     const hh = c.top / 2 + 0.5; // reaches half a metre into the ground
     const d =
       c.kind === "circle"
@@ -383,7 +400,7 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
     dt: number,
   ): void {
     const t = body.translation();
-    const w = ctx.terrain.waterAt(t.x, t.z);
+    const w = ctx.terrain.waterAt(t.x, t.z, t.y);
     if (w === null) return;
     const under = Math.max(0, Math.min(1, (w - (t.y - half)) / (2 * half)));
     if (under <= 0) return;
@@ -435,7 +452,7 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
         p.body.setTranslation({ x: _p.x, y: _p.y + 1, z: _p.z }, true);
         p.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
       }
-      const w = ctx.terrain.waterAt(t.x, t.z);
+      const w = ctx.terrain.waterAt(t.x, t.z, t.y);
       const wet = w !== null && t.y - p.size.y / 2 < w;
       if (wet && !p.wet)
         impact.splash(
@@ -466,7 +483,7 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
       const b = d.bodies[0];
       const t = b?.translation();
       // what drifts does not come to rest
-      const w = t ? ctx.terrain.waterAt(t.x, t.z) : null;
+      const w = t ? ctx.terrain.waterAt(t.x, t.z, t.y) : null;
       d.settle(dt, w !== null && t!.y < w + 0.1);
     }
   }

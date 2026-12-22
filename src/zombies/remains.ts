@@ -193,7 +193,7 @@ export class Remains {
     h.root.updateMatrixWorld(true);
     const p = _v.copy(h.spots[0]!).applyMatrix4(h.root.matrixWorld);
     const ter = this.ctx.terrain;
-    if (ter.waterAt(p.x, p.z) === null)
+    if (ter.waterAt(p.x, p.z, p.y) === null)
       this.fx.pool(
         p.x,
         ter.heightAt(p.x, p.z),
@@ -262,7 +262,7 @@ export class Remains {
     h.speed = sp;
     if (lost > 1.2 && h.knocks < 3) {
       h.knocks++;
-      const w = this.ctx.terrain.waterAt(t.x, t.z);
+      const w = this.ctx.terrain.waterAt(t.x, t.z, t.y);
       if (w !== null && t.y < w + 0.1)
         impact.splash(_v.set(t.x, w, t.z), 0.6, 0.5 / (1 + far * 0.1));
       else {
@@ -283,9 +283,9 @@ export class Remains {
     if (h.age > 40) return;
     const p = h.root.position;
     const ter = this.ctx.terrain;
-    const w = ter.waterAt(p.x, p.z);
+    const w = ter.waterAt(p.x, p.z, p.y);
     if (w === null) return;
-    const bed = ter.heightAt(p.x, p.z) + 0.12;
+    const bed = ter.heightAt(p.x, p.z, p.y) + 0.12;
     if (p.y > bed) p.y = Math.max(bed, p.y - 0.16 * dt);
   }
 

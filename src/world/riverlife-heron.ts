@@ -196,8 +196,9 @@ export function createHeron(ctx: GameContext, threats: Threats) {
   const sites: { along: number; off: number; i: number }[] = [];
   RIVER_LINE.forEach((s, i) => {
     if (i % 3 || Math.abs(s.x) > PLAY_HALF - 25) return;
-    if (Math.hypot(s.x - BRIDGE.x, s.z - BRIDGE.z) < 14) return;
-    if (Math.hypot(s.x - MILL.x, s.z - MILL.z) < 17) return;
+    if (Math.hypot(s.x - BRIDGE.x, s.z - BRIDGE.z) < BRIDGE.length / 2 + 6)
+      return;
+    if (Math.hypot(s.x - MILL.x, s.z - MILL.z) < 24) return;
     const side = r() < 0.5 ? -1 : 1;
     for (let q = 0.95; q > 0.5; q -= 0.04) {
       placeAt(s.along, side * q * s.half, i, p);

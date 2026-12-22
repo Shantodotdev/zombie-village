@@ -110,11 +110,13 @@ export function carveRiver(h: number, x: number, z: number, W: number): number {
   if (!b) return h;
   const { d, u, inner, mid } = b;
   if (d <= 0) {
-    // a slow run of pools and riffles, the deep side along the outer bank
+    // a run of deep pools and rapids over higher ground, the deep side along the outer bank
     const p = inner > 0 ? mix(2.2, 1.2, inner) : mix(2.2, 4, -inner);
     const pool = smoothstep(0.25, 0.7, valueNoise(mid.along * 0.05, 5.5, 23));
     const depth = RIVER.depth * mix(0.5, 1.08, pool);
-    const lumps = (valueNoise(x * 0.7, z * 0.7, 24) - 0.5) * 0.2 * (1 - u * u);
+    const lumps =
+      (valueNoise(x * 0.7, z * 0.7, 24) - 0.5) * 0.2 * (1 - u * u) +
+      (valueNoise(x * 0.16, z * 0.16, 29) - 0.5) * 0.9 * (1 - u * u);
     return W - Math.max(0.02, depth * (1 - Math.pow(u, p)) + lumps);
   }
   // level ground by the mill, and room for its wheel
@@ -143,10 +145,11 @@ export function carveRiver(h: number, x: number, z: number, W: number): number {
   const dz = z - BRIDGE.z;
   const across = Math.abs(dx * BC - dz * BS);
   const along = Math.abs(dx * BS + dz * BC);
-  if (across < 6 && along < 20) {
+  if (across < 6 && along < BRIDGE.length / 2 + 12.5) {
     const w =
       (1 - smoothstep(2.4, 6, across)) *
-      (1 - smoothstep(10, 20, along)) *
+      (1 -
+        smoothstep(BRIDGE.length / 2 + 2.5, BRIDGE.length / 2 + 12.5, along)) *
       smoothstep(BRIDGE.length / 2 - 2, BRIDGE.length / 2 - 0.8, along);
     out = mix(out, W + BANK_TOP, w);
   }

@@ -113,7 +113,12 @@ const NAMES: Name[] = [
   riverName(-112),
   riverName(84),
   { text: "Pond", x: POND.x, z: POND.z, size: 2.1, water: true },
-  { text: "Bridge", x: BRIDGE.x - 13, z: BRIDGE.z + 11, size: 1.6 },
+  {
+    text: "Bridge",
+    x: BRIDGE.x - 13,
+    z: BRIDGE.z + BRIDGE.length / 2 + 4,
+    size: 1.6,
+  },
   { text: "Mill", x: MILL.x + 10, z: MILL.z - 4, size: 1.6 },
   { text: "Square", x: SQUARE.x - 21, z: SQUARE.z + 5, size: 1.4 },
   { text: "Pasture", ...middle(PASTURE), size: 2.1 },
@@ -293,7 +298,7 @@ export function createMap(ctx: GameContext, wrap: HTMLElement) {
   // the real trees and fences are in place by now, and the loading screen is still up
   ctx.events.on("game-start", () => {
     const began = performance.now();
-    const all = ctx.collision.all;
+    const all = ctx.collision.all.filter((c) => c.span?.to === undefined);
     ground = paintGround(SMALL.half, SMALL.ppm, true, all);
     page = paintGround(LARGE.half, LARGE.ppm, false, all);
     route = new Route(ctx.collision);

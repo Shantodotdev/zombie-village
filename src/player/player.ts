@@ -5,6 +5,7 @@ import { PLAYER_SPAWN } from "../world/layout";
 import { cameraKick, playerStatus as st } from "./status";
 import { resumeAudio, sfx } from "./audio";
 import { impact } from "../world/impact";
+import { footing } from "../world/ground/afloat";
 import { currentAt } from "../world/ground/current";
 
 const EYE_STAND = 1.65;
@@ -25,18 +26,16 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
   const dom = ctx.renderer.domElement;
 
   const heightAt = (x: number, z: number) =>
-    ctx.terrain ? ctx.terrain.heightAt(x, z) : 0;
+    ctx.terrain ? ctx.terrain.heightAt(x, z, feetY) : 0;
   const waterAt = (x: number, z: number) =>
-    ctx.terrain ? ctx.terrain.waterAt(x, z) : null;
+    ctx.terrain ? ctx.terrain.waterAt(x, z, feetY) : null;
 
   /** What the feet rest on: the terrain, or a float line in deep water. */
-  const floorAt = (x: number, z: number) => {
-    const g = heightAt(x, z);
-    const w = waterAt(x, z);
-    return w === null ? g : Math.max(g, w - MAX_WADE);
-  };
+  const floorAt = (x: number, z: number) =>
+    ctx.terrain ? footing(ctx.terrain, x, z, feetY, MAX_WADE) : 0;
 
-  let feetY = floorAt(PLAYER_SPAWN.x, PLAYER_SPAWN.z);
+  let feetY = Infinity;
+  feetY = floorAt(PLAYER_SPAWN.x, PLAYER_SPAWN.z);
   let eye = EYE_STAND;
   const position = new THREE.Vector3(
     PLAYER_SPAWN.x,
@@ -332,7 +331,7 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
         tmpP.z = position.z + ((tmpP.z - position.z) / step) * most;
       }
     }
-    ctx.collision.resolve(tmpP, PLAYER.radius);
+    ctx.collision.resolve(tmpP, PLAYER.radius, feetY);
     if (Math.abs(tmpP.x - ox) > 1e-5 || Math.abs(tmpP.z - oz) > 1e-5) {
       // slide: keep the velocity component along the surface
       dx = (tmpP.x - position.x) / Math.max(dt, 1e-4);

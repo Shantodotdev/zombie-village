@@ -25,7 +25,7 @@ interface Stream {
 }
 
 const SPOTS: { at: Point; gain: number; reach: number }[] = [
-  { at: { x: BRIDGE.x, y: 0, z: BRIDGE.z }, gain: 0.26, reach: 16 },
+  { at: { x: BRIDGE.x, y: 0, z: BRIDGE.z }, gain: 0.42, reach: 26 },
   {
     at: {
       x: MILL.x + Math.sin(MILL.rot) * (MILL.d / 2 + 0.8),
@@ -99,8 +99,8 @@ export function createRiverSound(ctx: GameContext, waterY: number) {
       ac = c;
       up = down = breaks = null;
     }
-    up ??= start(c, "bed_river1", 1);
-    down ??= start(c, "bed_river2", 0.93);
+    up ??= start(c, "bed_river1", 0.82);
+    down ??= start(c, "bed_river2", 0.7);
     breaks ??= start(c, "bed_river2", 1.12);
     if (!up || !down || !breaks) return;
 
@@ -108,18 +108,18 @@ export function createRiverSound(ctx: GameContext, waterY: number) {
     const n = ctx.time?.nightFactor ?? 0;
     const mix = (1 - 0.42 * n) * (1 - 0.45 * dread.level);
     const d = near.shore;
-    const fade = Math.max(0, 1 - Math.max(0, d - 17) / 14);
-    const level = (fade * fade * (3 - 2 * fade)) / Math.pow(1 + d / 8, 1.2);
+    const fade = Math.max(0, 1 - Math.max(0, d - 22) / 20);
+    const level = (fade * fade * (3 - 2 * fade)) / Math.pow(1 + d / 11, 1.2);
     const mid = RIVER_LINE[near.i];
-    const apart = Math.min(8, 2.5 + d * 0.45);
+    const apart = Math.min(12, 5 + d * 0.45);
     // on the listener's side of the water
     const side =
       (ear.z - mid.z) * mid.dx - (ear.x - mid.x) * mid.dz > 0 ? 1 : -1;
     const off = side * mid.half * Math.min(0.7, d / 6);
     placeAt(mid.along - apart, off, near.i, p);
-    set(c, up, p.x, p.z, 0.44 * level * mix, d);
+    set(c, up, p.x, p.z, 0.6 * level * mix, d);
     placeAt(mid.along + apart, off, near.i, p);
-    set(c, down, p.x, p.z, 0.3 * level * mix, d);
+    set(c, down, p.x, p.z, 0.5 * level * mix, d);
 
     let k = 0;
     let best = Infinity;

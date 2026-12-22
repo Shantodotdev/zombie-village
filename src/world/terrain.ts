@@ -421,8 +421,8 @@ export async function createTerrain(ctx: GameContext): Promise<System> {
   ctx.scene.add(root);
   ctx.solidMeshes.push(root);
 
-  const heightAt = (x: number, z: number) =>
-    deckAt(x, z) ?? ground.heightAt(x, z);
+  const heightAt = (x: number, z: number, y?: number) =>
+    deckAt(x, z, y) ?? ground.heightAt(x, z);
   const E = 0.6;
   ctx.terrain = {
     mesh: root,
@@ -432,12 +432,12 @@ export async function createTerrain(ctx: GameContext): Promise<System> {
       const dz = heightAt(x, z + E) - heightAt(x, z - E);
       return out.set(-dx, 2 * E, -dz).normalize();
     },
-    waterAt(x, z) {
+    waterAt(x, z, y) {
       if (pondQ(x, z) > 1.6) {
         const r = riverAt(x, z);
         if (!r || Math.abs(r.off) > r.mid.half + 1) return null;
       }
-      return heightAt(x, z) < ground.waterY ? ground.waterY : null;
+      return heightAt(x, z, y) < ground.waterY ? ground.waterY : null;
     },
   };
 

@@ -12,15 +12,17 @@ import { IRON, OAK, pick, rr, smooth, STONES } from "./village/houseParts";
 import { mulberry32 } from "./village/util";
 
 /**
- * The humped timber bridge on the lane: planks on four stringers, a stone pier with cutwaters in
- * mid-stream, stone abutments and rails braced from outriggers.
+ * The humped timber bridge on the lane: planks on four stringers, stone piers with cutwaters in
+ * the river, stone abutments and rails braced from outriggers.
  * Local frame: +z along the lane (south), +x east, y = 0 at the water line.
  */
 const H = BRIDGE.length / 2;
 const PLANK = 0.055;
 const BEAM = 0.3;
 /** Crown of the deck above the water. */
-const CROWN = 1.2;
+const CROWN = 2.05;
+/** Spans between the abutments; a pier stands under every joint. */
+const SPANS = 4;
 const HALF = BRIDGE.width / 2;
 /** Middle of the posts, from the centre line. */
 const RAIL = HALF + 0.11;
@@ -52,7 +54,24 @@ export async function createBridge(ctx: GameContext): Promise<System> {
   const slope = (z: number) => (yS - yN) / (2 * H) - (2 * rise * z) / (H * H);
 
   const APRON = 0.7;
+  const at = (z: number) => plan(0, z);
+  const SLABS = 14;
   decks.push({
+    slabs: Array.from({ length: SLABS }, (_, i) => {
+      const l = (2 * H) / SLABS;
+      const z = -H + l * (i + 0.5);
+      const [x, wz] = at(z);
+      return {
+        x,
+        y: water + floor(z) - 0.2,
+        z: wz,
+        hx: RAIL + 0.1,
+        hy: 0.2,
+        hz: l / 2 + 0.02,
+        yaw: BRIDGE.rot,
+        pitch: -Math.atan(slope(z)),
+      };
+    }),
     at(wx, wz) {
       const dx = wx - BRIDGE.x;
       const dz = wz - BRIDGE.z;
@@ -84,6 +103,12 @@ export async function createBridge(ctx: GameContext): Promise<System> {
   // where the river's edge crosses the bridge line decides how far the abutments reach
   const half = riverAt(BRIDGE.x, BRIDGE.z)?.mid.half ?? 4.9;
   const F = Math.min(H - 1.2, half + 0.3);
+  const piers = Array.from(
+    { length: SPANS - 1 },
+    (_, i) => -F + (2 * F * (i + 1)) / SPANS,
+  );
+  const nearPier = (z: number, r: number) =>
+    piers.some((p) => Math.abs(z - p) < r);
 
   /* -------------------------------------------------- planks */
   for (let z = -H; z < H - 0.06;) {
@@ -146,11 +171,12 @@ export async function createBridge(ctx: GameContext): Promise<System> {
         );
       }
   }
+  const LOGS = 11;
   // kerb logs keep a cart's wheels off the rails
   for (const s of [-1, 1])
-    for (let k = 0; k < 6; k++) {
-      const a = -H + 0.25 + (k * (2 * H - 0.5)) / 6;
-      const b = a + (2 * H - 0.5) / 6 - rr(r, 0.05, 0.16);
+    for (let k = 0; k < LOGS; k++) {
+      const a = -H + 0.25 + (k * (2 * H - 0.5)) / LOGS;
+      const b = a + (2 * H - 0.5) / LOGS - rr(r, 0.05, 0.16);
       const x = s * (HALF - 0.12);
       const m = (a + b) / 2;
       hew();
@@ -177,7 +203,7 @@ export async function createBridge(ctx: GameContext): Promise<System> {
   /* -------------------------------------------------- frame underneath */
   const under = (z: number) => floor(z) - PLANK;
   const reach = F + 0.55;
-  const N = 10;
+  const N = 20;
   for (const x of [-HALF + 0.15, -0.55, 0.55, HALF - 0.15]) {
     hew();
     wood.color.multiplyScalar(0.82);
@@ -193,36 +219,32 @@ export async function createBridge(ctx: GameContext): Promise<System> {
       );
     }
   }
-  const pierTop = under(0) - BEAM - 0.24;
+  const pierTop = (z: number) => under(z) - BEAM - 0.24;
   // bolsters on the pier spread the load; raking struts stiffen the stringers
-  for (const z of [-0.34, 0.34]) {
+  for (const z of piers.flatMap((p) => [p - 0.34, p + 0.34])) {
     hew();
-    wood.beam(
-      V(-HALF - 0.22, pierTop + 0.13, z),
-      V(HALF + 0.2, pierTop + 0.12, z),
-      0.26,
-      0.24,
-      {
-        rng: r,
-        wob: 0.012,
-        chamfer: 0.03,
-      },
-    );
+    const y = under(z) - BEAM - 0.11;
+    wood.beam(V(-HALF - 0.22, y, z), V(HALF + 0.2, y - 0.01, z), 0.26, 0.24, {
+      rng: r,
+      wob: 0.012,
+      chamfer: 0.03,
+    });
   }
-  for (const s of [-1, 1])
-    for (const x of [-HALF + 0.15, HALF - 0.15]) {
-      hew();
-      wood.beam(
-        V(x, pierTop - 0.16, s * 0.5),
-        V(x, under(1.75) - BEAM + 0.05, s * 1.75),
-        0.15,
-        0.16,
-        { rng: r, chamfer: 0.02 },
-      );
-    }
+  for (const p of piers)
+    for (const s of [-1, 1])
+      for (const x of [-HALF + 0.15, HALF - 0.15]) {
+        hew();
+        wood.beam(
+          V(x, pierTop(p) - 0.16, p + s * 0.5),
+          V(x, under(p + s * 1.75) - BEAM + 0.05, p + s * 1.75),
+          0.15,
+          0.16,
+          { rng: r, chamfer: 0.02 },
+        );
+      }
 
   /* -------------------------------------------------- rails */
-  const posts = 9;
+  const posts = 17;
   const pz = (i: number) => -H + 0.32 + (i * (2 * H - 0.64)) / (posts - 1);
   for (const s of [-1, 1]) {
     const heads: { foot: THREE.Vector3; top: THREE.Vector3 }[] = [];
@@ -256,7 +278,7 @@ export async function createBridge(ctx: GameContext): Promise<System> {
       // transom under the stringers; every other one runs out and carries a rail brace
       const yT = under(z) - BEAM - 0.07;
       const out = i % 2 ? HALF + 0.62 : HALF + 0.24;
-      if (s < 0 && Math.abs(z) > 0.7) {
+      if (s < 0 && !nearPier(z, 0.75)) {
         hew();
         wood.beam(
           V(-out, yT, z),
@@ -333,8 +355,9 @@ export async function createBridge(ctx: GameContext): Promise<System> {
           { rng: r, wob: 0.01, chamfer: 0.012 },
         );
       };
-      if (i === 0 || i === posts - 2 || i === 3 || i === 4) {
-        const up = i === 0 || i === 3;
+      const tail = posts - 2;
+      if (i === 0 || i === tail || i % 4 === 3 || (i % 4 === 0 && i > 0)) {
+        const up = i === 0 || i % 4 === 3;
         cross(up ? 0.95 : 0.1, up ? 0.1 : 0.95, s * 0.02);
       }
     }
@@ -342,6 +365,8 @@ export async function createBridge(ctx: GameContext): Promise<System> {
   wood.endPart();
 
   /* -------------------------------------------------- stonework */
+  /** Feet lower than this above the water are under the bridge. */
+  const BELOW = 0.25;
   const W = HALF + 0.19;
   const bed = (pts: [number, number][]) =>
     Math.min(...pts.map(([x, z]) => soil(x, z))) - 0.2;
@@ -355,6 +380,13 @@ export async function createBridge(ctx: GameContext): Promise<System> {
       [W, s * (F - 1)],
     ]);
     const E = H + 0.1;
+    ctx.collision.addBox(
+      ...plan(0, (s * (F + E)) / 2),
+      W,
+      (E - F) / 2,
+      BRIDGE.rot,
+      seat - y0,
+    ).span = { to: water + BELOW };
     // front below the stringers, then the cheeks up to the planks
     rubble(rock, [s * W, s * F], [-s * W, s * F], {
       y0,
@@ -463,28 +495,31 @@ export async function createBridge(ctx: GameContext): Promise<System> {
       }
   }
   rock.endPart();
-  {
-    // mid pier with cutwaters
+  for (const pz of piers) {
+    // a pier with cutwaters
+    const pierY = pierTop(pz);
     const X = HALF + 0.12;
     const T = 0.62;
     const tip = X + 0.85;
     const y0 = bed([
-      [0, 0],
-      [-X, 0],
-      [X, 0],
+      [0, pz],
+      [-X, pz],
+      [X, pz],
+      [-tip, pz],
+      [tip, pz],
     ]);
     const P: [number, number][] = [
-      [-X, T],
-      [X, T],
-      [tip, 0],
-      [X, -T],
-      [-X, -T],
-      [-tip, 0],
+      [-X, pz + T],
+      [X, pz + T],
+      [tip, pz],
+      [X, pz - T],
+      [-X, pz - T],
+      [-tip, pz],
     ];
     P.forEach((p, i) =>
       rubble(rock, p, P[(i + 1) % 6], {
         y0,
-        top: () => pierTop - (i === 0 || i === 3 ? 0.13 : 0.2),
+        top: () => pierY - (i === 0 || i === 3 ? 0.13 : 0.2),
         rng: r,
         course: 0.26,
       }),
@@ -494,7 +529,7 @@ export async function createBridge(ctx: GameContext): Promise<System> {
       rock.tint(pick(r, STONES), 0.1, r);
       rock.ax = [1, 0, 0];
       rock.block(
-        V(-X - 0.05 + w * (k + 0.5), pierTop - 0.075, rr(r, -0.02, 0.02)),
+        V(-X - 0.05 + w * (k + 0.5), pierY - 0.075, pz + rr(r, -0.02, 0.02)),
         w - 0.015,
         0.16,
         2 * T + 0.12,
@@ -505,15 +540,23 @@ export async function createBridge(ctx: GameContext): Promise<System> {
     // sloping caps shed the water off the points
     for (const s of [-1, 1]) {
       rock.tint(pick(r, STONES), 0.1, r);
-      const a = V(s * (X + 0.02), pierTop + 0.0, 0);
-      const t = V(s * (tip + 0.05), pierTop - 0.24, 0);
+      const a = V(s * (X + 0.02), pierY, pz);
+      const t = V(s * (tip + 0.05), pierY - 0.24, pz);
       for (const e of [-1, 1]) {
-        const c = V(s * (X + 0.02), pierTop - 0.17, e * (T + 0.04));
+        const c = V(s * (X + 0.02), pierY - 0.17, pz + e * (T + 0.04));
         const n = t.clone().sub(a).cross(c.clone().sub(a)).normalize();
         if (n.y < 0) n.negate();
         rock.quad([a, t, c], n);
       }
     }
+    // in the way of what the river brings, but not of who walks above; round at both ends, so that
+    // a swimmer is turned aside
+    const tall = pierY - y0;
+    const span = { to: water + BELOW };
+    ctx.collision.addBox(...plan(0, pz), X - 0.1, T, BRIDGE.rot, tall).span =
+      span;
+    for (const e of [-1, 1])
+      ctx.collision.addCircle(...plan(e * (X + 0.05), pz), T, tall).span = span;
     rock.endPart();
   }
 
@@ -574,12 +617,14 @@ export async function createBridge(ctx: GameContext): Promise<System> {
   }
 
   // rails, in pieces short enough to follow the hump
-  const pieces = 6;
+  const pieces = 11;
   for (const s of [-1, 1])
     for (let i = 0; i < pieces; i++) {
       const l = (2 * H) / pieces;
       const [x, z] = plan(s * RAIL, -H + l * (i + 0.5));
-      ctx.collision.addBox(x, z, 0.1, l / 2, BRIDGE.rot, 1.12);
+      ctx.collision.addBox(x, z, 0.1, l / 2, BRIDGE.rot, 1.12).span = {
+        from: water + BELOW,
+      };
     }
 
   console.info(

@@ -1,4 +1,5 @@
 import { BRIDGE, MILL, PLAY_HALF } from "./layout";
+import { getGround } from "./ground/ground";
 import { bankAt } from "./ground/riverBed";
 import { hash2, smoothstep, valueNoise } from "./ground/noise";
 import { RIVER_LINE } from "./ground/riverShape";
@@ -11,6 +12,8 @@ export interface RiverStone {
   r: number;
   /** How far the top stands out of the water. */
   top: number;
+  /** Depth of the water around it. */
+  deep: number;
 }
 
 let stones: RiverStone[] | null = null;
@@ -18,12 +21,12 @@ let stones: RiverStone[] | null = null;
 export function riverStones(): readonly RiverStone[] {
   if (stones) return stones;
   const out: RiverStone[] = [];
+  const { waterY, heightAt } = getGround();
   RIVER_LINE.forEach((m, i) => {
     if (Math.abs(m.x) > PLAY_HALF + 25) return;
     // free water under the bridge and at the mill wheel
     const nearBridge = Math.hypot(m.x - BRIDGE.x, m.z - BRIDGE.z);
-    if (nearBridge < 6 || Math.hypot(m.x - MILL.x, m.z - MILL.z - 7) < 8)
-      return;
+    if (nearBridge < BRIDGE.length / 2 || Math.abs(m.x - MILL.x) < 11) return;
     // they gather at the riffles, where the bed lies high
     const riffle =
       1 - smoothstep(0.25, 0.6, valueNoise(m.along * 0.05, 5.5, 23));
@@ -37,10 +40,16 @@ export function riverStones(): readonly RiverStone[] {
       const z = m.z + m.dx * off;
       const b = bankAt(x, z);
       if (!b || b.d > 0.3) continue;
-      const size = 0.15 + 0.5 * Math.pow(r(3), 2);
+      // only a boulder is tall enough to stand in the deep
+      const deep = Math.max(0, waterY - heightAt(x, z));
+      const size =
+        deep < 0.75
+          ? 0.15 + 0.5 * Math.pow(r(3), 2)
+          : 0.75 + 0.95 * Math.pow(r(3), 1.5);
+      if (deep > 2.7 || (deep >= 0.75 && r(5) > 0.12 + 0.4 * riffle)) continue;
       if (out.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + size + 0.25))
         continue;
-      out.push({ x, z, r: size, top: size * (0.35 + 0.4 * r(4)) });
+      out.push({ x, z, r: size, top: size * (0.35 + 0.4 * r(4)), deep });
     }
   });
   return (stones = out);

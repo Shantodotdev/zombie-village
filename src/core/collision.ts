@@ -3,6 +3,15 @@
  * Static obstacles are circles (trees, rocks, barrels) or oriented boxes (houses, fences).
  * Uses a uniform grid for fast queries.
  */
+export interface Span {
+  /**
+   * World heights of the feet between which the obstacle is in the way, for what stands over or
+   * under a deck. One with a `to` lies below it and does not exist for who gives no height.
+   */
+  from?: number;
+  to?: number;
+}
+
 export interface CircleCollider {
   kind: "circle";
   x: number;
@@ -10,6 +19,7 @@ export interface CircleCollider {
   r: number;
   /** Height above the ground (m), used by the 3D physics only. */
   top: number;
+  span?: Span;
 }
 
 export interface BoxCollider {
@@ -24,6 +34,7 @@ export interface BoxCollider {
   rot: number;
   /** Height above the ground (m), used by the 3D physics only. */
   top: number;
+  span?: Span;
 }
 
 export type Collider = CircleCollider | BoxCollider;
@@ -86,9 +97,10 @@ export class CollisionWorld {
 
   /**
    * Push a moving circle (radius r) at (pos.x,pos.z) out of all obstacles and keep it in bounds.
-   * Mutates and returns `pos`. Returns true in `hit` if anything was touched.
+   * Mutates and returns `pos`. Returns true in `hit` if anything was touched. `feet` is the world
+   * height it stands at; it matters only by the bridge.
    */
-  resolve(pos: { x: number; z: number }, r: number): boolean {
+  resolve(pos: { x: number; z: number }, r: number, feet?: number): boolean {
     let hit = false;
     const seen = this.seen;
     seen.clear();
@@ -101,6 +113,11 @@ export class CollisionWorld {
         for (const c of arr) {
           if (seen.has(c)) continue;
           seen.add(c);
+          if (c.span) {
+            const { from, to } = c.span;
+            if (to !== undefined && !(feet! <= to)) continue;
+            if (from !== undefined && feet! < from) continue;
+          }
           if (c.kind === "circle") {
             const dx = pos.x - c.x;
             const dz = pos.z - c.z;

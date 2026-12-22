@@ -100,7 +100,7 @@ export function createMist(ctx: GameContext) {
         float a = side * clear_ * near_ * under;
         if (a < 0.004) discard;
         // it goes with the water, the upper sheets a little ahead, and turns over as it goes
-        vec2 q = vec2(vFlow.x - uT * (0.22 + 0.1 * vSheet.x), vFlow.y);
+        vec2 q = vec2(vFlow.x - uT * (0.42 + 0.16 * vSheet.x), vFlow.y);
         float n0 = texture2D(uNoise, q * vec2(0.011, 0.019) + vSheet.x * 0.021).r;
         float n1 = texture2D(uNoise, q * vec2(0.034, 0.052) + vec2(uT * 0.0016, vSheet.x * 0.06)).g;
         float n2 = texture2D(uNoise, q * vec2(0.09, 0.13) - vec2(uT * 0.004, vSheet.x * 0.17)).b;
@@ -109,7 +109,7 @@ export function createMist(ctx: GameContext) {
         float lift = vSheet.x / ${SHEETS[SHEETS.length - 1].toFixed(2)};
         float dens = smoothstep(0.3 + 0.26 * lift, 0.62 + 0.22 * lift, n) * (1.0 - 0.55 * lift);
         float path = min(vSheet.y / max(abs(v.y), 0.02), 4.5);
-        a *= 1.0 - exp(-path * dens * 0.3 * uAmount);
+        a *= 1.0 - exp(-path * dens * 0.17 * uAmount);
         a *= exp(-max(dist - 35.0, 0.0) * 0.011);
         float toLight = max(dot(v, uLightDir), 0.0);
         vec3 col = uColor * (0.85 + 0.3 * n1) + uGlow * (0.35 + 1.5 * pow(toLight, 5.0));

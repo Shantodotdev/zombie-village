@@ -8,6 +8,7 @@ import type { Ragdoll } from "../physics/ragdoll";
 import type { Prey } from "../zombies/prey";
 import type { Zombie } from "../zombies/zombie";
 import { sfx } from "../player/audio";
+import { footing } from "../world/ground/afloat";
 import { impact } from "../world/impact";
 import type { Cut } from "../zombies/anatomy";
 import { stillMaterial } from "../zombies/flesh";
@@ -24,6 +25,8 @@ export const LIFE = {
   followGap: 2.6,
   followSpeed: 4.4,
   radius: 0.3,
+  /** How far below the surface the feet hang in deep water (m). */
+  sink: 1.2,
   /** Seconds to step through a door. */
   doorway: 1.1,
   /** Pause between two cries (s). */
@@ -744,8 +747,8 @@ export class Villager implements Prey {
     const p = this.position;
     p.x += this.vx * dt;
     p.z += this.vz * dt;
-    this.w.ctx.collision.resolve(p, LIFE.radius);
-    p.y = this.w.ctx.terrain.heightAt(p.x, p.z);
+    this.w.ctx.collision.resolve(p, LIFE.radius, p.y);
+    p.y = footing(this.w.ctx.terrain, p.x, p.z, p.y, LIFE.sink);
     this.play("crawl", 2.2, 0.22);
     return true;
   }
@@ -919,14 +922,14 @@ export class Villager implements Prey {
     const P = ctx.player.position;
     room(P.x, P.z, 1, 1.4);
     const l2 = Math.hypot(dx, dz) || 1;
-    if (ctx.terrain.waterAt(p.x, p.z) !== null) speed *= 0.6;
+    if (ctx.terrain.waterAt(p.x, p.z, p.y) !== null) speed *= 0.6;
     const k = Math.min(1, dt * 6);
     this.vx += ((dx / l2) * speed - this.vx) * k;
     this.vz += ((dz / l2) * speed - this.vz) * k;
     p.x += this.vx * dt;
     p.z += this.vz * dt;
-    ctx.collision.resolve(p, LIFE.radius);
-    p.y = ctx.terrain.heightAt(p.x, p.z);
+    ctx.collision.resolve(p, LIFE.radius, p.y);
+    p.y = footing(ctx.terrain, p.x, p.z, p.y, LIFE.sink);
     const sp = Math.hypot(this.vx, this.vz);
     if (sp > 0.2)
       this.yaw = turn(this.yaw, Math.atan2(this.vx, this.vz), dt * 6);
@@ -1289,7 +1292,7 @@ export class Villager implements Prey {
     if (!doll || doll.asleep) return;
     const ter = this.w.ctx.terrain;
     doll.position(_v);
-    this.position.set(_v.x, ter.heightAt(_v.x, _v.z), _v.z);
+    this.position.set(_v.x, ter.heightAt(_v.x, _v.z, _v.y), _v.z);
     this.root.updateMatrixWorld(true);
     doll.apply();
   }

@@ -67,9 +67,9 @@ export interface RiverSpot {
   mid: RiverSample;
 }
 
-const REACH = 30;
+const REACH = 38;
 
-/** Where (x, z) lies relative to the river, or null when it is more than about 30 m away. */
+/** Where (x, z) lies relative to the river, or null when it is more than about 38 m away. */
 export function riverAt(x: number, z: number): RiverSpot | null {
   const L = RIVER_LINE;
   let lo = 0;

@@ -175,7 +175,7 @@ export function createDrift(ctx: GameContext) {
         const slack = b.lane * b.lane;
         const eddy =
           Math.sin(time * 0.31 + b.seed) + Math.sin(time * 0.17 + b.seed * 1.7);
-        let v = 0.62 * (1 - 0.84 * slack) + 0.05 * eddy;
+        let v = 2.3 * (1 - 0.9 * slack) + 0.09 * eddy;
         let spin = 0.12 + 0.55 * slack;
         const half = RIVER_LINE[b.i].half;
         for (let j = 0; j < n; j++) {
@@ -187,7 +187,7 @@ export function createDrift(ctx: GameContext) {
           if (Math.abs(o) > wide) continue;
           if (da < k.r * 0.6) {
             // parted by the stone
-            b.lane += ((o < 0 ? -1 : 1) * dt * 0.55) / half;
+            b.lane += ((o < 0 ? -1 : 1) * dt * 2) / half;
           } else {
             // held in the still water behind it, turning
             v *= 0.12 + (0.5 * Math.max(0, da - k.r)) / 1.6;
@@ -196,7 +196,7 @@ export function createDrift(ctx: GameContext) {
         }
         b.along += dt * v;
         b.lane +=
-          dt * 0.022 * Math.sin(time * 0.23 + b.seed * 2.3 + b.along * 0.2);
+          dt * 0.03 * Math.sin(time * 0.23 + b.seed * 2.3 + b.along * 0.2);
         if (b.lane > 0.93) b.lane = 0.93;
         else if (b.lane < -0.93) b.lane = -0.93;
         b.yaw += dt * spin * Math.sin(b.seed + time * 0.11);

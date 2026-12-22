@@ -11,7 +11,7 @@ export const WHEEL = {
   /** How deep the paddles reach into the river. */
   dip: 0.45,
   /** rad/s; the bottom moves downstream (local +x). */
-  speed: 0.34,
+  speed: 0.6,
 };
 
 const WET = [0x4a3d30, 0x41362b, 0x53463a, 0x3a3027];
