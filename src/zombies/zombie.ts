@@ -1310,7 +1310,7 @@ export class Zombie implements Damageable {
     }
     const thud = doll.thud();
     if (thud > 0)
-      sfx.impact("ground", Math.min(1, thud / 4) / (1 + this.distToCam * 0.09));
+      sfx.bodyFall(Math.min(1, thud / 4) / (1 + this.distToCam * 0.09), p);
     doll.position(_v);
     p.set(_v.x, ter.heightAt(_v.x, _v.z), _v.z);
     this.root.updateMatrixWorld(true);
@@ -1333,6 +1333,10 @@ export class Zombie implements Damageable {
     _sph.center.set(p.x, p.y + 0.9, p.z);
     _sph.radius = 1.6;
     return fr.intersectsSphere(_sph);
+  }
+
+  get chasing(): boolean {
+    return this.state === S.Chase || this.state === S.Attack;
   }
 
   get corpseAge(): number {

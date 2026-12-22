@@ -179,7 +179,7 @@ export class Villager implements Prey {
   private cry(loud: number): void {
     if (this.w.now < this.cryAt) return;
     this.cryAt = this.w.now + LIFE.cry * (0.7 + Math.random() * 0.6);
-    sfx.cry(loud / (1 + this.distToCam * 0.05), this.who.voice);
+    sfx.cry(loud / (1 + this.distToCam * 0.05), this.who.voice, this.position);
   }
 
   private die(from: THREE.Vector3): void {
@@ -616,10 +616,26 @@ export class Villager implements Prey {
       if (near && calm) this.lookAtPlayer(dt, 6);
       else this.yaw = turn(this.yaw, s.yaw, dt * 3);
       this.play(s.act);
+      this.toolSound(s.act);
     }
     if (this.t > this.stay && !(this.strays && s === this.who.far))
       this.goTo(this.pick());
   }
+
+  /** The axe bites once per swing, the hoe once per stroke. */
+  private toolSound(act: Act): void {
+    if ((act !== "chop" && act !== "hoe") || !this.action) return;
+    const k = this.action.time / this.action.getClip().duration;
+    const hit = act === "chop" ? 0.55 : 0.5;
+    if (this.beat < hit && k >= hit && this.distToCam < 45)
+      sfx.impact(
+        act === "chop" ? "wood" : "ground",
+        (act === "chop" ? 0.8 : 0.4) / (1 + this.distToCam * 0.08),
+        this.position,
+      );
+    this.beat = k;
+  }
+  private beat = 0;
 
   private lookAtPlayer(dt: number, r: number): void {
     const P = this.w.ctx.player.position;

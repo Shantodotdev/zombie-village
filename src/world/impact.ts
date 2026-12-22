@@ -98,7 +98,7 @@ export const impact = {
   splash(at: THREE.Vector3, strength: number, volume: number) {
     live?.ring(at.x, at.z, strength);
     live?.burst("water", at, UP, Math.round(8 + 18 * Math.min(1.5, strength)));
-    sfx.splash(volume);
+    sfx.splash(volume, at);
   },
 };
 

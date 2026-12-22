@@ -448,7 +448,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
       kind === "ground" ? UPV : v1.copy(dir).negate(),
       Math.round(4 + 9 * f),
     );
-    sfx.impact(kind, volumeAt(point));
+    sfx.impact(kind, volumeAt(point), point);
   }
 
   /** The shaft quivers for a moment after it sticks. */
@@ -494,7 +494,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     a.flying = false;
     a.pickable = true;
     a.vel.set(0, 0, 0);
-    sfx.impact(hard ? "stone" : "wood", volumeAt(point));
+    sfx.impact(hard ? "stone" : "wood", volumeAt(point), point);
     impact.burst(hard ? "sparks" : "chips", point, normal, hard ? 9 : 5);
     if (hard) impact.burst("dust", point, normal, 3);
     return true;
@@ -787,7 +787,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
         d.ignite?.();
       }
       d.takeHit(dmg, hit.point.clone(), dirCopy, !!hit.head);
-      sfx.impact("flesh", volumeAt(hit.point));
+      sfx.impact("flesh", volumeAt(hit.point), hit.point);
       return;
     }
     const n = hit.normal;
@@ -1301,7 +1301,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
           ph.point,
           true,
         );
-        sfx.impact("wood", 0.7);
+        sfx.knock(0.9);
         kick = 0.5;
       }
       return;

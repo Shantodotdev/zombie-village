@@ -402,7 +402,7 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
       if (knock > 0.9 && p.quiet <= 0) {
         p.quiet = 0.12;
         const d = Math.hypot(t.x - eye.x, t.y - eye.y, t.z - eye.z);
-        sfx.impact("wood", (Math.min(1, knock / 5) * 0.8) / (1 + d * 0.12));
+        sfx.knock((Math.min(1, knock / 5) * 0.8) / (1 + d * 0.12), t);
       }
     }
     for (const d of dolls) d.settle(dt);

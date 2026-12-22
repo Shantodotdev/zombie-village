@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { GameContext, System } from "../../core/types";
+import { noise } from "../../player/audio";
 import { SQUARE } from "../layout";
 import { flameGeometry, flameMaterial } from "../flames";
 import { MeshBuilder, toMesh, type Mats } from "./util";
@@ -125,6 +126,15 @@ export function createBonfire(ctx: GameContext, mats: Mats): System {
       // stays in the scene at zero: changing the number of lights recompiles every shader
       light.intensity = on ? FIRE.light * heat * flick : 0;
       if (!on) return;
+      // crackle: short dry pops, thicker when it flares
+      const d = ctx.camera.position.distanceTo(group.position);
+      if (d < 22 && Math.random() < dt * 9 * heat)
+        noise({
+          freq: 1400 + Math.random() * 3600,
+          q: 1.5 + Math.random() * 3,
+          dur: 0.012 + Math.random() * 0.03,
+          gain: ((0.05 + Math.random() ** 3 * 0.22) * heat) / (1 + d * 0.35),
+        });
       light.position.x = Math.sin(time * 6.1) * 0.05;
       light.position.z = Math.cos(time * 7.3) * 0.05;
       mat.uniforms.uTime!.value = time;

@@ -398,6 +398,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       const p = z.root.position;
       const d = Math.hypot(p.x - cx, p.z - cz);
       z.distToCam = d;
+      if (z.chasing) audio.sense(d);
       let interval = 1;
       for (const [lim, iv] of TUNE.lod) {
         if (d < lim) {

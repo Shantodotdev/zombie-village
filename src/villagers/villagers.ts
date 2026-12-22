@@ -270,7 +270,7 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
   function ring(): void {
     rung = true;
     outAt.length = 0;
-    sfx.bell(0.9);
+    sfx.bell(0.9, 5, { x: 0, y: 6, z: 0 });
     for (const v of people) {
       if (!v.exposed) continue;
       if (v.strays) v.stop();

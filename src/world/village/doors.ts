@@ -87,7 +87,7 @@ export class HouseDoor {
     if (!on && this.want === 0) return;
     this.want = on ? DOOR.swing : 0;
     const d = this.ctx.camera.position.distanceTo(this.spec.sill);
-    if (d < 40) sfx.impact("wood", 0.25 / (1 + d * 0.1));
+    if (d < 40) sfx.doorMove(on, 0.25 / (1 + d * 0.1), this.spec.sill);
   }
 
   /** A blow from outside. Returns true if this one broke it down. */
@@ -97,7 +97,7 @@ export class HouseDoor {
     this.shake = 1;
     const at = this.spec.sill;
     const d = this.ctx.camera.position.distanceTo(at);
-    sfx.doorHit(1 / (1 + d * 0.045), this.damage);
+    sfx.doorHit(1 / (1 + d * 0.045), this.damage, at);
     _v.copy(at).addScaledVector(this.out, 0.1);
     _v.y += 0.9 + Math.random() * 0.6;
     impact.burst("chips", _v, this.out, 3 + Math.round(this.damage * 5));
@@ -115,7 +115,7 @@ export class HouseDoor {
     this.health = Math.min(DOOR.health, this.health + amount);
     this.shake = 0.5;
     const d = this.ctx.camera.position.distanceTo(this.spec.sill);
-    sfx.doorHit(0.55 / (1 + d * 0.05), 0);
+    sfx.doorHit(0.55 / (1 + d * 0.05), 0, this.spec.sill);
   }
 
   repair(): void {
@@ -131,7 +131,7 @@ export class HouseDoor {
     this.spec.mesh.visible = false;
     const { sill, width, height } = this.spec;
     const d = this.ctx.camera.position.distanceTo(sill);
-    sfx.doorBreak(1 / (1 + d * 0.03));
+    sfx.doorBreak(1 / (1 + d * 0.03), sill);
     const phys = this.ctx.physics;
     if (!phys) return;
     const R = phys.rapier;

@@ -387,6 +387,8 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
         player.health + PLAYER.regen * dt,
       );
 
+    sfx.vitals(player.health / player.maxHealth);
+
     // ---- breathing (low stamina / low health)
     const lowS = stamina < 28 || exhausted;
     const lowH = player.health < 30;
