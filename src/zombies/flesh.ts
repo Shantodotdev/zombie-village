@@ -157,7 +157,8 @@ export function stillMaterial(m: THREE.Material): THREE.Material {
   let t = twins.get(m);
   if (!t) {
     twins.set(m, (t = m.clone()));
-    if (m.name === "flesh") {
+    // three does not copy these two
+    if (Object.hasOwn(m, "onBeforeCompile")) {
       t.onBeforeCompile = m.onBeforeCompile;
       t.customProgramCacheKey = m.customProgramCacheKey;
     }
@@ -166,8 +167,18 @@ export function stillMaterial(m: THREE.Material): THREE.Material {
 }
 
 export interface Burn {
+  /** 0..1: turned to ash and gone. */
   value: number;
+  /** 0..1: blackened. */
+  char: { value: number };
+  /** 0..1: how much of it still glows. */
+  glow: { value: number };
 }
+export const newBurn = (): Burn => ({
+  value: 0,
+  char: { value: 0 },
+  glow: { value: 0 },
+});
 
 /** A copy that chars, glows at the edges and is eaten away as `burn` goes from 0 to 1. */
 export function burningMaterial(
@@ -181,6 +192,8 @@ export function burningMaterial(
   b.onBeforeCompile = (sh) => {
     if (isFlesh) noSkyShine(sh);
     sh.uniforms.uBurn = burn;
+    sh.uniforms.uChar = burn.char;
+    sh.uniforms.uGlow = burn.glow;
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vAsh;")
       .replace(
@@ -193,16 +206,26 @@ export function burningMaterial(
         `#include <common>
 varying vec3 vAsh;
 uniform float uBurn;
+uniform float uChar;
+uniform float uGlow;
 float ah(vec3 p){ p = fract(p*0.3183099+vec3(.1,.2,.3)); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
 float an(vec3 x){ vec3 i=floor(x); vec3 f=fract(x); f=f*f*(3.0-2.0*f);
   return mix(mix(mix(ah(i),ah(i+vec3(1,0,0)),f.x),mix(ah(i+vec3(0,1,0)),ah(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(ah(i+vec3(0,0,1)),ah(i+vec3(1,0,1)),f.x),mix(ah(i+vec3(0,1,1)),ah(i+vec3(1,1,1)),f.x),f.y),f.z); }
-float ashEdge = 0.0;`,
+float ashEdge = 0.0;
+float coalGlow = 0.0;`,
       )
       .replace(
         "#include <map_fragment>",
         `#include <map_fragment>
 {
+  // black spreads in patches; where it has just been, and in the cracks, it glows
+  float w = an(vAsh*5.0)*0.65 + an(vAsh*17.0)*0.35;
+  float c = smoothstep(w*0.85, w*0.85 + 0.2, uChar*1.12);
+  float grain = an(vAsh*60.0);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.017,0.014,0.013)*(0.4 + 1.3*grain), c*0.97);
+  float crack = smoothstep(0.055, 0.0, abs(an(vAsh*31.0 + 3.0*an(vAsh*9.0)) - 0.5));
+  coalGlow = (crack*c*smoothstep(0.45, 0.8, an(vAsh*8.0 + 5.0)) + 0.5*c*(1.0 - c)) * uGlow;
   float n = an(vAsh*7.0)*0.6 + an(vAsh*23.0)*0.3 + an(vAsh*61.0)*0.1;
   float eaten = uBurn*1.5 - 0.55;
   if (n < eaten) discard;
@@ -212,7 +235,7 @@ float ashEdge = 0.0;`,
       )
       .replace(
         "#include <emissivemap_fragment>",
-        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(5.0,1.3,0.18) * ashEdge;",
+        "#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(5.0,1.3,0.18) * ashEdge + vec3(0.55,0.085,0.006) * coalGlow;",
       );
   };
   b.customProgramCacheKey = () => (isFlesh ? "ash-flesh" : "ash");

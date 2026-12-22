@@ -98,9 +98,8 @@ export const MENU_HTML = `
       <span>${key("Shift")}</span><span>Run, loud and tiring</span>
       <span>${key("C")}</span><span>Crouch, quieter</span>
       <span>${key("Space")}</span><span>Jump</span>
-      <span>${mouse("l")}</span><span>Hold to draw the bow, let go to shoot. Knife: slash</span>
-      <span>${mouse("r")}</span><span>Aim closer while drawn. Knife: heavy stab</span>
-      <span>${key("Q")}</span><span>Ease the bow back without shooting</span>
+      <span>${mouse("l")}</span><span>Shoot the drawn arrow. Knife: slash</span>
+      <span>${mouse("r")}</span><span>Hold to draw the bow, let go to lower it. Knife: heavy stab</span>
       <span>${key("1")}${key("2")}</span><span>Bow or knife, or turn the wheel</span>
       <span>${key("E")}</span><span>Pick up arrows<span class="vod-ifolk">, talk, mend a door, light arrows</span></span>
       <span>${key("T")}</span><span>Map. Click on it to mark a place</span>

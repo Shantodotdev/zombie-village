@@ -20,7 +20,8 @@ export type Act =
   | "pick"
   | "bind"
   | "lay"
-  | "light";
+  | "light"
+  | "crawl";
 
 export type Tool =
   "axe" | "hoe" | "bucket" | "basket" | "wreath" | "posy" | "lantern";

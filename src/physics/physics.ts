@@ -102,7 +102,7 @@ export async function createPhysics(ctx: GameContext): Promise<Physics> {
     world.createCollider(
       rapier.ColliderDesc.heightfield(n, n, h, { x: n, y: 1, z: n })
         .setFriction(0.9)
-        .setCollisionGroups(GROUP.world),
+        .setCollisionGroups(GROUP.ground),
     );
   }
   for (const m of movables) if (m.holder) ctx.collision.remove(m.holder);

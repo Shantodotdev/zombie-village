@@ -6,6 +6,7 @@ import type { Assets } from "./assets";
 import type { Physics } from "../physics/physics";
 import type { Doors } from "../world/village/doors";
 import type { NavField } from "../zombies/navfield";
+import type { Gore } from "../zombies/limbs";
 import type { HerdMember } from "../animals/cows";
 import type { Villagers } from "../villagers/villagers";
 
@@ -83,8 +84,8 @@ export interface Damageable {
   /** World y of the top of the head and head radius, used to detect head shots. */
   headPosition(out: THREE.Vector3): THREE.Vector3;
   headRadius: number;
-  /** Set on fire, if it can burn. */
-  ignite?(): void;
+  /** Set on fire, if it can burn; `at` is where it catches. */
+  ignite?(at?: THREE.Vector3): void;
 }
 
 export interface Quality {
@@ -111,6 +112,8 @@ export interface GameContext {
   nav?: NavField;
   /** The cows, for whoever wants to walk up to one. */
   herd?: HerdMember[];
+  /** Blood and remains, set by the zombies module. */
+  gore?: Gore;
   /** The people to protect. */
   villagers?: Villagers;
   quality: Quality;

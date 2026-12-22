@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { GameContext } from "../core/types";
 import { buildRagdollRig, type RagdollRig } from "../physics/ragdoll";
+import { Anatomy } from "../zombies/anatomy";
+import { borrow } from "../zombies/borrow";
 import { irisLook, irisTools } from "./iris";
 import type { Act, Tool } from "./roster";
 
@@ -11,6 +13,8 @@ export interface Body {
   /** Ground speed (m/s) at which the feet of the walk and run clips do not slide. */
   pace: { walk: number; run: number };
   rig: RagdollRig | null;
+  /** How it comes apart; null when the skeleton is not the expected one. */
+  anatomy: Anatomy | null;
 }
 
 /** Stand-ins when a clip is missing. */
@@ -30,6 +34,7 @@ const FALLBACK: Partial<Record<Act, Act>> = {
   bind: "sit",
   lay: "cower",
   light: "wave",
+  crawl: "cower",
 };
 
 /** Measured per person: ground speed of the walk and run clips, and how a tool sits in hand_r. */
@@ -146,7 +151,11 @@ export async function loadBody(ctx: GameContext, id: string): Promise<Body> {
           ? hair
           : skin;
   });
-  return finish(source, gl.animations, FIT[id]);
+  const body = finish(source, gl.animations, FIT[id]);
+  // the way the legless come on over the ground is also how one gets up from a fall
+  const crawl = await borrow(ctx, "zombies/human/human_farmer.glb", "crawl");
+  if (crawl) body.clips.set("crawl", crawl(gl.scene));
+  return body;
 }
 
 /** Any other humanoid with the same skeleton, while the real people are missing. */
@@ -178,7 +187,9 @@ function finish(
   for (const c of anims) clips.set(c.name as Act, c);
   for (const [k, v] of Object.entries(FALLBACK) as [Act, Act][])
     if (!clips.has(k) && clips.has(v)) clips.set(k, clips.get(v)!);
-  return { source, clips, pace, rig: buildRagdollRig(source) };
+  const rig = buildRagdollRig(source);
+  const anatomy = rig && new Anatomy(source);
+  return { source, clips, pace, rig, anatomy: anatomy?.ok ? anatomy : null };
 }
 
 export async function loadTools(

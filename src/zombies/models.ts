@@ -6,6 +6,8 @@ import { grimeMaterial, TINTS } from "./materials";
 import { TUNE } from "./tuning";
 import { buildRagdollRig, type RagdollRig } from "../physics/ragdoll";
 import { Anatomy } from "./anatomy";
+import { borrow } from "./borrow";
+import { weirdClips, type WeirdClip } from "./weird";
 
 export type ClipKey =
   | "idle"
@@ -20,7 +22,9 @@ export type ClipKey =
   | "hit"
   | "death1"
   | "death2"
-  | "crawlDeath";
+  | "crawlDeath"
+  | "feed"
+  | WeirdClip;
 
 /** Hit proxy: capsule between two bones (stored relative to the first bone). */
 export interface ProxySeg {
@@ -360,6 +364,8 @@ function retime(
 }
 
 async function loadHumans(ctx: GameContext): Promise<ModelSet> {
+  // on one knee, both hands at the ground: Owalis picking flowers, or a zombie that eats
+  const feed = await borrow(ctx, "villagers/iris.glb", "pick");
   const templates = await Promise.all(
     HUMANS.map(async (name): Promise<Template | null> => {
       try {
@@ -385,6 +391,8 @@ async function loadHumans(ctx: GameContext): Promise<ModelSet> {
           if (clips[k]) clips[k] = retime(clips[k], HUMAN_SPEED[k], ref[k]);
         clips.crawlRun = clips.crawl;
         clips.attackRun = clips.attack1;
+        Object.assign(clips, weirdClips(gl.scene));
+        clips.feed = feed?.(gl.scene);
         // same textures, different complexion and dye per variant
         const skinTint = [0xffffff, 0xe6ecd8, 0xd8dce6, 0xf2e2cc];
         const clothTint = [0xffffff, 0xc6ccb2, 0xb8c0cc, 0xdcc8a2];

@@ -12,4 +12,12 @@ export interface Prey {
   /** Paths leading there, or null to walk straight at it. */
   readonly field: Int32Array | null;
   hurt(amount: number, from: THREE.Vector3): void;
+  /** Seized: it cannot get away any more, and those who hold it keep at it. */
+  readonly held?: boolean;
+  /** Dead, and worth staying for. */
+  readonly carcass?: boolean;
+  /** One who feeds on it at `from` takes another mouthful. */
+  gnaw?(from: THREE.Vector3): void;
+  /** Whom to go for instead, seen from there: those who ran out, or the door it shut behind it. */
+  next?(x: number, z: number): Prey | null;
 }

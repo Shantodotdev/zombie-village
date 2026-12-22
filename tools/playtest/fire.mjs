@@ -43,7 +43,7 @@ try {
     window.__z = z;
     window.__look(Math.atan2(P.x - d.x, P.z - d.z), 0.0);
   });
-  await page.mouse.down();
+  await page.mouse.down({ button: "right" });
   await sleep(1050);
   await page.evaluate(() => {
     const g = window.__game,
@@ -52,7 +52,9 @@ try {
     window.__look(Math.atan2(P.x - d.x, P.z - d.z), -0.02);
   });
   await sleep(60);
+  await page.mouse.down();
   await page.mouse.up();
+  await page.mouse.up({ button: "right" });
   await sleep(260);
   await shot(page, "fire_hit");
   await sleep(1100);

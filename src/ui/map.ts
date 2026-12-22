@@ -34,8 +34,6 @@ const RANGE = 45;
 const RANGE_RUN = 58;
 /** The player stands a little below the middle: more is seen of what lies ahead. */
 const LEAD = 0.2;
-/** The dead are only known when they are near (m). */
-const NEAR = 35;
 /** Shortest time between two drawings of the small map: every frame at 60 Hz, or turning stutters. */
 const RATE = 1 / 75;
 const SMALL = { half: 205, ppm: 4 };
@@ -55,7 +53,6 @@ const LEGEND: [Mark, string][] = [
   ["empty", "Empty home"],
   ["raid", "Home under attack"],
   ["lost", "Lost home"],
-  ["dead", "The dead, when near"],
   ["drop", "Nearest water"],
 ];
 
@@ -343,17 +340,6 @@ export function createMap(ctx: GameContext, wrap: HTMLElement) {
     const w = s.width * grow;
     ink.drawImage(s, at.x + dx - w / 2, at.y + dy - w / 2, w, w);
   }
-  const zombie = (d: { alive: boolean; root: { position: Vec } }) => {
-    if (!d.alive || !("prey" in d)) return;
-    const q = d.root.position;
-    const p = ctx.player.position;
-    const dx = q.x - p.x;
-    const dz = q.z - p.z;
-    if (dx * dx + dz * dz > NEAR * NEAR) return;
-    place(q.x, q.z);
-    if (!at.out) stamp("dead");
-  };
-  type Vec = { x: number; z: number };
 
   function layMarks() {
     const beat = 0.5 + 0.5 * Math.sin(now * 9);
@@ -397,7 +383,6 @@ export function createMap(ctx: GameContext, wrap: HTMLElement) {
           if (gift && !at.out) stamp(gift, 1.2 * unit, -0.8 * unit, 0.8);
         } else if (!at.out) stamp(gift ?? "soul");
       }
-    ctx.damageables.forEach(zombie);
     if (goal.on) {
       place(goal.x, goal.z);
       hold();

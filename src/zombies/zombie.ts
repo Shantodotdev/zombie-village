@@ -5,7 +5,6 @@ import type { Body } from "../core/crowd";
 import type { Damageable, GameContext } from "../core/types";
 import { ZOMBIE_KINDS, type ZombieKind } from "../core/config";
 import type { ClipKey, Template } from "./models";
-import type { ZombieFx } from "./fx";
 import type { ZombieAudio } from "./audio";
 import type { NavField } from "./navfield";
 import type { Prey } from "./prey";
@@ -13,11 +12,15 @@ import { TUNE } from "./tuning";
 import { sfx } from "../player/audio";
 import { impact } from "../world/impact";
 import { PLAY_HALF } from "../world/layout";
-import { flames, type Flame } from "../world/flames";
+import { Ablaze } from "./ablaze";
 import type { Ragdoll } from "../physics/ragdoll";
-import { CUTS, petrify, type Cut } from "./anatomy";
-import { fleshMaterial } from "./flesh";
-import { Husk, type Remains, type Shape } from "./remains";
+import { petrify, type Cut } from "./anatomy";
+import { Limbs, type Gore } from "./limbs";
+import { Husk } from "./remains";
+import { veil } from "./veil";
+import { WEIRD_PACE } from "./weird";
+import { deckAt } from "../world/ground/decks";
+import { pathMask } from "../world/ground/ground";
 
 export const S = {
   Wander: 0,
@@ -28,13 +31,13 @@ export const S = {
   Scream: 5,
   Dead: 6,
   Feed: 7,
+  /** On its knees, burning to death. */
+  Burn: 8,
 } as const;
 
 /** Services and per-frame facts shared by all zombies (owned by zombies.ts). */
-export interface Shared {
+export interface Shared extends Gore {
   ctx: GameContext;
-  fx: ZombieFx;
-  remains: Remains;
   audio: ZombieAudio;
   nav: NavField;
   zombies: Zombie[];
@@ -84,6 +87,19 @@ interface FlinchBone {
   base: THREE.Quaternion;
 }
 
+/** The same skin without any blood left in it. */
+const paled = new Map<THREE.Material, THREE.Material>();
+function pale(m: THREE.Material): THREE.Material {
+  let p = paled.get(m);
+  if (!p) {
+    const s = m.clone() as THREE.MeshStandardMaterial;
+    s.color.setRGB(2.0, 2.1, 2.2);
+    paled.set(m, (p = s));
+  }
+  return p;
+}
+
+const NONE: readonly Cut[] = [];
 const LOCOMOTION_FADE = 0.25;
 let NEXT_ID = 1;
 
@@ -95,6 +111,7 @@ function angDiff(a: number, b: number): number {
 }
 
 const _side = { x: 0, z: 0 };
+const _euler = new THREE.Euler();
 
 export class Zombie implements Damageable {
   readonly id = NEXT_ID++;
@@ -141,11 +158,29 @@ export class Zombie implements Damageable {
   private aggro = false;
   private hasScreamed = false;
   private lastSeen = 0;
-  /** Seconds of burning left, and the flames on the body. */
+  /** Seconds the fire goes on hurting it, and all there is to see of that fire. */
   private fireT = 0;
-  private fires: { flame: Flame; bone: THREE.Object3D }[] = [];
+  private blaze: Ablaze;
   /** What it is after; null = the player. */
   prey: Prey | null = null;
+  /** The dead one it eats, how long it goes on, and when it takes the next bite. */
+  private meal: Prey | null = null;
+  /** How it goes on all fours; null for those that walk, or have lost a leg and crawl. */
+  private bent: "spider" | "bridge" | null = null;
+  private hair: THREE.Object3D | null = null;
+  /** Lying in wait between two dashes, and until when. */
+  private lurks = false;
+  private dashT = 0;
+  /** The head snaps from one angle to the next: pitch, turn, tilt. */
+  private tic = new THREE.Vector3();
+  private ticTo = new THREE.Vector3();
+  private ticT = 0;
+  private ticBase: THREE.Quaternion | null = null;
+  /** Metres since the last step, and which foot it was. */
+  private tread = 0;
+  private foot = 1;
+  private mealT = 0;
+  private biteT = 0;
   private lastX = 0;
   private lastZ = 0;
   private lastCheck = 0;
@@ -164,13 +199,9 @@ export class Zombie implements Damageable {
   /** Local transforms to put back before the skeleton is reused. */
   private rest: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion }[] =
     [];
-  /** What it has lost, the raw end that shows, and how to make it whole again. */
-  private lost: Cut[] = [];
-  private wound: THREE.SkinnedMesh | null = null;
-  private whole = new Map<THREE.SkinnedMesh, THREE.BufferGeometry>();
+  /** What it has lost; null if it does not come apart. */
+  private limbs: Limbs | null = null;
   private allHitMeshes: THREE.Object3D[] = [];
-  /** It was on fire when it fell. */
-  private charred = false;
   private flinchBones: FlinchBone[] = [];
   /** Lean (rad) away from a hit about world x / z, as a damped spring. */
   private fx = 0;
@@ -191,7 +222,6 @@ export class Zombie implements Damageable {
   private burnAt = 0;
   burning = false;
   private burnT = 0;
-  private smokeT = 0;
   // lod
   lodInterval = 1;
   accDt = 0;
@@ -242,24 +272,12 @@ export class Zombie implements Damageable {
       this.hitMeshes.push(p);
     }
     this.allHitMeshes = this.hitMeshes;
-    for (const m of this.skinned) this.whole.set(m, m.geometry);
-    const like = this.skinned[0];
-    if (tpl.anatomy && like) {
-      const w = new THREE.SkinnedMesh(
-        tpl.anatomy.body(["head"]).wound,
-        fleshMaterial(),
-      );
-      w.name = "wound";
-      w.position.copy(like.position);
-      w.quaternion.copy(like.quaternion);
-      w.scale.copy(like.scale);
-      like.parent!.add(w);
-      w.bind(like.skeleton, like.bindMatrix);
-      w.boundingSphere = like.boundingSphere;
-      w.receiveShadow = true;
-      w.visible = false;
-      this.wound = w;
-    }
+    if (tpl.anatomy && this.skinned.length)
+      this.limbs = new Limbs(sh.ctx, this.model, this.skinned, tpl.anatomy);
+    this.blaze = new Ablaze(this.model, () => [
+      ...this.skinned,
+      ...(this.limbs ? [this.limbs.wound] : []),
+    ]);
     this.root.visible = false;
     this.solid = this.sh.ctx.crowd.add({
       kind: "zombie",
@@ -278,9 +296,21 @@ export class Zombie implements Damageable {
     this.fx = this.fz = this.fvx = this.fvz = 0;
     this.flinching = false;
     this.mend();
-    this.charred = false;
+    this.blaze.reset();
     this.kind = kind;
     this.cfg = ZOMBIE_KINDS[kind];
+    this.bent =
+      kind !== "crawler" || !this.tpl.clips.spider
+        ? null
+        : Math.random() < TUNE.bent.bridge
+          ? "bridge"
+          : "spider";
+    if (this.hair?.parent === this.headBone) this.hair.removeFromParent();
+    this.hair = this.bent && veil(this.bent === "bridge");
+    if (this.hair) this.headBone.add(this.hair);
+    this.lurks = false;
+    this.ticBase = null;
+    this.tic.setScalar(0);
     this.debug = debug;
     this.health = this.cfg.health * (0.9 + Math.random() * 0.2);
     this.alive = true;
@@ -289,6 +319,7 @@ export class Zombie implements Damageable {
     this.stateT = 0;
     this.aggro = false;
     this.prey = null;
+    this.meal = null;
     this.hasScreamed = false;
     this.dawn = false;
     this.burning = false;
@@ -310,7 +341,10 @@ export class Zombie implements Damageable {
     this.variantIdx = Math.floor(Math.random() * 4);
     for (const m of this.meshes) {
       const v = this.tpl.variants.get(m.name);
-      if (v) m.material = v[this.variantIdx % v.length]!;
+      if (!v) continue;
+      m.material = v[this.variantIdx % v.length]!;
+      if (this.bent && m.name.includes("skin"))
+        m.material = pale(v[2 % v.length]!);
     }
     const sc =
       (kind === "crawler" ? 0.95 : kind === "runner" ? 0.97 : 1) *
@@ -320,7 +354,7 @@ export class Zombie implements Damageable {
     this.root.position.set(x, ter.heightAt(x, z), z);
     this.yaw = Math.random() * Math.PI * 2;
     this.root.rotation.set(0, this.yaw, 0);
-    this.sh.pickGoal(this.goal);
+    this.roam();
     {
       const gx = this.goal.x - x;
       const gz = this.goal.z - z;
@@ -341,8 +375,8 @@ export class Zombie implements Damageable {
     this.actions = {};
     this.curAction = null;
     this.setAnim(
-      kind === "crawler" ? "crawl" : "idle",
-      kind === "crawler" ? 0.12 : 1,
+      this.bent ? `${this.bent}Idle` : kind === "crawler" ? "crawl" : "idle",
+      kind === "crawler" && !this.bent ? 0.12 : 1,
       0,
     );
     const ca = this.curAction as THREE.AnimationAction | null;
@@ -362,8 +396,7 @@ export class Zombie implements Damageable {
     this.active = false;
     this.sh.ctx.damageables.delete(this);
     this.root.visible = false;
-    for (const f of this.fires) f.flame.left = 0;
-    this.fires.length = 0;
+    this.blaze.reset();
     this.fireT = 0;
     this.sh.fx.stopLeaks(this.root);
     this.dropDoll();
@@ -376,6 +409,7 @@ export class Zombie implements Damageable {
 
   dispose(): void {
     this.release();
+    this.blaze.dispose();
     this.mixer.uncacheRoot(this.model);
   }
 
@@ -419,6 +453,7 @@ export class Zombie implements Damageable {
     // aggro towards the shooter, whatever it was busy with
     if (!this.burning) {
       this.prey = null;
+      this.meal = null;
       this.makeAggro(false);
     }
     // knockback + flinch
@@ -443,7 +478,8 @@ export class Zombie implements Damageable {
       this.hitCd = 0.5;
       this.state = S.Hit;
       this.stateT = 0;
-      if (this.kind === "crawler") this.setAnim("crawl", 2.4, 0.08);
+      if (this.bent) this.setAnim(`${this.bent}Idle`, 4, 0.06);
+      else if (this.kind === "crawler") this.setAnim("crawl", 2.4, 0.08);
       else this.setAnim("hit", 1.25, 0.08, true);
     }
     return false;
@@ -536,157 +572,117 @@ export class Zombie implements Damageable {
       : null;
   }
 
-  /** Take a part off: it flies, bleeds and lies there; the rest shows a raw end. */
+  /** Take a part off, with the arrows that stick in it; nothing can be hit there any more. */
   private sever(cut: Cut, dir: THREE.Vector3, force: number): void {
-    const { anatomy } = this.tpl;
-    const { ctx, fx, remains } = this.sh;
-    const spec = CUTS[cut];
-    const bone = this.model.getObjectByName(spec.bone);
-    const tip = this.model.getObjectByName(spec.tip);
-    const stump = this.model.getObjectByName(spec.stump);
-    if (!anatomy || !ctx.physics || !this.wound || !bone || !tip || !stump)
-      return;
     this.root.updateMatrixWorld(true);
-    const joint = new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld);
-    const a = joint.clone();
-    const b = new THREE.Vector3();
-    if (cut === "head") {
-      // from the root of the neck to the crown
-      this.headPosition(b);
-      a.lerp(b, 0.25);
-      b.sub(joint).multiplyScalar(1.3).add(joint);
-    } else {
-      b.setFromMatrixPosition(tip.matrixWorld);
-      b.sub(joint).multiplyScalar(1.25).add(joint);
-    }
-    const out = b.clone().sub(joint).normalize();
-    const mid = a.clone().add(b).multiplyScalar(0.5);
-
-    const part = anatomy.part(cut);
-    const shapes: Shape[] = [];
-    for (const m of this.skinned) {
-      const g = part.meshes.get(m.name);
-      if (g)
-        shapes.push({
-          geometry: petrify(g, m, mid),
-          material: m.material as THREE.Material,
-        });
-    }
-    shapes.push({
-      geometry: petrify(part.wound, this.wound, mid),
-      material: this.wound.material as THREE.Material,
+    // what comes off gets a coat of its own
+    this.blaze.peel();
+    const off = this.limbs?.tear(cut, this.sh, {
+      dir,
+      force,
+      vx: this.vx,
+      vz: this.vz,
+      head: this.headPosition(new THREE.Vector3()),
+      far: this.distToCam,
     });
-    const husk = new Husk(
-      shapes,
-      mid,
-      [joint.clone().sub(mid)],
-      cut === "head" ? 0.42 : 0.36,
-    );
-    const r = Math.random;
-    const l = Math.hypot(dir.x, dir.z) || 1;
-    const sp = (cut === "head" ? 2.6 + r() * 1.8 : 1.6 + r() * 1.6) * force;
-    _a.set(
-      this.vx * 0.5 + (dir.x / l) * sp + (r() - 0.5) * 1.4,
-      (cut === "head" ? 2.1 + r() * 1.7 : 1 + r() * 1.4) * force,
-      this.vz * 0.5 + (dir.z / l) * sp + (r() - 0.5) * 1.4,
-    );
-    // over and over, the way it was struck
-    _b.set(dir.z / l, (r() - 0.5) * 0.8, -dir.x / l).multiplyScalar(
-      4 + r() * 7,
-    );
-    husk.body = ctx.physics.loosePart(
-      a,
-      b,
-      cut === "head" ? 0.088 : 0.045,
-      spec.mass,
-      _a,
-      _b,
-    );
-    remains.add(husk);
-
-    this.lost.push(cut);
-    const shell = anatomy.body(this.lost);
-    for (const m of this.skinned) {
-      const g = shell.meshes.get(m.name);
-      if (g) m.geometry = g;
-    }
-    this.wound.geometry = shell.wound;
-    this.wound.visible = true;
-    // arrows go along, and nothing can be hit there any more
+    this.blaze.recoat();
+    if (!off) return;
+    if (this.blaze.charred > 0) off.husk.scorch(this.blaze.burn);
     const stuck: THREE.Object3D[] = [];
-    bone.traverse((o) => {
+    off.bone.traverse((o) => {
       if ((o as THREE.Bone).isBone)
         for (const c of o.children)
           if (!(c as THREE.Bone).isBone && !this.allHitMeshes.includes(c))
             stuck.push(c);
     });
     for (const o of stuck) {
-      husk.root.attach(o);
-      o.userData.rests = husk;
+      off.husk.root.attach(o);
+      o.userData.rests = off.husk;
     }
     this.hitMeshes = this.hitMeshes.filter((m) => {
       let o: THREE.Object3D | null = m;
-      while (o && o !== bone) o = o.parent;
+      while (o && o !== off.bone) o = o.parent;
       return !o;
     });
+  }
 
-    fx.stopLeaks(bone);
-    fx.burst(joint, dir, 60, 1.25);
-    fx.burst(joint, out, 40, 0.9);
-    const head = cut === "head";
-    fx.leak(stump, joint, out, head ? 4.5 : 6, head ? 1 : 0.55);
-    fx.leak(husk.root, joint, out.negate(), 3, 0.35);
-    sfx.sever(0.9 / (1 + this.distToCam * 0.07), joint);
+  private get lost(): readonly Cut[] {
+    return this.limbs?.lost ?? NONE;
   }
 
   /** All of a piece again, for the next one that uses this body. */
   private mend(): void {
-    if (!this.lost.length) return;
-    this.lost = [];
     this.hitMeshes = this.allHitMeshes;
-    for (const [m, g] of this.whole) m.geometry = g;
-    if (this.wound) this.wound.visible = false;
+    this.limbs?.mend();
   }
 
   /** A leg is gone: it comes on over the ground. */
   private dropDown(): void {
     this.hitCd = 0.6;
-    if (this.kind === "crawler") return;
+    if (this.kind === "crawler" && !this.bent) return;
+    this.bent = null;
     this.kind = "crawler";
     this.cfg = ZOMBIE_KINDS.crawler;
+    this.prey = this.meal = null;
     this.health = Math.min(this.health, this.cfg.health * 0.7);
     this.state = S.Hit;
     this.stateT = -0.5;
     this.setAnim("crawl", 0.4, 0.5);
   }
 
-  ignite(): void {
+  ignite(at?: THREE.Vector3): void {
     if (this.inWater || !this.active) return;
-    if (this.fireT <= 0) this.kindle(TUNE.fire.time + 2.5);
+    if (this.fireT <= 0 && this.alive) {
+      const p = this.root.position;
+      this.sh.audio.scream(p.x, p.y + 1.2, p.z, this.bent ? "bent" : this.kind);
+      this.sh.lastScream = this.sh.now;
+    }
+    this.blaze.start(at ?? null, TUNE.fire.time);
     this.fireT = TUNE.fire.time;
   }
 
-  /** Flames on chest, back and an arm for `seconds`. */
-  private kindle(seconds: number): void {
-    for (const [name, size] of [
-      ["spine_03", 0.95],
-      ["spine_01", 0.75],
-      ["lowerarm_l", 0.5],
-    ] as const) {
-      const bone = this.model.getObjectByName(name) ?? this.headBone;
-      bone.getWorldPosition(_v);
-      this.fires.push({ flame: flames.light(_v, size, seconds), bone });
-    }
+  /** Bones of the limbs it has lost do not burn. */
+  private missing = (bone: THREE.Object3D): boolean => {
+    const { lost } = this;
+    if (!lost.length) return false;
+    const n = bone.name;
+    if (n === "head") return lost.includes("head");
+    const s = n.slice(-1);
+    if (/^(lowerarm|hand)/.test(n))
+      return (
+        lost.includes(`fore_${s}` as Cut) || lost.includes(`arm_${s}` as Cut)
+      );
+    if (n.startsWith("upperarm")) return lost.includes(`arm_${s}` as Cut);
+    return /^(calf|foot)/.test(n) && lost.includes(`shin_${s}` as Cut);
+  };
+
+  private get madWithFire(): boolean {
+    return (
+      (this.fireT > 0 || this.burning) &&
+      (this.state === S.Chase ||
+        this.state === S.Wander ||
+        this.state === S.Idle)
+    );
+  }
+
+  /** The legs give way; a moment later it is dead. */
+  private sinkDown(): void {
+    if (this.state === S.Burn || this.state === S.Dead) return;
+    this.state = S.Burn;
+    this.stateT = 0;
+    if (this.kind !== "crawler")
+      this.setAnim(this.tpl.clips.feed ? "feed" : "hit", 0.9, 0.55);
   }
 
   private burnOn(dt: number): void {
-    for (let i = this.fires.length - 1; i >= 0; i--) {
-      const f = this.fires[i]!;
-      if (f.flame.left <= 0 || this.inWater) {
-        f.flame.left = 0;
-        this.fires.splice(i, 1);
-      } else f.bone.getWorldPosition(f.flame.at);
-    }
+    this.blaze.update(
+      dt,
+      this.alive ? this.vx : 0,
+      this.alive ? this.vz : 0,
+      this.distToCam,
+      this.missing,
+      this.inWater,
+    );
     if (this.fireT <= 0 || !this.alive) return;
     this.fireT -= dt;
     if (this.inWater) {
@@ -694,11 +690,6 @@ export class Zombie implements Damageable {
       return;
     }
     const p = this.root.position;
-    this.smokeT -= dt;
-    if (this.smokeT <= 0) {
-      this.smokeT = 0.12;
-      this.sh.fx.smoke(p.x, p.y + 1.5, p.z);
-    }
     if (Math.random() < TUNE.fire.spread * dt)
       for (const o of this.sh.zombies)
         if (
@@ -707,13 +698,19 @@ export class Zombie implements Damageable {
           o.fireT <= 0 &&
           o.root.position.distanceTo(p) < TUNE.fire.reach
         ) {
-          o.ignite();
+          o.ignite(this.headPosition(_c));
           break;
         }
+    if (this.state === S.Burn) {
+      this.fireT = Math.max(this.fireT, 0.5);
+      this.blaze.left = Math.max(this.blaze.left, 1);
+      if (this.stateT > TUNE.burnKneel) this.die(false, null, false);
+      return;
+    }
     this.health -= TUNE.fire.damage * dt;
     if (this.health <= 0) {
-      this.charred = true;
-      this.die(false, null, false);
+      this.health = 1;
+      this.sinkDown();
     }
   }
 
@@ -732,6 +729,8 @@ export class Zombie implements Damageable {
     this.stateT = 0;
     this.corpseT = 0;
     this.burning = false;
+    if (this.blaze.left > 0)
+      this.blaze.left = TUNE.burnDown[0]! + Math.random() * TUNE.burnDown[1]!;
     if (dir) {
       const len = Math.hypot(dir.x, dir.z) || 1;
       this.kbx += (dir.x / len) * 1.4;
@@ -780,6 +779,7 @@ export class Zombie implements Damageable {
     const phys = this.sh.ctx.physics;
     if (!phys || !this.tpl.ragdoll || this.distToCam > 70) return false;
     this.unflinch();
+    this.blaze.forget();
     this.root.updateMatrixWorld(true);
     // stopping the mixer resets the bones: keep the pose of this very moment
     const pose: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion }[] =
@@ -823,7 +823,7 @@ export class Zombie implements Damageable {
         z: this.vz * 0.5 + this.kbz * 0.4,
       },
       dir ? { x: dir.x * carry, y: 0, z: dir.z * carry } : { x: 0, y: 0, z: 0 },
-      new Set(this.lost.flatMap((c) => CUTS[c].parts)),
+      this.limbs?.gone,
     );
     if (dir && point && !beheaded) {
       const k = headshot ? 9 : j * 0.25;
@@ -854,6 +854,7 @@ export class Zombie implements Damageable {
     this.dawn = true;
     this.aggro = false;
     this.prey = null;
+    this.meal = null;
     this.burnAt = this.sh.now + delay;
     if (
       this.state === S.Chase ||
@@ -863,7 +864,7 @@ export class Zombie implements Damageable {
       this.state = S.Wander;
       this.stateT = 0;
     }
-    this.sh.pickGoal(this.goal);
+    this.roam();
   }
 
   /* ------------------------------------------------------------ animation */
@@ -915,7 +916,7 @@ export class Zombie implements Damageable {
     if (
       spotted &&
       !this.hasScreamed &&
-      Math.random() < TUNE.screamChance[this.kind]! &&
+      Math.random() < (this.bent ? 0.85 : TUNE.screamChance[this.kind]!) &&
       sh.now - sh.lastScream > 1.6 &&
       (this.state === S.Wander || this.state === S.Idle)
     ) {
@@ -924,7 +925,7 @@ export class Zombie implements Damageable {
       this.state = S.Scream;
       this.stateT = 0;
       this.setAnim("scream", 1, 0.2, true);
-      sh.audio.scream(p.x, p.y + 1.5, p.z, this.kind);
+      sh.audio.scream(p.x, p.y + 1.2, p.z, this.bent ? "bent" : this.kind);
       sh.alertNear(p.x, p.z, TUNE.alertRadius, this);
     } else if (
       this.state === S.Wander ||
@@ -937,10 +938,24 @@ export class Zombie implements Damageable {
     }
   }
 
+  /** Somewhere else to go. Crawlers have no use for homes or villagers: they look for the player. */
+  private roam(): void {
+    this.sh.pickGoal(this.goal);
+    if (this.kind !== "crawler") return;
+    const P = this.sh.ctx.player.position;
+    const x = P.x + (Math.random() - 0.5) * 18;
+    const z = P.z + (Math.random() - 0.5) * 18;
+    if (!this.sh.ctx.collision.isFree(x, z, 0.5)) return;
+    this.goal.x = x;
+    this.goal.z = z;
+  }
+
   /** Go for a villager or a door until it is gone, or the player gets in the way. */
   hunt(prey: Prey): void {
+    if (this.kind === "crawler") return;
     if (!this.alive || this.dawn || this.state === S.Dead) return;
     this.prey = prey;
+    this.meal = null;
     this.place.copy(prey.position);
     if (prey.out) {
       // shoulder to shoulder along the wall, the late ones behind
@@ -951,25 +966,62 @@ export class Zombie implements Damageable {
     }
     this.aggro = true;
     this.lastSeen = this.sh.now;
-    if (this.state === S.Wander || this.state === S.Idle) {
+    if (
+      this.state === S.Wander ||
+      this.state === S.Idle ||
+      this.state === S.Feed
+    ) {
       this.state = S.Chase;
       this.stateT = 0;
     }
   }
 
+  /** Falls upon a dead body and stays there a while. False if there is no room or it is too far. */
+  private feast(prey: Prey): boolean {
+    const p = this.root.position;
+    const f = TUNE.feast;
+    if (p.distanceTo(prey.position) > f.range) return false;
+    let n = 0;
+    for (const o of this.sh.zombies) if (o.alive && o.meal === prey) n++;
+    if (n >= f.most) return false;
+    this.prey = null;
+    this.aggro = false;
+    this.meal = prey;
+    this.mealT = f.time[0]! + Math.random() * (f.time[1]! - f.time[0]!);
+    this.biteT = 0.6 + Math.random();
+    this.state = S.Feed;
+    this.stateT = 0;
+    return true;
+  }
+
+  /** One who runs by throws it aside. */
+  shove(dx: number, dz: number, k: number): void {
+    if (!this.alive || this.kind === "crawler") return;
+    this.kbx += dx * k;
+    this.kbz += dz * k;
+    this.fvx += dz * 5;
+    this.fvz -= dx * 5;
+    if (this.state === S.Dead || this.state === S.Hit) return;
+    this.state = S.Hit;
+    this.stateT = -0.25;
+    this.setAnim("hit", 1.1, 0.1, true);
+  }
+
   /** The prey is gone: look for the next one, else roam. */
   private letGo(): void {
+    if (this.prey?.carcass && this.feast(this.prey)) return;
     this.prey = null;
     this.aggro = false;
     if (this.state === S.Chase) {
       this.state = S.Wander;
       this.stateT = 0;
-      this.sh.pickGoal(this.goal);
+      this.roam();
     }
   }
 
   private get quarry(): THREE.Vector3 {
-    const { prey } = this;
+    const { prey, meal } = this;
+    if (meal) return meal.position;
     if (!prey) return this.sh.ctx.player.position;
     return prey.isDoor ? this.place : prey.position;
   }
@@ -1081,10 +1133,21 @@ export class Zombie implements Damageable {
 
     // ---- perception
     if (this.state === S.Dead) return;
-    if (this.prey && !this.prey.valid) this.letGo();
+    if (this.prey) {
+      const next = this.prey.next?.(p.x, p.z);
+      if (next && next !== this.prey) this.hunt(next);
+      else if (!this.prey.valid) this.letGo();
+    }
+    if (this.meal && (this.mealT <= 0 || !this.meal.carcass)) {
+      this.meal = null;
+      this.state = S.Wander;
+      this.stateT = 0;
+      this.roam();
+    }
     if (!ctx.player.alive) {
       this.aggro = false;
       this.prey = null;
+      this.meal = null;
       if (
         this.state !== S.Attack &&
         this.state !== S.Hit &&
@@ -1092,7 +1155,7 @@ export class Zombie implements Damageable {
       ) {
         this.state = S.Feed;
       }
-    } else if (this.state === S.Feed) {
+    } else if (this.state === S.Feed && !this.meal) {
       this.state = S.Wander;
     }
     if (ctx.player.alive && !this.dawn && !this.burning) {
@@ -1113,10 +1176,18 @@ export class Zombie implements Damageable {
         // busy with someone else: only a player close by, or in plain sight, is better
         if (
           notice &&
-          (d < TUNE.preyDropRange || (spotted && Math.random() < 0.012))
+          (d <
+            (this.prey.isDoor ? TUNE.preyDropRange : TUNE.runawayDropRange) ||
+            (spotted && Math.random() < 0.012))
         ) {
           this.prey = null;
           this.lastSeen = now;
+        }
+      } else if (this.meal) {
+        // nothing else exists for it, until someone stands right behind it
+        if (notice && d < TUNE.closeSenseRange + sh.noiseRadius * 0.25) {
+          this.meal = null;
+          this.makeAggro(true);
         }
       } else if (notice) {
         if (!spotted && d < sight && sh.los(p.x, p.z, P.x, P.z)) spotted = true;
@@ -1138,7 +1209,14 @@ export class Zombie implements Damageable {
       }
     }
 
-    if (!this.aggro && !this.dawn && !this.burning && ctx.player.alive) {
+    if (
+      this.kind !== "crawler" &&
+      !this.aggro &&
+      !this.meal &&
+      !this.dawn &&
+      !this.burning &&
+      ctx.player.alive
+    ) {
       const next = ctx.villagers?.preyNear(p.x, p.z);
       if (next) this.hunt(next);
     }
@@ -1159,7 +1237,7 @@ export class Zombie implements Damageable {
           this.goalBestAt = now;
         } else if (now - this.goalBestAt > 6) {
           // no progress (something big in the way): go somewhere else
-          sh.pickGoal(this.goal);
+          this.roam();
           this.goalBest = Infinity;
           this.goalBestAt = now;
         }
@@ -1172,13 +1250,13 @@ export class Zombie implements Damageable {
       }
       case S.Idle:
         if (this.stateT > this.idleT) {
-          sh.pickGoal(this.goal);
+          this.roam();
           this.state = S.Wander;
           this.stateT = 0;
         }
         break;
       case S.Feed:
-        if (d > 1.1) this.pursue();
+        if (qd > 1.1) this.pursue();
         break;
     }
 
@@ -1202,7 +1280,7 @@ export class Zombie implements Damageable {
           this.sidestepUntil = now + 0.5 + Math.random() * 0.5;
         }
         if (this.stuck > 3 && this.state === S.Wander) {
-          sh.pickGoal(this.goal);
+          this.roam();
           this.stuck = 0;
         }
       } else if (moved > wanted * 0.6) this.stuck = 0;
@@ -1216,9 +1294,11 @@ export class Zombie implements Damageable {
     const c = this.cfg;
     switch (this.state) {
       case S.Chase:
+        if (this.bent) return this.lurks ? 0 : TUNE.bent.dash;
         return c.chaseSpeed;
       case S.Wander:
         if (this.dawn) return c.speed * 0.6;
+        if (this.bent) return TUNE.bent.roam;
         // march in faster while still out in the forest
         {
           const p = this.root.position;
@@ -1239,7 +1319,7 @@ export class Zombie implements Damageable {
     const p = this.root.position;
     this.stateT += dt;
     if (this.hitCd > 0) this.hitCd -= dt;
-    if (this.fires.length || this.fireT > 0) this.burnOn(dt);
+    if (this.blaze.active || this.fireT > 0) this.burnOn(dt);
     if (this.attackCd > 0) this.attackCd -= dt;
 
     if (this.state === S.Dead) {
@@ -1251,17 +1331,13 @@ export class Zombie implements Damageable {
     if (this.dawn && !this.burning && sh.now >= this.burnAt) {
       this.burning = true;
       this.burnT = 0;
-      if (this.distToCam < 60) this.kindle(TUNE.burnDuration + 3);
+      if (this.distToCam < 80)
+        this.blaze.start(null, TUNE.burnDuration + TUNE.burnDown[0]!);
     }
     if (this.burning) {
       this.burnT += dt;
-      this.smokeT -= dt;
-      if (this.smokeT <= 0) {
-        this.smokeT = 0.06;
-        sh.fx.smoke(p.x, p.y + 0.9 + Math.random() * 0.8, p.z);
-      }
+      if (this.burnT > TUNE.burnDuration - TUNE.burnKneel) this.sinkDown();
       if (this.burnT > TUNE.burnDuration) {
-        this.charred = true;
         this.die(false, null, true);
         return;
       }
@@ -1289,7 +1365,13 @@ export class Zombie implements Damageable {
       const chasing = this.state === S.Chase || this.state === S.Attack;
       this.groanT = (chasing ? 2.2 : 6) + Math.random() * (chasing ? 3.5 : 9);
       if (this.distToCam < 70)
-        sh.audio.groan(p.x, p.y + 1.5, p.z, this.kind, chasing);
+        sh.audio.groan(
+          p.x,
+          p.y + (this.bent ? 0.5 : 1.5),
+          p.z,
+          this.bent ? "bent" : this.kind,
+          chasing,
+        );
     }
 
     const P = ctx.player.position;
@@ -1316,6 +1398,10 @@ export class Zombie implements Damageable {
     switch (this.state) {
       case S.Chase: {
         want = this.cfg.chaseSpeed;
+        // someone who runs from it drives it wild
+        if (this.prey && !this.prey.isDoor && this.kind !== "crawler")
+          want = Math.max(want * 1.08, TUNE.frenzy);
+        if (this.bent) want = this.scuttle(dt, d);
         if (this.prey?.isDoor && d > 12) want = Math.min(want, TUNE.raidPace);
         facePlayer = d < 4 && this.direct;
         if (
@@ -1328,12 +1414,26 @@ export class Zombie implements Damageable {
           this.dx = toX / d;
           this.dz = toZ / d;
         }
-        if (d <= (wall ? 0.35 : this.cfg.attackRange * 0.85)) want = 0;
+        if (
+          d <=
+          (wall
+            ? 0.35
+            : this.bent
+              ? TUNE.bent.gap + 0.1
+              : this.cfg.attackRange * 0.85)
+        )
+          want = 0;
+        if (this.prey?.held) {
+          // no letting go: close in and tear at it
+          want = d > 0.75 ? 1.2 : 0;
+          this.attackCd = Math.min(this.attackCd, 0.25);
+        }
         if (
           ctx.player.alive &&
           this.attackCd <= 0 &&
           inPlace &&
-          d <= (wall ? 1.7 : this.cfg.attackRange) &&
+          d <=
+            (wall ? 1.7 : this.bent ? TUNE.bent.leap : this.cfg.attackRange) &&
           (toX * Math.sin(this.yaw) + toZ * Math.cos(this.yaw)) / d > 0.75
         ) {
           this.beginAttack();
@@ -1343,6 +1443,12 @@ export class Zombie implements Damageable {
       case S.Attack: {
         this.attackT += dt;
         facePlayer = this.attackT < this.attackHitAt;
+        // it reaches out for someone who runs without slowing down
+        if (facePlayer && this.prey && !wall && !this.prey.held && d > 0.8) {
+          want = TUNE.frenzy;
+          this.dx = toX / d;
+          this.dz = toZ / d;
+        }
         if (!this.attackDone && this.attackT >= this.attackHitAt) {
           this.attackDone = true;
           this.strike(d, toX, toZ);
@@ -1370,14 +1476,19 @@ export class Zombie implements Damageable {
         want = this.currentSpeed();
         break;
       case S.Feed:
-        want = d > 1.2 ? this.cfg.speed : 0;
+        want = d > (this.meal ? 0.8 : 1.2) ? this.cfg.speed : 0;
         facePlayer = d < 3;
+        if (this.meal) this.eat(dt, d);
         break;
       case S.Idle:
         break;
     }
+    if (this.madWithFire) {
+      want = this.kind === "crawler" ? 1.2 : TUNE.burnRun;
+      // in fits and starts
+      want *= 0.8 + 0.35 * Math.sin(sh.now * 3.1 + this.id * 1.9);
+    }
     if (this.inWater) want *= 0.55;
-    if (this.burning) want *= 0.5;
     want *= this.speedJitter * (1 + TUNE.lateHaste * (ctx.time?.horror ?? 0));
 
     // ---- velocity
@@ -1387,6 +1498,17 @@ export class Zombie implements Damageable {
     if (want > 0.01 || atDoor) {
       _side.x = this.dx;
       _side.z = this.dz;
+      if (this.madWithFire) {
+        // blind: it reels from side to side
+        const t = sh.now + this.id * 2.7;
+        const a =
+          (Math.sin(t * 1.9) * 0.8 + Math.sin(t * 4.3) * 0.45) *
+          (this.state === S.Chase ? 0.6 : 1.3);
+        const c = Math.cos(a);
+        const s = Math.sin(a);
+        _side.x = this.dx * c - this.dz * s;
+        _side.z = this.dx * s + this.dz * c;
+      }
       sh.ctx.crowd.steer(this.solid, _side); // round the cattle
       const wl = Math.max(1, Math.hypot(_side.x, _side.z));
       tvx = (_side.x / wl) * want;
@@ -1407,7 +1529,10 @@ export class Zombie implements Damageable {
         }
       }
     }
-    const acc = Math.min(1, TUNE.accel[this.kind]! * dt);
+    const acc = Math.min(
+      1,
+      (this.bent ? TUNE.bent.accel : TUNE.accel[this.kind]!) * dt,
+    );
     this.vx += (tvx - this.vx) * acc;
     this.vz += (tvz - this.vz) * acc;
     // knockback decays
@@ -1430,7 +1555,11 @@ export class Zombie implements Damageable {
       const pz = p.z - P.z;
       const pd = Math.hypot(px, pz);
       const gap =
-        this.kind === "crawler" ? TUNE.playerGapCrawler : TUNE.playerGap;
+        this.kind !== "crawler"
+          ? TUNE.playerGap
+          : this.bent
+            ? TUNE.bent.gap
+            : TUNE.playerGapCrawler;
       if (pd < gap && pd > 1e-4) {
         const k = ((gap - pd) / pd) * Math.min(1, dt * 12);
         p.x += px * k;
@@ -1454,7 +1583,9 @@ export class Zombie implements Damageable {
     else if (Math.hypot(this.vx, this.vz) > 0.15)
       desiredYaw = Math.atan2(this.vx, this.vz);
     else if (faceX !== 0 || faceZ !== 0) desiredYaw = Math.atan2(faceX, faceZ);
-    const maxTurn = TUNE.turnRate[this.kind]! * dt;
+    const maxTurn =
+      (this.bent ? TUNE.bent.turn : TUNE.turnRate[this.kind]!) * dt;
+    this.footfall(dt);
     this.yaw += Math.max(
       -maxTurn,
       Math.min(maxTurn, angDiff(this.yaw, desiredYaw)),
@@ -1463,9 +1594,107 @@ export class Zombie implements Damageable {
 
     // ---- animation selection
     this.pickAnim(want);
+    this.blaze.calm();
+    this.untic();
     this.unflinch();
     this.mixer.update(dt);
-    this.flinch(dt);
+    if (this.bent) this.twitch(dt);
+    if (this.fireT > 0 || this.burning) {
+      // the trunk doubles up and is flung back
+      if (Math.random() < dt * 5) {
+        const a = Math.random() * 6.28;
+        this.fvx += Math.cos(a) * 6;
+        this.fvz += Math.sin(a) * 6;
+      }
+      this.flinch(dt);
+      this.blaze.thrash(
+        sh.now,
+        this.yaw,
+        this.kind === "crawler"
+          ? 0.35
+          : this.state === S.Burn
+            ? 0.8 * Math.max(0, 1 - this.stateT / TUNE.burnKneel)
+            : 1,
+      );
+    } else this.flinch(dt);
+  }
+
+  /** On all fours: a dash, a dead stop with its eyes on you, the next dash. */
+  private scuttle(dt: number, d: number): number {
+    const b = TUNE.bent;
+    this.dashT -= dt;
+    if (this.dashT <= 0) {
+      this.lurks = !this.lurks && d > 5 && Math.random() < 0.8;
+      const [from, to] = this.lurks ? b.still : b.go;
+      this.dashT = from! + Math.random() * (to! - from!);
+      this.lane = (Math.random() * 2 - 1) * 2.4;
+      const p = this.root.position;
+      if (this.distToCam < 30 && Math.random() < 0.3)
+        this.sh.audio.bones(p, 0.6);
+    }
+    if (d < 5) this.lurks = false;
+    return this.lurks ? 0 : b.dash;
+  }
+
+  /** The head jerks about on a neck that should not allow it. */
+  private twitch(dt: number): void {
+    if (this.distToCam > 45) return;
+    this.ticT -= dt;
+    if (this.ticT <= 0) {
+      const r = Math.random;
+      // one at a time, or a fit of them
+      this.ticT = r() < 0.35 ? 0.04 + r() * 0.06 : 0.25 + r() * 1.3;
+      this.ticTo.set((r() - 0.5) * 0.7, (r() - 0.5) * 1.5, (r() - 0.5) * 2.4);
+      if (r() < 0.4) {
+        this.fvx += (r() - 0.5) * 9;
+        this.fvz += (r() - 0.5) * 9;
+      }
+      if (r() < 0.12) this.sh.audio.bones(this.root.position, 0.45);
+    }
+    this.tic.lerp(this.ticTo, Math.min(1, dt * 26));
+    this.ticBase = (this.ticBase ?? new THREE.Quaternion()).copy(
+      this.headBone.quaternion,
+    );
+    this.headBone.quaternion.multiply(
+      _fq.setFromEuler(_euler.set(this.tic.x, this.tic.y, this.tic.z)),
+    );
+  }
+
+  private untic(): void {
+    if (this.ticBase) this.headBone.quaternion.copy(this.ticBase);
+    this.ticBase = null;
+  }
+
+  /** Every step can be heard, from where it falls. */
+  private footfall(dt: number): void {
+    const sp = Math.hypot(this.vx, this.vz);
+    if (sp < 0.25 || this.distToCam > 38) return;
+    const run = this.kind !== "crawler" && sp > 2.3;
+    const gait = this.bent
+      ? "bent"
+      : this.kind === "crawler"
+        ? "drag"
+        : run
+          ? "run"
+          : "walk";
+    const len = { bent: 0.34, drag: 0.55, run: 1.05, walk: 0.62 }[gait];
+    this.tread += sp * dt;
+    if (this.tread < len) return;
+    this.tread = Math.min(this.tread - len, len * 0.5);
+    this.foot = -this.foot;
+    const p = this.root.position;
+    const x = p.x + Math.cos(this.yaw) * this.foot * 0.13;
+    const z = p.z - Math.sin(this.yaw) * this.foot * 0.13;
+    const ground = this.inWater
+      ? "water"
+      : deckAt(x, z) !== null
+        ? "wood"
+        : pathMask(x, z) > 0.45
+          ? "dirt"
+          : "grass";
+    const E = this.sh.ctx.camera.position;
+    const hidden = this.distToCam > 2.5 && !this.sh.los(p.x, p.z, E.x, E.z);
+    this.sh.audio.step({ x, y: p.y + 0.05, z }, gait, ground, hidden);
   }
 
   /** Lean the spine with the last hit, on top of the animation. */
@@ -1496,6 +1725,23 @@ export class Zombie implements Damageable {
     for (const f of this.flinchBones) f.bone.quaternion.copy(f.base);
   }
 
+  /** Pulls at the body with everything it has. */
+  private eat(dt: number, d: number): void {
+    this.mealT -= dt;
+    if (d > 1.35) return;
+    this.biteT -= dt;
+    if (this.biteT > 0) return;
+    const [a, b] = TUNE.feast.bite;
+    this.biteT = a! + Math.random() * (b! - a!);
+    const p = this.root.position;
+    // back and up with a jerk
+    const k = 3.2 + Math.random() * 2.5;
+    this.fvx -= Math.cos(this.yaw) * k;
+    this.fvz += Math.sin(this.yaw) * k;
+    this.meal!.gnaw?.(p);
+    if (Math.random() < 0.4) this.sh.audio.attack(p.x, p.y + 0.7, p.z);
+  }
+
   private beginAttack(): void {
     const t = TUNE.attack[this.kind]!;
     this.state = S.Attack;
@@ -1512,7 +1758,19 @@ export class Zombie implements Damageable {
       key = "attack2";
     let ts = t.ts;
     let clipDur = this.tpl.clips[key]?.duration ?? 0.8;
-    if (this.kind === "crawler") {
+    if (this.bent) {
+      // it rears up and throws itself forward
+      this.setAnim(`${this.bent}Attack`, 1.15, 0.06, true);
+      this.attackTotal = 0.83;
+      this.attackHitAt = 0.4;
+      this.lunged = true;
+      const Q = this.quarry;
+      const q = this.root.position;
+      const l = Math.hypot(Q.x - q.x, Q.z - q.z) || 1;
+      const k = Math.max(0, l - TUNE.bent.gap) * 6.5;
+      this.kbx += ((Q.x - q.x) / l) * k;
+      this.kbz += ((Q.z - q.z) / l) * k;
+    } else if (this.kind === "crawler") {
       ts = 2.6;
       clipDur = 0.9 / ts;
       this.setAnim("crawl", ts, 0.1);
@@ -1537,7 +1795,11 @@ export class Zombie implements Damageable {
       this.kbx += (toX / d) * 2.4;
       this.kbz += (toZ / d) * 2.4;
     }
-    const range = this.prey?.out ? 2 : this.cfg.attackRange * 1.15 + 0.25;
+    const range = this.prey?.out
+      ? 2
+      : this.bent
+        ? TUNE.bent.gap + 0.5
+        : this.cfg.attackRange * 1.15 + 0.25;
     const dot = (toX * Math.sin(this.yaw) + toZ * Math.cos(this.yaw)) / d;
     if (d <= range && dot > 0.2) {
       if (this.prey) {
@@ -1560,12 +1822,19 @@ export class Zombie implements Damageable {
     switch (this.state) {
       case S.Attack:
       case S.Hit:
+      case S.Burn:
         return; // set when entering
       case S.Scream:
-        if (this.cur !== "scream" && this.kind === "crawler")
+        if (this.bent) this.setAnim(`${this.bent}Idle`, 3, 0.1);
+        else if (this.cur !== "scream" && this.kind === "crawler")
           this.setAnim("crawl", 0.3);
         return;
       default:
+    }
+    if (this.bent) {
+      if (sp < 0.2) this.setAnim(`${this.bent}Idle`, 1, 0.08);
+      else this.setAnim(this.bent, Math.max(0.35, sp / WEIRD_PACE), 0.08);
+      return;
     }
     if (this.kind === "crawler") {
       if (sp < 0.12) this.setAnim("crawl", 0.12, 0.3);
@@ -1578,6 +1847,10 @@ export class Zombie implements Damageable {
       }
       return;
     }
+    if (this.state === S.Feed && this.meal && want <= 0.01) {
+      this.setAnim(this.tpl.clips.feed ? "feed" : "crawl", 1.5, 0.5);
+      return;
+    }
     if (this.state === S.Feed && want <= 0.01) {
       this.setAnim(this.tpl.clips.attack2 ? "attack2" : "idle", 0.7, 0.3);
       return;
@@ -1586,7 +1859,10 @@ export class Zombie implements Damageable {
       this.setAnim("idle", 0.85 + Math.random() * 0.0, 0.3);
       return;
     }
-    if (this.kind === "runner" && sp > 3.0) {
+    if (
+      (this.kind === "runner" && sp > 3.0) ||
+      (this.madWithFire && sp > 1.9)
+    ) {
       this.setAnim("run", sp / ref.run, 0.2);
     } else {
       this.setAnim("walk", Math.max(0.35, sp / ref.walk), 0.25);
@@ -1643,9 +1919,10 @@ export class Zombie implements Damageable {
     const mid = spots[1]!.clone();
     // blood gathers under the neck if there is no head on it
     if (this.lost.includes("head")) spots.unshift(spots.pop()!);
+    this.blaze.peel();
     const shapes = [
       ...this.skinned,
-      ...(this.lost.length ? [this.wound!] : []),
+      ...(this.limbs?.lost.length ? [this.limbs.wound] : []),
     ];
     const husk = new Husk(
       shapes.map((m) => ({
@@ -1668,14 +1945,18 @@ export class Zombie implements Damageable {
       husk.root.attach(o);
       o.userData.rests = husk;
     }
-    if (this.charred) remains.hurry(husk);
+    const { blaze } = this;
+    if (blaze.charred > 0 || blaze.left > 0) {
+      husk.scorch(blaze.burn, blaze.left, blaze.handOver());
+      remains.hurry(husk);
+    }
     this.release();
   }
 
   /** Set shadow casting by camera distance (called by the system). */
   setShadows(on: boolean): void {
     for (const m of this.meshes) if (m.castShadow !== on) m.castShadow = on;
-    if (this.wound) this.wound.castShadow = on;
+    if (this.limbs) this.limbs.wound.castShadow = on;
   }
 
   /** Update bone world matrices so hit proxies / head position are exact. */

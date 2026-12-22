@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { HouseMesh, noise3, V } from "./houseMesh";
+import { buildLeaf, type BoardLook, type Leaf } from "./doorWood";
 import type { Rng } from "./util";
 
 /** Parts shared by all buildings: walls, windows, doors, frames, stonework, ivy. */
@@ -26,6 +27,13 @@ export interface HouseCtx {
   all: HouseMesh[];
   /** Receives the leaf of the front door, so that it can swing and break. */
   leaf?: HouseMesh;
+  door?: DoorBuild;
+}
+
+/** A front door as doors.ts needs it: the leaf in pieces, and the dark that hides the room. */
+export interface DoorBuild {
+  leaf?: Leaf;
+  curtain: HouseMesh;
 }
 
 export const face = (rotY: number, off: number): THREE.Matrix4 =>
@@ -438,6 +446,59 @@ export function windowUnit(
   t.ax = [2, 0, 0];
 }
 
+/** Depth of the room behind a front door (m), and half its width. */
+export const HALL = { depth: 2.5, half: 0.95, height: 2.25 };
+
+/** The dark room behind a front door, and the black curtain that hides it while the door is whole. */
+function hallway(c: HouseCtx, q: Opening, z: number): void {
+  const t = c.B.timber;
+  const { depth, half, height } = HALL;
+  const near = -0.17;
+  const far = near - depth;
+  const lit = new THREE.Color();
+  /** Darker with every step into the house. */
+  const shade = (hex: number) => (_i: number, _j: number, p: THREE.Vector3) =>
+    lit
+      .set(hex)
+      .multiplyScalar(Math.max(0.12, 1 - ((near - p.z) / depth) * 0.95));
+  const wall = (
+    at: (u: number, v: number) => THREE.Vector3,
+    out: THREE.Vector3,
+    hex: number,
+    u: (p: THREE.Vector3) => number,
+    v: (p: THREE.Vector3) => number,
+  ) =>
+    t.surface(5, 3, (i, j) => at(i / 5, j / 3), {
+      out,
+      uv: (_i, _j, p) => [u(p) * 0.85, v(p) * 0.5],
+      color: shade(hex),
+      aux: () => [2, 0.1, 0],
+    });
+  const y0 = q.y + 0.01;
+  const y1 = q.y + height;
+  const zAt = (k: number) => near + (far - near) * k;
+  const xAt = (k: number) => q.x - half + 2 * half * k;
+  const yAt = (k: number) => y0 + (y1 - y0) * k;
+  const X = (p: THREE.Vector3) => p.x;
+  const Y = (p: THREE.Vector3) => p.y;
+  const Z = (p: THREE.Vector3) => p.z;
+  wall((a, b) => V(xAt(b), y0, zAt(a)), V(0, 1, 0), 0x4a3827, X, Z);
+  wall((a, b) => V(xAt(b), y1, zAt(a)), V(0, -1, 0), 0x2a2018, X, Z);
+  for (const s of [0, 1])
+    wall(
+      (a, b) => V(xAt(s), yAt(b), zAt(a)),
+      V(s ? -1 : 1, 0, 0),
+      0x3a2d21,
+      Z,
+      Y,
+    );
+  wall((a, b) => V(xAt(a), yAt(b), far), V(0, 0, 1), 0x3a2d21, X, Y);
+  const k = c.door!.curtain;
+  k.tint(0x0c0906);
+  k.ax = [2, 0, 0];
+  k.bar(q.x, q.y + q.h / 2, z - 0.24, q.w + 0.3, q.h + 0.2, 0.04);
+}
+
 /** Ledged plank door in a deep frame, with strap hinges, ring handle and worn steps. */
 export function doorUnit(
   c: HouseCtx,
@@ -480,12 +541,6 @@ export function doorUnit(
       0.2,
       { rng: r, wob: 0.015, seg: 3, chamfer: 0.022 },
     );
-  if (c.leaf) {
-    // the dark of the house behind an open door
-    t.tint(0x0c0906);
-    t.bar(q.x, q.y + q.h / 2, z - 0.24, q.w + 0.3, q.h + 0.2, 0.04);
-  }
-  const d = c.leaf ?? t;
   // boards
   const iw = q.w - 2 * jamb + 0.01;
   const ih = q.h - 0.13;
@@ -493,30 +548,44 @@ export function doorUnit(
   let x = q.x - iw / 2;
   const cuts = Array.from({ length: nb }, () => rr(r, 0.8, 1.2));
   const sum = cuts.reduce((a, b) => a + b, 0);
+  const boards: BoardLook[] = [];
+  const d = t;
   for (const k of cuts) {
     const bw = (k / sum) * iw;
     d.tint(o.color, 0.22, r);
-    d.ax = [1.5, rr(r, 0.2, 0.6), 0];
-    d.bar(
-      x + bw / 2,
-      q.y + 0.02 + ih / 2,
-      z + 0.02 + (r() - 0.5) * 0.008,
-      bw - 0.007,
-      ih,
-      0.045,
-      {
+    const age = rr(r, 0.2, 0.6);
+    const bz = z + 0.02 + (r() - 0.5) * 0.008;
+    if (c.leaf) {
+      // the same throws of the dice as `bar`, or every house after this one would change
+      r();
+      boards.push({
+        x0: x + 0.0035,
+        x1: x + bw - 0.0035,
+        z: bz,
+        color: d.color.clone(),
+        age,
+        plank: [0.004, 0.152, 0.302, 0.448, 0.565, 0.712, 0.852][
+          Math.floor(r() * 6.999)
+        ],
+        v0: r(),
+        vf: r() < 0.5 ? -1 : 1,
+      });
+    } else {
+      d.ax = [1.5, age, 0];
+      d.bar(x + bw / 2, q.y + 0.02 + ih / 2, bz, bw - 0.007, ih, 0.045, {
         rng: r,
         chamfer: 0.009,
         foot: q.y - 0.12,
-      },
-    );
+      });
+    }
     x += bw;
   }
   // ironwork
-  d.ax = [2, 0, 1];
-  d.tint(IRON);
   const hz = z + 0.05;
-  for (const y of [q.y + 0.38, q.y + ih - 0.32]) {
+  const strap = (d: HouseMesh, upper: number) => {
+    d.ax = [2, 0, 1];
+    d.tint(IRON);
+    const y = upper ? q.y + ih - 0.32 : q.y + 0.38;
     const xL = q.x - iw / 2 - 0.02;
     d.beam(V(xL, y, hz), V(xL + iw * 0.8, y + 0.008, hz), 0.012, 0.055, {
       taper: 0.45,
@@ -529,23 +598,46 @@ export function doorUnit(
         chamfer: 0.005,
         caps: true,
       });
-  }
-  const hx = q.x + iw / 2 - 0.12;
-  const hy = q.y + 0.98;
-  d.bar(hx, hy, hz, 0.07, 0.19, 0.01, { chamfer: 0.003 });
-  const ring: THREE.Vector3[] = [];
-  for (let k = 0; k <= 12; k++) {
-    const a = (k / 12) * Math.PI * 2;
-    ring.push(
-      V(hx + Math.sin(a) * 0.05, hy - 0.03 + Math.cos(a) * 0.05, hz + 0.022),
+  };
+  const handle = (d: HouseMesh) => {
+    d.ax = [2, 0, 1];
+    d.tint(IRON);
+    const hx = q.x + iw / 2 - 0.12;
+    const hy = q.y + 0.98;
+    d.bar(hx, hy, hz, 0.07, 0.19, 0.01, { chamfer: 0.003 });
+    const ring: THREE.Vector3[] = [];
+    for (let k = 0; k <= 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      ring.push(
+        V(hx + Math.sin(a) * 0.05, hy - 0.03 + Math.cos(a) * 0.05, hz + 0.022),
+      );
+    }
+    d.tube(
+      ring,
+      ring.map(() => 0.008),
+      5,
+      false,
     );
+    d.ax = [2, 0, 0];
+  };
+  if (c.leaf && c.door) {
+    c.door.leaf = buildLeaf(c.leaf, {
+      x: q.x,
+      y: q.y + 0.02,
+      z: z + 0.02,
+      width: iw,
+      height: ih,
+      boards,
+      strap,
+      ring: handle,
+      seed: 900 + c.idx * 17,
+    });
+    hallway(c, q, z);
+  } else {
+    strap(d, 0);
+    strap(d, 1);
+    handle(d);
   }
-  d.tube(
-    ring,
-    ring.map(() => 0.008),
-    5,
-    false,
-  );
   d.ax = [2, 0, 0];
   t.ax = [2, 0, 0];
   // threshold and steps

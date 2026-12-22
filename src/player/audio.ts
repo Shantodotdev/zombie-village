@@ -500,6 +500,18 @@ export const sfx = {
     play("knife_hit", { ...o, gain: vol * 0.9, rate: 0.68, delay: 0.03 });
     play("wood_crack", { ...o, gain: vol * 0.45, rate: 1.7, delay: 0.015 });
   },
+  /** Teeth and nails in a dead body. */
+  gnaw(vol: number, at?: Point) {
+    const o = { at, scaled: true };
+    play("hit_flesh", {
+      ...o,
+      gain: vol * 0.6,
+      rate: 0.6 + Math.random() * 0.2,
+    });
+    play("knife_hit", { ...o, gain: vol * 0.4, rate: 0.55, delay: 0.12 });
+    if (Math.random() < 0.3)
+      play("wood_crack", { ...o, gain: vol * 0.25, rate: 1.9, delay: 0.1 });
+  },
   /** A body or a limb hits the ground. */
   bodyFall(vol: number, at?: Point) {
     if (!play("body", { gain: vol, at, scaled: true }))
@@ -524,9 +536,34 @@ export const sfx = {
         delay: 0.02 + Math.random() * 0.04,
       });
   },
+  /** A board of a door splits, or a hinge tears out. */
+  doorCrack(vol: number, at?: Point) {
+    const o = { at, scaled: true };
+    if (!play("wood_crack", { ...o, gain: vol, rate: 0.78 }))
+      synth.doorHit(vol, 1);
+    play("wood_crack", { ...o, gain: vol * 0.7, rate: 1.25, delay: 0.05 });
+    play("door_hit", { ...o, gain: vol * 0.7, rate: 0.7 });
+  },
+  /** What is left of a door comes down on the floor. */
+  doorFall(vol: number, at?: Point) {
+    const o = { at, scaled: true };
+    if (!play("door_hit", { ...o, gain: vol, rate: 0.62, echo: 0.2 }))
+      synth.doorHit(vol, 0);
+    play("knock", { ...o, gain: vol * 0.7, rate: 0.7, delay: 0.09 });
+  },
   doorBreak(vol: number, at?: Point) {
-    if (!play("door_break", { gain: vol, at, scaled: true, echo: 0.3 }))
+    const o = { at, scaled: true };
+    if (!play("door_break", { ...o, gain: vol, echo: 0.3 }))
       synth.doorBreak(vol);
+    // the blow under it, and the splinters after it
+    play("door_hit", { ...o, gain: vol, rate: 0.55 });
+    for (let i = 0; i < 4; i++)
+      play("wood_crack", {
+        ...o,
+        gain: vol * (0.75 - i * 0.13),
+        rate: 0.75 + Math.random() * 0.6,
+        delay: 0.03 + i * 0.07 + Math.random() * 0.05,
+      });
     duck(0.55 * Math.min(1, vol), 1.4);
   },
   /** The village bell: a few slow strokes. */
@@ -577,8 +614,21 @@ export const sfx = {
     )
       synth.knifeHit(heavy);
   },
+  /** An arrow goes into the quiver: the shaft rubs along the leather, knocks on the others. */
   pickup() {
-    synth.pickup();
+    noise({
+      freq: 1500,
+      freqEnd: 3400,
+      q: 0.9,
+      dur: 0.17,
+      gain: 0.3,
+      attack: 0.03,
+    });
+    const rate = 1.75 + Math.random() * 0.25;
+    if (!play("knock", { gain: 0.75, rate, delay: 0.1 })) synth.pickup();
+    play("knock", { gain: 0.45, rate: rate * 1.22, delay: 0.17 });
+    play("knock", { gain: 0.25, rate: rate * 1.1, delay: 0.23 });
+    noise({ type: "lowpass", freq: 420, dur: 0.09, gain: 0.25, delay: 0.1 });
   },
   dry() {
     synth.dry();

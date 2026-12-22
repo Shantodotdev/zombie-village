@@ -1,21 +1,7 @@
 import * as THREE from "three";
 import type { GameContext } from "../core/types";
+import { smoke } from "../world/smoke";
 import { noSkyShine } from "./flesh";
-
-function softSprite(): THREE.Texture {
-  const c = document.createElement("canvas");
-  c.width = c.height = 64;
-  const g = c.getContext("2d")!;
-  const grd = g.createRadialGradient(32, 32, 2, 32, 32, 31);
-  grd.addColorStop(0, "rgba(255,255,255,1)");
-  grd.addColorStop(0.5, "rgba(255,255,255,0.55)");
-  grd.addColorStop(1, "rgba(255,255,255,0)");
-  g.fillStyle = grd;
-  g.fillRect(0, 0, 64, 64);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
 
 /** Splats of blood in a 2 x 2 sheet; the last one is a round pool. White, tinted per use. */
 function splatSheet(): THREE.Texture {
@@ -93,7 +79,7 @@ const _s = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 /**
- * Blood in the air (streaks and mist, one draw call), blood on the ground, smoke of what burns.
+ * Blood in the air (streaks and mist, one draw call), blood on the ground.
  * Pools are fixed size; nothing allocates per frame.
  */
 export class ZombieFx {
@@ -110,17 +96,6 @@ export class ZombieFx {
   private bActive = 0;
   private leaks: Leak[] = [];
 
-  private readonly nS = 140;
-  private sPos: Float32Array;
-  private sVel: Float32Array;
-  private sLife: Float32Array;
-  private sMax: Float32Array;
-  private sCol: Float32Array;
-  private sGeo = new THREE.BufferGeometry();
-  private sPts: THREE.Points;
-  private sHead = 0;
-  private sActive = 0;
-
   private readonly nT = 420;
   private stains: THREE.InstancedMesh;
   private tLife = new Float32Array(this.nT);
@@ -133,7 +108,6 @@ export class ZombieFx {
   private tBusy = 0;
 
   constructor(private ctx: GameContext) {
-    const tex = softSprite();
     // blood: quads drawn out along their flight
     {
       const g = this.bGeo;
@@ -194,36 +168,6 @@ export class ZombieFx {
       ctx.scene.add(this.bMesh);
       for (let i = 0; i < this.nB; i++) this.bPos[i * 3 + 1] = -1000;
     }
-    // smoke
-    this.sPos = new Float32Array(this.nS * 3);
-    this.sVel = new Float32Array(this.nS * 3);
-    this.sLife = new Float32Array(this.nS);
-    this.sMax = new Float32Array(this.nS);
-    this.sCol = new Float32Array(this.nS * 4);
-    this.sGeo.setAttribute(
-      "position",
-      new THREE.BufferAttribute(this.sPos, 3).setUsage(THREE.DynamicDrawUsage),
-    );
-    this.sGeo.setAttribute(
-      "color",
-      new THREE.BufferAttribute(this.sCol, 4).setUsage(THREE.DynamicDrawUsage),
-    );
-    this.sPts = new THREE.Points(
-      this.sGeo,
-      new THREE.PointsMaterial({
-        // soot: the night exposure turns anything lighter into steam
-        color: 0x2c2a2a,
-        size: 0.9,
-        map: tex,
-        vertexColors: true,
-        transparent: true,
-        depthWrite: false,
-        sizeAttenuation: true,
-      }),
-    );
-    this.sPts.frustumCulled = false;
-    this.sPts.visible = false;
-    ctx.scene.add(this.sPts);
     // blood on the ground
     const geo = new THREE.PlaneGeometry(1, 1);
     geo.rotateX(-Math.PI / 2);
@@ -268,7 +212,6 @@ export class ZombieFx {
     this.stains.setMatrixAt(0, _m.makeScale(0, 0, 0));
     this.stains.count = 1;
     ctx.scene.add(this.stains);
-    for (let i = 0; i < this.nS; i++) this.sPos[i * 3 + 1] = -1000;
   }
 
   private drop(
@@ -483,32 +426,16 @@ export class ZombieFx {
     this.tBusy = Math.max(this.tBusy, 1);
   }
 
-  smoke(x: number, y: number, z: number): void {
-    const i = this.sHead;
-    this.sHead = (this.sHead + 1) % this.nS;
-    this.sPos[i * 3] = x + (Math.random() - 0.5) * 0.4;
-    this.sPos[i * 3 + 1] = y;
-    this.sPos[i * 3 + 2] = z + (Math.random() - 0.5) * 0.4;
-    this.sVel[i * 3] = (Math.random() - 0.5) * 0.3 + 0.2;
-    this.sVel[i * 3 + 1] = 0.7 + Math.random() * 0.8;
-    this.sVel[i * 3 + 2] = (Math.random() - 0.5) * 0.3;
-    this.sMax[i] = this.sLife[i] = 1.8 + Math.random() * 1.4;
-    this.sActive = Math.min(this.nS, this.sActive + 1);
-    this.sPts.visible = true;
-  }
-
   clearAll(): void {
     this.bLife.fill(0);
-    this.sLife.fill(0);
     this.tLife.fill(0);
     this.leaks.length = 0;
     for (let i = 0; i < this.nB; i++) this.bPos[i * 3 + 1] = -1000;
-    for (let i = 0; i < this.nS; i++) this.sPos[i * 3 + 1] = -1000;
     this.stains.count = 0;
     this.tHead = 0;
-    this.bActive = this.sActive = 0;
-    this.bMesh.visible = this.sPts.visible = false;
-    this.sGeo.attributes.position!.needsUpdate = true;
+    this.bActive = 0;
+    this.bMesh.visible = false;
+    smoke.clear();
   }
 
   update(dt: number): void {
@@ -558,35 +485,6 @@ export class ZombieFx {
         this.bGeo.attributes[n]!.needsUpdate = true;
       if (!alive) this.bMesh.visible = false;
     }
-    if (this.sActive > 0) {
-      let alive = 0;
-      for (let i = 0; i < this.nS; i++) {
-        let l = this.sLife[i]!;
-        if (l <= 0) continue;
-        l -= dt;
-        this.sLife[i] = l;
-        if (l <= 0) {
-          this.sPos[i * 3 + 1] = -1000;
-          this.sCol[i * 4 + 3] = 0;
-          continue;
-        }
-        alive++;
-        this.sPos[i * 3]! += this.sVel[i * 3]! * dt;
-        this.sPos[i * 3 + 1]! += this.sVel[i * 3 + 1]! * dt;
-        this.sPos[i * 3 + 2]! += this.sVel[i * 3 + 2]! * dt;
-        const k = l / this.sMax[i]!;
-        const g = 0.25 + (1 - k) * 0.2;
-        this.sCol[i * 4] = g;
-        this.sCol[i * 4 + 1] = g;
-        this.sCol[i * 4 + 2] = g * 0.95;
-        this.sCol[i * 4 + 3] =
-          Math.min(1, k * 2.2) * Math.min(1, (1 - k) * 6) * 0.55;
-      }
-      this.sActive = alive;
-      this.sGeo.attributes.position!.needsUpdate = true;
-      this.sGeo.attributes.color!.needsUpdate = true;
-      if (!alive) this.sPts.visible = false;
-    }
     if (this.tBusy > 0) {
       this.tBusy = 0;
       for (let i = 0; i < this.stains.count; i++) {
@@ -608,7 +506,7 @@ export class ZombieFx {
   }
 
   dispose(): void {
-    for (const o of [this.bMesh, this.sPts, this.stains]) {
+    for (const o of [this.bMesh, this.stains]) {
       this.ctx.scene.remove(o);
       o.geometry.dispose();
       (o.material as THREE.Material).dispose();

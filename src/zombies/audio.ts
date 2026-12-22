@@ -151,6 +151,13 @@ export class ZombieAudio {
     if (chasing) alarm(this.away(x, y, z));
     const loudest = chasing ? 0.85 : 0.6;
     const at = { x, y, z };
+    if (kind === "bent") {
+      // clicks from deep in the throat, and now and then a joint that goes back into place
+      play("croak", { at, gain: loudest * 1.15, ref: 4, echo: 0.25 });
+      if (Math.random() < 0.5)
+        play("bones", { at, gain: 0.7, delay: 0.3 + Math.random() * 0.8 });
+      return;
+    }
     if (kind === "runner") {
       const name = chasing || Math.random() < 0.5 ? "z_chase" : "z_groan";
       if (play(name, { at, gain: loudest, rate: 1.08 })) return;
@@ -207,6 +214,11 @@ export class ZombieAudio {
     const d = this.away(x, y, z);
     alarm(d * 0.5);
     if (d < 45) duck(0.5 * (1 - d / 60), 1.6);
+    if (
+      kind === "bent" &&
+      play("shriek", { at: { x, y, z }, gain: 1, ref: 6, echo: 0.3 })
+    )
+      return;
     const rate = kind === "runner" ? 1.12 : kind === "crawler" ? 0.86 : 0.97;
     if (play("z_scream", { at: { x, y, z }, gain: 0.95, rate, ref: 5 })) return;
     const base = kind === "crawler" ? 200 : kind === "runner" ? 330 : 260;
@@ -234,6 +246,54 @@ export class ZombieAudio {
       jitter: 0.06,
       attack: 0.1,
     });
+  }
+
+  /** Joints that go where they should not. */
+  bones(at: THREE.Vector3, gain = 0.8): void {
+    play("bones", { at, gain });
+  }
+
+  /**
+   * A foot, or a hand, comes down there. These are what gives the dead away before they are seen,
+   * so they are placed exactly, carry further than they would, and sound dull from behind a wall.
+   */
+  step(
+    at: { x: number; y: number; z: number },
+    gait: "walk" | "run" | "drag" | "bent",
+    ground: "grass" | "dirt" | "wood" | "water",
+    hidden: boolean,
+  ): void {
+    const r = Math.random;
+    const o = {
+      at,
+      dull: hidden ? 0.8 : 0,
+      crisp: 13,
+      ref: gait === "run" ? 6 : gait === "bent" ? 5 : 4.5,
+    };
+    const loud = (hidden ? 0.6 : 1) * (0.8 + r() * 0.4);
+    const soft = ground === "wood" || ground === "water";
+    const name = soft
+      ? (`step_${ground}` as const)
+      : gait === "run"
+        ? (`run_${ground}` as const)
+        : (`step_${ground}` as const);
+    if (gait === "bent") {
+      play("slap", { ...o, gain: 1.5 * loud });
+      if (ground !== "dirt") play(name, { ...o, gain: 0.7 * loud, rate: 1.25 });
+      return;
+    }
+    if (gait === "drag") {
+      play(name, { ...o, gain: 0.9 * loud, rate: 0.62 });
+      return;
+    }
+    play(name, {
+      ...o,
+      gain: (gait === "run" ? 2.1 : 1.5) * loud,
+      rate: gait === "run" ? 0.96 : 0.84,
+    });
+    // the other foot is dragged after
+    if (gait === "walk" && r() < 0.35)
+      play(name, { ...o, gain: 0.6 * loud, rate: 0.58, delay: 0.2 });
   }
 
   attack(x: number, y: number, z: number): void {

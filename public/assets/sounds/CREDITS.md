@@ -141,3 +141,5 @@ The player's footsteps (`step_grass`, `step_dirt`, `run_grass`, `run_dirt`) are 
 | [426229](https://freesound.org/s/426229/) | zombie breath                                               | derjuli                   | CC0 1.0 | z_death4, z_groan6, z_rasp2, z_rasp3                                   |
 | [428679](https://freesound.org/s/428679/) | Single cricket up close                                     | ClaudeDebussy             | CC0 1.0 | cricket2                                                               |
 | [431746](https://freesound.org/s/431746/) | bird_4.wav                                                  | 0b111                     | CC0 1.0 | bird1, bird2                                                           |
+
+croak1-5, bones1-4, shriek1-3 and slap1-5 are made by `tools/sound/weird.py`: a synthetic throat, and pieces of wood_crack, cry_woman and step_dirt above.

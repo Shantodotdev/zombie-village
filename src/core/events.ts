@@ -17,6 +17,8 @@ export interface GameEvents {
   "night-survived": { nightNumber: number };
   "arrows-changed": { inQuiver: number };
   "weapon-changed": { weapon: "bow" | "knife" };
+  /** Wood that arrows may stick in gives way: `had` tells whether a point was in it. */
+  "solid-gone": { had: (p: THREE.Vector3) => boolean };
   /** Someone hands the player arrows. */
   "arrows-given": { count: number };
   /** A line of news for the player; `bad` is a loss or a danger. */

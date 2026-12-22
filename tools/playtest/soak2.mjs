@@ -118,9 +118,14 @@ try {
         knife = wantKnife;
         await sleep(450);
       }
+      if (!knife) {
+        await page.mouse.down({ button: "right" });
+        await sleep(1100);
+      }
       await page.mouse.down();
-      await sleep(knife ? 120 : 1100);
+      await sleep(knife ? 120 : 40);
       await page.mouse.up();
+      if (!knife) await page.mouse.up({ button: "right" });
       await sleep(knife ? 330 : 520);
     } else await sleep(400);
     if (Date.now() - t0 - last > 45000) {

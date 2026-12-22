@@ -8,6 +8,7 @@ import {
   boardWall,
   chimney,
   doorUnit,
+  type DoorBuild,
   face,
   IRON,
   ivy,
@@ -884,7 +885,7 @@ export async function buildHouses(
   const B = {} as Builders;
   for (const k of KEYS) B[k] = new HouseMesh();
   const all = KEYS.map((k) => B[k]);
-  const leaves: { idx: number; leaf: HouseMesh; toWorld: THREE.Matrix4 }[] = [];
+  const leaves: { idx: number; door: DoorBuild; toWorld: THREE.Matrix4 }[] = [];
   const hayBales: Array<{ x: number; y: number; z: number; rot: number }> = [];
 
   HOUSES.forEach((h, idx) => {
@@ -936,8 +937,14 @@ export async function buildHouses(
     } else {
       const leaf = new HouseMesh();
       leaf.reset(toWorld);
-      buildCottage({ ...hc, all: [...all, leaf], leaf }, h, minG);
-      leaves.push({ idx, leaf, toWorld });
+      const door: DoorBuild = { curtain: new HouseMesh() };
+      door.curtain.reset(toWorld);
+      buildCottage(
+        { ...hc, all: [...all, leaf, door.curtain], leaf, door },
+        h,
+        minG,
+      );
+      leaves.push({ idx, door, toWorld });
     }
     for (const b of all) b.endPart();
     ctx.collision.addBox(h.x, h.z, h.w / 2 + 0.15, h.d / 2 + 0.15, h.rot);
@@ -967,19 +974,23 @@ export async function buildHouses(
   );
 
   // front doors: separate meshes that share the timber
-  for (const { idx, leaf, toWorld } of leaves) {
+  for (const { idx, door, toWorld } of leaves) {
     const h = HOUSES[idx];
-    const mesh = leaf.mesh(hm.timber);
-    if (!mesh) continue;
+    const curtain = door.curtain.mesh(hm.timber);
+    if (!door.leaf || !curtain) continue;
+    const mesh = new THREE.Mesh(door.leaf.geometry, hm.timber);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.name = "house_door";
-    group.add(mesh);
+    curtain.name = "house_dark";
+    group.add(mesh, curtain);
     ctx.solidMeshes.push(mesh);
     const dx = h.w * 0.15;
     const at = (x: number, z: number) => V(x, 0.45, z).applyMatrix4(toWorld);
     doorSpecs.push({
       house: idx,
       mesh,
+      leaf: door.leaf,
+      curtain,
       hinge: at(dx - 0.47, h.d / 2 - 0.12),
       sill: at(dx, h.d / 2),
       out: V(0, 0, 1).transformDirection(toWorld),

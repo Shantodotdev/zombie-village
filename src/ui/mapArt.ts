@@ -512,7 +512,6 @@ export type Mark =
   | "empty"
   | "lost"
   | "raid"
-  | "dead"
   | "arrows"
   | "heal"
   | "flower"
@@ -531,7 +530,6 @@ const SIZE: Record<Mark, number> = {
   empty: 0.78,
   lost: 0.88,
   raid: 1.15,
-  dead: 0.72,
   arrows: 0.86,
   heal: 0.86,
   flower: 0.86,
@@ -613,16 +611,6 @@ const DRAW: Record<Mark, (c: C2) => void> = {
     c.stroke();
   },
   raid: (c) => hut(c, "#ff3a1e", "#4a0a04"),
-  dead(c) {
-    c.fillStyle = "rgba(20,6,3,.55)";
-    c.beginPath();
-    c.arc(0, 0, 0.92, 0, TAU);
-    c.fill();
-    c.beginPath();
-    c.arc(0, 0, 0.6, 0, TAU);
-    c.fillStyle = "#ff2a14";
-    c.fill();
-  },
   arrows(c) {
     seal(c);
     c.lineWidth = 0.15;

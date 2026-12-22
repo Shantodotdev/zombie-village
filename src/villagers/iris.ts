@@ -141,7 +141,8 @@ diffuseColor.a *= 1.0 + 0.25 * max(0.0, 0.5 * log2(max(dot(ddx, ddx), dot(ddy, d
         "#include <normal_fragment_maps>",
         `#include <normal_fragment_maps>
 strandN = nonPerturbedNormal;
-strandT = normalize(tbn[1] - normal * dot(tbn[1], normal));
+// a frame may have no direction at all where the picture is stretched to nothing
+strandT = normalize(tbn[1] - normal * dot(tbn[1], normal) + vec3(1e-5));
 strandJ = (diffuseColor.r - 0.12) * 0.5;`,
       );
     }

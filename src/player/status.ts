@@ -46,7 +46,6 @@ export const weaponStatus = {
   /** Bow draw progress 0..1. */
   drawT: 0,
   drawing: false,
-  zoomed: false,
   /** Interaction hint shown by the HUD ("" = none). */
   hint: "",
 };

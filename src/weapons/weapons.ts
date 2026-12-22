@@ -19,7 +19,7 @@ import {
 } from "./models";
 
 const BASE_FOV = 70;
-const ZOOM_FOV = 55;
+const AIM_FOV = 61;
 /** Standing this close to the fire lights this many arrows. */
 const FIRE_REACH = 2.3;
 const FIRE_ARROWS = 5;
@@ -124,8 +124,6 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     if (e.code === "Digit1") requestSwitch("bow");
     else if (e.code === "Digit2") requestSwitch("knife");
     else if (e.code === "KeyE") pickEdge = true;
-    // eases the string back; the next draw needs a fresh click
-    else if (e.code === "KeyQ") bow.cancel();
   };
   const onContext = (e: Event) => e.preventDefault();
   const onBlur = () => {
@@ -294,7 +292,7 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
     wallTuck += (wallTuckT - wallTuck) * Math.min(1, dt * 10);
 
     if (weapon === "bow") {
-      bow.update(dt, { canAct, draw: lmb, press: lmbEdge, zoom: rmb });
+      bow.update(dt, { canAct, draw: rmb, press: rmbEdge, loose: lmbEdge });
       bow.pose(dt, time, { lowered: switchOffset("bow"), wallTuck });
     } else {
       knife.update(dt, {
@@ -304,17 +302,16 @@ export async function createWeapons(ctx: GameContext): Promise<System> {
       });
       ws.drawT = 0;
       ws.drawing = false;
-      ws.zoomed = false;
       knife.pose(dt, time, { lowered: switchOffset("knife"), wallTuck });
     }
     lmbEdge = rmbEdge = false;
     if (!ctx.playing) ws.hint = "";
 
-    // FOV: zoom while drawn + RMB, tiny kick when sprinting; the eye narrows on
-    // the target as the string comes back
-    const target = ws.zoomed
-      ? ZOOM_FOV
-      : BASE_FOV + (ps.sprinting ? 3 : 0) - 2.5 * ws.drawT * ws.drawT;
+    // the eye narrows on the target as the string comes back; a little wider at a run
+    const target =
+      BASE_FOV +
+      (ps.sprinting ? 3 : 0) -
+      (BASE_FOV - AIM_FOV) * ws.drawT * ws.drawT;
     fov += (target - fov) * Math.min(1, dt * 9);
     kickFov = Math.max(0, kickFov - dt * 7);
     const wide = fov + kickFov;

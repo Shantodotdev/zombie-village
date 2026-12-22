@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { GameContext, System } from "../../core/types";
 import { noise } from "../../player/audio";
 import { SQUARE } from "../layout";
-import { flameGeometry, flameMaterial } from "../flames";
+import { flameGeometry, flameMaterial, hearths } from "../flames";
 import { MeshBuilder, toMesh, type Mats } from "./util";
 
 /** The fire in the square: lit at dusk, burning down to embers after dawn. */
@@ -34,6 +34,8 @@ export function createBonfire(ctx: GameContext, mats: Mats): System {
   const y = ctx.terrain.heightAt(FIRE.x, FIRE.z);
   group.position.set(FIRE.x, y, FIRE.z);
   ctx.scene.add(group);
+  const hearth = { x: FIRE.x, y, z: FIRE.z, r: 0.8, hot: () => glowing > 0.3 };
+  hearths.push(hearth);
 
   // charred logs leaning together
   const b = new MeshBuilder();
@@ -169,6 +171,7 @@ export function createBonfire(ctx: GameContext, mats: Mats): System {
       spark.getAttribute("position").needsUpdate = true;
     },
     dispose() {
+      hearths.splice(hearths.indexOf(hearth), 1);
       ctx.scene.remove(group);
     },
   };

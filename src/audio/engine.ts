@@ -38,6 +38,10 @@ export interface PlayOptions {
   /** Treat it as being this far away when dulling it (for sounds placed near for direction). */
   far?: number;
   ambient?: boolean;
+  /** 0..1: something solid stands between, the highs do not get round it. */
+  dull?: number;
+  /** Highs raised by so many dB: the ear needs them to tell where something is. */
+  crisp?: number;
 }
 
 export interface Buses {
@@ -331,9 +335,18 @@ export function play(name: SoundName, o: PlayOptions = REST): boolean {
       ((at.x - ear.x) * ear.fx + (at.z - ear.z) * ear.fz) / Math.max(1, near);
     air.frequency.value =
       Math.min(ctx.sampleRate * 0.45, airCutoff(d)) *
-      (1 - 0.84 * Math.max(0, -ahead));
+      (1 - 0.84 * Math.max(0, -ahead)) *
+      (1 - 0.94 * (o.dull ?? 0));
     air.connect(out);
     head = air;
+    if (o.crisp) {
+      const shelf = ctx.createBiquadFilter();
+      shelf.type = "highshelf";
+      shelf.frequency.value = 1500;
+      shelf.gain.value = o.crisp;
+      shelf.connect(air);
+      head = shelf;
+    }
     const p = ctx.createPanner();
     // the costlier head model tells front from back; only worth it close by
     p.panningModel = near < 45 ? "HRTF" : "equalpower";

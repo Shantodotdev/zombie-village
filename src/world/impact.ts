@@ -14,7 +14,7 @@ export const rings: THREE.Vector4[] = Array.from(
   () => new THREE.Vector4(0, 0, -100, 0),
 );
 
-type Look = "water" | "dust" | "chips" | "sparks";
+type Look = "water" | "dust" | "cloud" | "chips" | "sparks";
 
 interface LookSpec {
   colors: number[];
@@ -52,6 +52,18 @@ const LOOK: Record<Look, LookSpec> = {
     alpha: 0.4,
     glow: false,
   },
+  /** Old plaster and wood dust that hangs in the air for a while. */
+  cloud: {
+    colors: [0xa39b90, 0x8f887e, 0xb3aca2],
+    size: [0.14, 0.45],
+    life: [0.8, 2.4],
+    speed: 2.4,
+    focus: 0.5,
+    gravity: 0.25,
+    drag: 2.6,
+    alpha: 0.11,
+    glow: false,
+  },
   chips: {
     colors: [0x8d6a43, 0x6a4c2e, 0xa9895c],
     size: [0.012, 0.03],
@@ -76,7 +88,7 @@ const LOOK: Record<Look, LookSpec> = {
   },
 };
 
-const N = 260;
+const N = 420;
 
 let live: {
   burst(look: Look, at: THREE.Vector3, n: THREE.Vector3, count: number): void;
@@ -134,17 +146,24 @@ export async function createImpact(ctx: GameContext): Promise<System> {
       attribute float aSize;
       uniform float uPx;
       varying vec4 vCol;
+      varying float vTurn;
       void main() {
         vCol = aCol;
         vec4 mv = viewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mv;
-        gl_PointSize = max(1.0, uPx * aSize / max(0.1, -mv.z));
+        vTurn = aSize < 0.0 ? fract(aSize * -7919.0) * 6.28 : -1.0;
+        gl_PointSize = max(1.0, uPx * abs(aSize) / max(0.1, -mv.z));
       }`,
     fragmentShader: /* glsl */ `
       uniform float uLight;
       varying vec4 vCol;
+      varying float vTurn;
       void main() {
-        float d = length(gl_PointCoord - 0.5) * 2.0;
+        vec2 p = gl_PointCoord - 0.5;
+        // a sliver lies at some angle
+        if (vTurn >= 0.0)
+          p = vec2(dot(p, vec2(cos(vTurn), sin(vTurn))), dot(p, vec2(-sin(vTurn), cos(vTurn))) * 5.0);
+        float d = length(p) * 2.0;
         // alpha above 1 marks something that glows by itself
         float glow = step(1.0, vCol.a);
         float a = min(vCol.a, 1.0) * smoothstep(1.0, 0.35, d);
@@ -176,6 +195,8 @@ export async function createImpact(ctx: GameContext): Promise<System> {
         vel[j + 1] = (n.y * f + (r() * 2 - 1) * (1 - f)) * v;
         vel[j + 2] = (n.z * f + (r() * 2 - 1) * (1 - f)) * v;
         siz[i] = s.size[0] + (s.size[1] - s.size[0]) * r();
+        // less than nothing marks a sliver, see the shader
+        if (look === "chips") siz[i]! *= -2;
         life[i] = span[i] = s.life[0] + (s.life[1] - s.life[0]) * r();
         c.setHex(s.colors[Math.floor(r() * s.colors.length)]!);
         col.set([c.r, c.g, c.b, 0], i * 4);

@@ -79,6 +79,8 @@ function limb(s: "l" | "r"): Partial<Record<Cut, CutSpec>> {
 interface Source {
   name: string;
   cloth: boolean;
+  /** Hair in a mesh of its own: goes with the head, all of it, and leaves no wound. */
+  hair: boolean;
   geo: THREE.BufferGeometry;
   pos: ArrayLike<number>;
   nor: ArrayLike<number>;
@@ -145,6 +147,7 @@ export class Anatomy {
   private bones: THREE.Bone[] = [];
   private at = new Map<string, THREE.Vector3>();
   private inside = new Map<Cut, Uint8Array>();
+  private skull = 0;
   private bodies = new Map<number, Shell>();
   private parts = new Map<Cut, Shell>();
   /** Middle of the raw surface of the last wound made. */
@@ -175,6 +178,7 @@ export class Anatomy {
       this.sources.push({
         name: m.name,
         cloth: m.name.includes("cloth"),
+        hair: m.name.includes("hair"),
         geo: g,
         pos,
         nor: a.normal.array,
@@ -199,6 +203,7 @@ export class Anatomy {
       this.sources.length > 0 &&
       Object.values(CUTS).every((c) => this.at.has(c.bone));
     if (!this.ok) return;
+    this.skull = this.bones.findIndex((b) => b.name === "head");
     for (const c of CUT_NAMES) {
       const flags = new Uint8Array(this.bones.length);
       const top = this.bones.find((b) => b.name === CUTS[c].bone)!;
@@ -213,6 +218,7 @@ export class Anatomy {
   /** 1 for every vertex that hangs on the given bones more than on the rest. */
   private side(s: Source, flags: Uint8Array): Uint8Array {
     const out = new Uint8Array(s.pos.length / 3);
+    if (s.hair) return out.fill(flags[this.skull]!);
     for (let i = 0; i < out.length; i++) {
       let w = 0;
       for (let k = 0; k < 4; k++)
@@ -263,6 +269,9 @@ export class Anatomy {
       for (const n of ["position", "normal", "uv", "skinIndex"])
         g.setAttribute(n, s.geo.attributes[n]!);
       g.setAttribute("skinWeight", new THREE.BufferAttribute(sw, 4));
+      // the same shader as before the cut
+      g.morphAttributes = s.geo.morphAttributes;
+      g.morphTargetsRelative = s.geo.morphTargetsRelative;
       g.setIndex(idx);
       meshes.set(s.name, g);
       kept.push(sw);
@@ -352,6 +361,7 @@ export class Anatomy {
     keep: 0 | 1,
     weights: ArrayLike<number>,
   ): void {
+    if (s.hair) return;
     const { spec, joint, axis, u, w } = this.frame(c);
     const away = keep ? -1 : 1; // the way the wound looks, along the axis
     const P = (i: number) =>

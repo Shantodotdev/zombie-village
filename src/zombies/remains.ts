@@ -5,7 +5,10 @@ import { sfx } from "../player/audio";
 import { flames, type Flame } from "../world/flames";
 import { impact } from "../world/impact";
 import type { ZombieFx } from "./fx";
-import { burningMaterial, stillMaterial, type Burn } from "./flesh";
+import { smoke } from "../world/smoke";
+import { burningMaterial, newBurn, stillMaterial, type Burn } from "./flesh";
+
+const _v = new THREE.Vector3();
 
 export interface Shape {
   geometry: THREE.BufferGeometry;
@@ -13,7 +16,7 @@ export interface Shape {
 }
 
 /** Seconds a body takes to burn away in the sun. */
-const BURN = 6;
+const BURN = 8;
 /** More than a long night leaves; the oldest go first. */
 const MAX = 240;
 
@@ -34,6 +37,8 @@ export class Husk {
   burn: Burn | null = null;
   fires: Flame[] = [];
   own: THREE.Material[] = [];
+  /** Of a villager: the sun does nothing to it, it is buried with the rest. */
+  mortal = false;
 
   constructor(
     shapes: Shape[],
@@ -53,14 +58,79 @@ export class Husk {
     }
   }
 
+  /** Seconds of flames, then of thin smoke, that it brought along from when it stood. */
+  afire = 0;
+  smoulder = 0;
+  /** Size of each flame at its height. */
+  private sizes: number[] = [];
+
   ignite(): void {
     this.burnt = 0;
-    this.burn = { value: 0 };
+    const hair = this.root.getObjectByName("veil");
+    if (hair) hair.visible = false; // gone in a moment
+    this.coat().glow.value = 1;
+  }
+
+  /** A material of its own that can turn black and to ash. */
+  private coat(): Burn {
+    if (this.burn) return this.burn;
+    this.burn = newBurn();
     for (const m of this.meshes) {
       m.material = burningMaterial(m.material as THREE.Material, this.burn);
-      m.castShadow = false;
       this.own.push(m.material);
     }
+    return this.burn;
+  }
+
+  /** Black already, and perhaps still burning for `seconds`. */
+  scorch(from: Burn, seconds = 0, fires: Flame[] = []): void {
+    const b = this.coat();
+    b.char.value = from.char.value;
+    b.glow.value = from.glow.value;
+    this.afire = Math.max(0, seconds);
+    this.smoulder = 14;
+    this.fires = fires;
+    for (const f of fires) f.body = this;
+    this.sizes = fires.map((f) => f.size);
+  }
+
+  /** The fire it was left with goes on, dies down, and smokes. */
+  simmer(dt: number, far: number): void {
+    const b = this.burn!;
+    if (this.afire > 0) {
+      this.afire -= dt;
+      b.char.value = Math.min(1, b.char.value + dt / 5);
+      const k = Math.min(1, 0.25 + this.afire / 3);
+      this.fires.forEach((f, i) => {
+        f.size = this.sizes[i]! * k;
+        f.vx = f.vz = 0;
+        f.left = Math.min(0.8, this.afire + 0.05);
+      });
+    } else {
+      this.smoulder -= dt;
+      b.glow.value *= Math.exp(-dt * 0.22);
+    }
+    this.fume(dt, far, this.afire > 0 ? 1 : 0, this.smoulder / 6);
+  }
+
+  /** Smoke from somewhere on it: thick from flames, thin from coals. */
+  fume(dt: number, far: number, flame: number, rest: number): void {
+    this.smoke -= dt;
+    if (this.smoke > 0 || far > 85) return;
+    const crowd = 1 + Math.max(0, smoke.busy - 260) / 110;
+    const big = this.size > 0.8;
+    this.smoke =
+      (flame ? (big ? 0.11 : 0.3) : 0.24) * crowd * (0.7 + Math.random() * 0.6);
+    const s = this.spots[Math.floor(Math.random() * this.spots.length)]!;
+    _v.copy(s).applyMatrix4(this.root.matrixWorld);
+    smoke.puff(
+      _v.x + (Math.random() - 0.5) * 0.3,
+      _v.y + (flame ? 0.35 : 0.08),
+      _v.z + (Math.random() - 0.5) * 0.3,
+      flame
+        ? { size: big ? 0.24 : 0.13, thick: 0.75, heat: 0.9, life: 4.2 }
+        : { size: 0.13, thick: 0.6 * Math.min(1, rest), heat: 0.1 },
+    );
   }
 
   dispose(): void {
@@ -75,8 +145,6 @@ export class Husk {
     for (const m of this.own) m.dispose();
   }
 }
-
-const _v = new THREE.Vector3();
 
 export class Remains {
   private list: Husk[] = [];
@@ -101,6 +169,12 @@ export class Remains {
   /** Burn those that come in from now on at once: they caught fire while they stood. */
   hurry(h: Husk): void {
     h.fuse = 0.5 + Math.random() * 1.5;
+  }
+
+  /** Carried away. */
+  take(h: Husk): void {
+    const i = this.list.indexOf(h);
+    if (i >= 0) this.remove(i);
   }
 
   private remove(i: number): void {
@@ -144,23 +218,30 @@ export class Remains {
           continue;
         }
       } else {
+        if (h.afire > 0 || h.smoulder > 0) h.simmer(dt, far);
         const shade = far < 20;
         for (const m of h.meshes)
           if (m.castShadow !== shade) m.castShadow = shade;
-        if (sun && !h.body) {
+        if (sun && !h.body && !h.mortal) {
           if (h.fuse < 0) h.fuse = 2 + Math.random() * 16;
           h.fuse -= dt;
           if (h.fuse <= 0) {
             h.ignite();
+            for (const m of h.meshes) m.castShadow = false;
             if (far < 60)
               for (const s of h.spots)
-                h.fires.push(
-                  flames.light(
-                    _v.copy(s).applyMatrix4(h.root.matrixWorld),
-                    0.35 + h.size * 0.35,
-                    BURN * 0.8,
-                  ),
-                );
+                for (let n = h.size > 0.8 ? 2 : 1; n > 0; n--) {
+                  _v.copy(s).applyMatrix4(h.root.matrixWorld);
+                  _v.x += (Math.random() - 0.5) * 0.35 * h.size;
+                  _v.z += (Math.random() - 0.5) * 0.35 * h.size;
+                  const f = flames.light(
+                    _v,
+                    (0.3 + h.size * 0.3) * (0.7 + Math.random() * 0.5),
+                    BURN * (0.6 + Math.random() * 0.3),
+                  );
+                  f.body = h;
+                  h.fires.push(f);
+                }
           }
         }
       }
@@ -212,14 +293,10 @@ export class Remains {
   private burn(h: Husk, dt: number, far: number): boolean {
     h.burnt += dt;
     const k = h.burnt / BURN;
-    h.burn!.value = Math.min(1, k);
-    h.smoke -= dt;
-    if (h.smoke <= 0 && far < 80) {
-      h.smoke = 0.14;
-      const s = h.spots[Math.floor(Math.random() * h.spots.length)]!;
-      _v.copy(s).applyMatrix4(h.root.matrixWorld);
-      this.fx.smoke(_v.x, _v.y + 0.2, _v.z);
-    }
+    // black first, then it falls to ash
+    h.burn!.char.value = Math.max(h.burn!.char.value, Math.min(1, k * 2.4));
+    h.burn!.value = Math.max(0, Math.min(1, (k - 0.25) / 0.75));
+    h.fume(dt, far, k < 0.8 ? 1 : 0, 6);
     if (k < 1) return false;
     const p = _v.copy(h.spots[0]!).applyMatrix4(h.root.matrixWorld);
     if (this.ctx.terrain.waterAt(p.x, p.z) === null)

@@ -463,6 +463,24 @@ export function createArrows(
     return true;
   }
 
+  /** The wood it stuck in is gone: it falls. */
+  const offGone = ctx.events.on("solid-gone", ({ had }) => {
+    for (const a of arrows) {
+      if (a.flying || a.stuckTo || a.body || a.prop) continue;
+      if (!had(a.node.position)) continue;
+      a.body =
+        ctx.physics?.looseArrow(
+          a.node.position,
+          a.node.quaternion,
+          ARROW_LEN,
+          v1.set(Math.random() - 0.5, 0.4, Math.random() - 0.5),
+          v2.set(Math.random() * 4 - 2, Math.random() * 4 - 2, 0),
+        ) ?? null;
+      a.prop_up = 0;
+      a.mark = null;
+    }
+  });
+
   /** The body is gone: its arrow is left standing in the ground beside it. */
   function drop(a: ArrowInst) {
     const d = a.stuckTo!;
@@ -602,7 +620,7 @@ export function createArrows(
       holder.attach(a.node);
       if (a.fire) {
         a.fire.left = 0;
-        d.ignite?.();
+        d.ignite?.(hit.point);
       }
       d.takeHit(dmg, hit.point.clone(), dirCopy, !!hit.head, "arrow");
       sfx.impact("flesh", volumeAt(hit.point), hit.point);
@@ -906,6 +924,7 @@ export function createArrows(
       return looking;
     },
     dispose() {
+      offGone();
       for (const a of [...arrows]) remove(a);
       const i = ctx.beforeRender.indexOf(beforeRender);
       if (i >= 0) ctx.beforeRender.splice(i, 1);

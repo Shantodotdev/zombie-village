@@ -38,6 +38,27 @@ export const TUNE = {
   homeChance: 0.004, // per think
   /** A zombie busy with a villager or a door turns on the player inside this distance (m). */
   preyDropRange: 7,
+  /** The same while it runs after a villager: it sees little else. */
+  runawayDropRange: 3,
+  /**
+   * The bent ones: they scuttle, stop dead, and scuttle on. Speed of a dash and while they look
+   * for someone (m/s), seconds of dashing and of lying in wait, and from how far they leap (m).
+   */
+  bent: {
+    dash: 4.7,
+    roam: 1.3,
+    go: [0.5, 1.4],
+    still: [0.25, 1],
+    leap: 2.8,
+    gap: 1.3, // how close it stays, so that one looks it in the face
+    accel: 15,
+    turn: 9,
+    bridge: 0.4, // share of those that walk bent over backwards
+  },
+  /** Eating: how many at one body, for how long (s), how often a mouthful (s). */
+  feast: { most: 4, time: [11, 20], bite: [0.9, 2.1], range: 7 },
+  /** Speed of even the slow ones after a villager who runs (m/s). */
+  frenzy: 2.75,
   raidPace: 2.4, // m/s at most while still far from the home
 
   /** On fire: seconds, health lost per second, chance per second to pass it on by touch. */
@@ -58,8 +79,14 @@ export const TUNE = {
   lateWaves: 0.2,
   /** Dawn: zombies burn at a random moment within this window (s after dawn starts). */
   dawnBurnMin: 1.5,
-  dawnBurnMax: 15.5,
-  burnDuration: 2.6,
+  dawnBurnMax: 13.5,
+  burnDuration: 4.8,
+  /** The last of that time, or of its health, is spent on its knees (s). */
+  burnKneel: 1.5,
+  /** A fire goes on for so long on a body that has fallen (s): at least, and up to this much more. */
+  burnDown: [6, 4],
+  /** Running mad with pain (m/s). */
+  burnRun: 2.7,
 
   /** Level of detail (distances from camera in m, then the update interval in frames). */
   lod: [

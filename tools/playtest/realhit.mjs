@@ -99,9 +99,11 @@ try {
       }, 8);
       tally.shots++;
     }, bone);
-    await page.mouse.down();
+    await page.mouse.down({ button: "right" });
     await sleep(1080);
+    await page.mouse.down();
     await page.mouse.up();
+    await page.mouse.up({ button: "right" });
     await sleep(190);
     await shot(page, "rh_" + r);
     await sleep(330);

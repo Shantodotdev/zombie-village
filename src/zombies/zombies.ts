@@ -7,12 +7,18 @@ import { playerStatus } from "../player/status";
 import { loadModelSet, type ModelSet } from "./models";
 import { ZombieFx } from "./fx";
 import { Remains } from "./remains";
-import { burningMaterial, fleshMaterial, stillMaterial } from "./flesh";
+import {
+  burningMaterial,
+  fleshMaterial,
+  newBurn,
+  stillMaterial,
+} from "./flesh";
 import { ZombieAudio } from "./audio";
 import { Zombie, type Shared } from "./zombie";
 import { NavField } from "./navfield";
 import type { Prey } from "./prey";
 import { TUNE } from "./tuning";
+import { veil } from "./veil";
 
 interface Spawn {
   kind: ZombieKind;
@@ -115,7 +121,13 @@ export async function createZombies(ctx: GameContext): Promise<System> {
     debug = false,
   ): Zombie | null {
     try {
-      const ti = Math.floor(Math.random() * models.templates.length);
+      let ti = Math.floor(Math.random() * models.templates.length);
+      // the bent ones are gaunt, most of them women
+      if (kind === "crawler") {
+        const who = Math.random() < 0.8 ? "woman" : "lean";
+        const thin = models.templates.findIndex((t) => t.id === who);
+        if (thin >= 0) ti = thin;
+      }
       let zb = pools[ti]!.pop();
       if (!zb) zb = new Zombie(models.templates[ti]!, sh);
       zb.init(kind, x, z, debug);
@@ -217,7 +229,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       queue.push({
         kind,
         home:
-          Math.random() < raidP
+          kind !== "crawler" && Math.random() < raidP
             ? homes[Math.floor(Math.random() * homes.length)]!
             : null,
         cx: center.x,
@@ -343,6 +355,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       pools[i]!.push(tmp[i]!);
       ctx.warm.push(tmp[i]!.root); // drawn once behind the loading screen
     }
+    for (const over of [true, false]) ctx.warm.push(veil(over));
     // a body at rest, and one that burns: the same, but not skinned
     tmp[0]!.root.traverse((o) => {
       const m = o as THREE.SkinnedMesh;
@@ -350,11 +363,22 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       const still = stillMaterial(
         m.name === "wound" ? fleshMaterial() : (m.material as THREE.Material),
       );
-      for (const mat of [still, burningMaterial(still, { value: 0 })]) {
+      for (const mat of [still, burningMaterial(still, newBurn())]) {
         const w = new THREE.Mesh(m.geometry, mat);
         w.castShadow = w.receiveShadow = true;
         ctx.warm.push(w);
       }
+      // and one that burns while it still walks
+      const b = new THREE.SkinnedMesh(
+        m.geometry,
+        burningMaterial(
+          m.name === "wound" ? fleshMaterial() : (m.material as THREE.Material),
+          newBurn(),
+        ),
+      );
+      b.bind(m.skeleton, m.bindMatrix);
+      b.castShadow = b.receiveShadow = true;
+      ctx.warm.push(b);
     });
     active.length = 0;
   } catch (err) {
@@ -364,6 +388,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
   }
 
   ctx.nav = sh.nav;
+  ctx.gore = { fx, remains };
 
   // rasterise the walk grid and first flow field now, not mid-game
   if (ctx.player) {

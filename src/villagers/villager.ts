@@ -6,7 +6,13 @@ import type { HerdMember } from "../animals/cows";
 import type { HouseDoor } from "../world/village/doors";
 import type { Ragdoll } from "../physics/ragdoll";
 import type { Prey } from "../zombies/prey";
+import type { Zombie } from "../zombies/zombie";
 import { sfx } from "../player/audio";
+import { impact } from "../world/impact";
+import type { Cut } from "../zombies/anatomy";
+import { stillMaterial } from "../zombies/flesh";
+import { Limbs } from "../zombies/limbs";
+import type { Husk } from "../zombies/remains";
 import { fitTool, type Body } from "./models";
 import { carry } from "./iris";
 import type { Act, Person, Spot, Tool } from "./roster";
@@ -22,6 +28,21 @@ export const LIFE = {
   doorway: 1.1,
   /** Pause between two cries (s). */
   cry: 2.4,
+  /** Out of a house whose door is gone (s). */
+  dash: 0.75,
+  /** Blows weigh this much more on someone in the open. */
+  frail: 2.1,
+  /** Seized: seconds until it is over, and the health of one who is saved in time. */
+  struggle: 2.4,
+  saved: 35,
+  /** Seconds of running for dear life until the breath is gone, and what speed is left then. */
+  breath: 6,
+  spent: 0.45,
+  /** Those inside lift the bar this long after the first knock (s), if nothing is this close (m). */
+  knock: 1.7,
+  heels: 2.6,
+  /** Parts a body can lose while it is eaten. */
+  scraps: 4,
 };
 
 export type State =
@@ -34,6 +55,8 @@ export type State =
   | "exit"
   | "wait" // out after the bell, needs fetching
   | "follow"
+  | "panic" // no home to run to
+  | "caught"
   | "dead";
 
 /** Facts and services shared by all villagers (owned by villagers.ts). */
@@ -46,6 +69,12 @@ export interface World {
   threat(x: number, z: number, r: number): THREE.Vector3 | null;
   /** Nearest home that still has a door, the own one first. */
   refuge(v: Villager): HouseDoor | null;
+  /** The door of that home as something to break down. */
+  siege(d: HouseDoor): Prey | null;
+  /** Someone in there can open. */
+  manned(d: HouseDoor): boolean;
+  /** A known place away from the dead, on a route that is ready. */
+  hideout(v: Villager): { x: number; z: number };
   /** Late in the day: time to be near the square. */
   late: boolean;
   /** Where flowers are laid today instead of at `s`. */
@@ -113,7 +142,7 @@ export class Villager implements Prey {
   private vz = 0;
   private t = 0;
   private stay = 0;
-  private next = 0;
+  private turnNo = 0;
   private seated = 0;
   private greeted = false;
   private greeting = 0;
@@ -172,6 +201,13 @@ export class Villager implements Prey {
       if (smile !== undefined && m.morphTargetInfluences)
         this.lips.push({ influences: m.morphTargetInfluences, index: smile });
     }
+    const skinned = this.meshes.filter(
+      (m) => (m as THREE.SkinnedMesh).isSkinnedMesh,
+    ) as THREE.SkinnedMesh[];
+    if (body.anatomy && skinned.length) {
+      this.limbs = new Limbs(w.ctx, this.model, skinned, body.anatomy);
+      this.meshes.push(this.limbs.wound);
+    }
     this.root.visible = false;
     w.ctx.scene.add(this.root);
     this.solid = w.ctx.crowd.add({
@@ -183,8 +219,8 @@ export class Villager implements Prey {
       firm: () =>
         !this.exposed || this.state === "exit"
           ? 0
-          : this.state === "busy"
-            ? Infinity // keeps its place at work
+          : this.state === "busy" || this.state === "caught"
+            ? Infinity // keeps its place
             : 1,
     });
   }
@@ -229,6 +265,7 @@ export class Villager implements Prey {
     if (this.state === "follow") return null; // behind the player: the player's field
     if (this.state === "wait")
       return nav.flowTo(this.position.x, this.position.z);
+    if (this.state === "panic" || this.state === "caught") return this.route;
     if (this.state === "home" || this.state === "flee" || this.state === "exit")
       return nav.flowTo(this.door.step.x, this.door.step.z);
     return this.spot ? nav.flowTo(this.spot.x, this.spot.z) : null;
@@ -236,14 +273,210 @@ export class Villager implements Prey {
 
   hurt(amount: number, from: THREE.Vector3): void {
     if (!this.alive) return;
-    this.health -= amount;
     this.hurtAt = this.w.now;
-    this.cry(0.9);
-    if (this.health <= 0) {
-      this.die(from);
+    this.bleed(from, this.state === "caught" ? 26 : 16);
+    if (this.state === "caught") {
+      this.killer = from;
       return;
     }
-    if (this.state !== "inside" && this.state !== "enter") this.runHome();
+    const open = this.state !== "inside" && this.state !== "enter";
+    if (open) amount *= LIFE.frail * (this.state === "exit" ? 0.4 : 1);
+    this.health -= amount;
+    this.cry(0.9);
+    if (this.health <= 0) {
+      if (open && this.limbs && this.w.ctx.gore) this.seize(from);
+      else this.die(from);
+      return;
+    }
+    // it costs breath as well
+    this.wind = Math.max(0, this.wind - 0.25);
+    if (open) this.runHome();
+  }
+
+  /** Held fast; only whoever kills the dead around it can save it now. */
+  private seize(by: THREE.Vector3): void {
+    this.state = "caught";
+    this.t = 0;
+    this.freeT = this.spurtT = 0;
+    this.health = 1;
+    this.killer = by;
+    this.cryAt = 0;
+    this.cry(1.25);
+    this.showTool(null);
+    if (this.distToCam < 60)
+      this.w.ctx.events.emit("notice", {
+        title: `They have got ${this.who.name}`,
+        text: "Kill whatever holds on, quickly.",
+        tone: "bad",
+      });
+  }
+
+  get held(): boolean {
+    return this.state === "caught";
+  }
+
+  /** Bones by name, for wounds. */
+  private spot3(bone: string, out: THREE.Vector3): THREE.Object3D | null {
+    const o = this.model.getObjectByName(bone);
+    if (o) out.setFromMatrixPosition(o.matrixWorld);
+    return o ?? null;
+  }
+
+  private bleed(from: THREE.Vector3, count: number): void {
+    const { gore } = this.w.ctx;
+    if (!gore || !this.root.visible || this.distToCam > 60) return;
+    const at = new THREE.Vector3();
+    this.spot3(Math.random() < 0.5 ? "neck_01" : "spine_03", at);
+    _v.copy(at).sub(from).setY(0).normalize();
+    at.addScaledVector(_v, -0.1);
+    // some of it over whoever did it
+    _v.multiplyScalar(Math.random() < 0.4 ? 0.7 : -0.8);
+    _v.y = 0.35;
+    gore.fx.burst(at, _v, count, 0.9);
+    sfx.impact("flesh", 0.7 / (1 + this.distToCam * 0.07), at);
+  }
+
+  private struggle(dt: number): void {
+    this.stand(dt);
+    const p = this.position;
+    const by = this.killer;
+    if (by)
+      this.yaw = turn(this.yaw, Math.atan2(by.x - p.x, by.z - p.z), dt * 5);
+    this.play(this.t < 0.55 ? "hit" : "cower", this.t < 0.55 ? 1.2 : 2.2, 0.25);
+    if (this.w.now > this.cryAt - LIFE.cry * 0.5) {
+      this.cryAt = 0;
+      this.cry(1.2);
+    }
+    this.spurtT -= dt;
+    if (this.spurtT <= 0 && by) {
+      this.spurtT = 0.22 + Math.random() * 0.3;
+      this.bleed(by, 12 + this.t * 8);
+    }
+    // whoever held it is dead
+    this.freeT = this.w.threat(p.x, p.z, 2.1) ? 0 : this.freeT + dt;
+    if (this.freeT > 0.3) {
+      this.health = LIFE.saved;
+      this.wind = 0.7;
+      this.state = "wait";
+      this.runHome();
+      this.w.ctx.events.emit("notice", {
+        title: `${this.who.name} got away`,
+        text: "Badly hurt, but alive, thanks to you.",
+        tone: "good",
+      });
+      return;
+    }
+    if (this.t > LIFE.struggle) this.die(by ?? p);
+  }
+
+  /* ------------------------------------------------------ torn apart */
+
+  private limbs: Limbs | null = null;
+  /** What lies about of it. */
+  private scraps: Husk[] = [];
+  private killer: THREE.Vector3 | null = null;
+  private freeT = 0;
+  private spurtT = 0;
+  private diedAt = -1000;
+
+  get carcass(): boolean {
+    return (
+      this.state === "dead" &&
+      !this.buried &&
+      !!this.doll &&
+      this.w.now - this.diedAt < 90 &&
+      this.w.ctx.terrain.waterAt(this.position.x, this.position.z) === null
+    );
+  }
+
+  /** `dir`: the way it is pulled. */
+  private tear(cut: Cut, dir: THREE.Vector3, force: number): void {
+    const { gore } = this.w.ctx;
+    if (!gore || !this.limbs?.has(cut)) return;
+    this.root.updateMatrixWorld(true);
+    const skull = this.model.getObjectByName("head");
+    if (!skull) return;
+    const off = this.limbs.tear(cut, gore, {
+      dir,
+      force,
+      vx: this.vx,
+      vz: this.vz,
+      head: new THREE.Vector3(0, 0.1, 0).applyMatrix4(skull.matrixWorld),
+      far: this.distToCam,
+    });
+    if (!off) return;
+    off.husk.mortal = true;
+    this.scraps.push(off.husk);
+  }
+
+  /** What can still come off; legs in a long skirt stay on. */
+  private loose(): Cut[] {
+    const all: Cut[] = ["fore_l", "fore_r", "arm_l", "arm_r", "head"];
+    if (this.who.voice < 1.4) all.push("shin_l", "shin_r");
+    return all.filter((c) => this.limbs?.has(c));
+  }
+
+  /** Work out now what would make the game stumble later; returns things to draw once. */
+  rehearse(): THREE.Object3D[] {
+    const { anatomy } = this.body;
+    if (!anatomy) return [];
+    for (const c of ["head", "arm_l", "arm_r"] as const) {
+      anatomy.part(c);
+      anatomy.body([c]);
+    }
+    const parts = [anatomy.part("head").meshes, anatomy.part("arm_l").meshes];
+    const out: THREE.Object3D[] = [];
+    for (const m of this.meshes) {
+      const geo = parts[0]!.get(m.name) ?? parts[1]!.get(m.name);
+      if (!geo) continue;
+      const w = new THREE.Mesh(
+        geo,
+        stillMaterial(m.material as THREE.Material),
+      );
+      w.castShadow = w.receiveShadow = true;
+      out.push(w);
+    }
+    return out;
+  }
+
+  gnaw(from: THREE.Vector3): void {
+    const { gore } = this.w.ctx;
+    if (!gore || this.distToCam > 60 || !this.carcass) return;
+    const at = new THREE.Vector3();
+    const near = ["spine_02", "pelvis", "neck_01", "upperarm_l", "thigh_r"];
+    this.spot3(near[Math.floor(Math.random() * near.length)]!, at);
+    at.y += 0.06;
+    const dir = new THREE.Vector3().copy(from).sub(at).setY(0).normalize();
+    dir.multiplyScalar(0.55).setY(0.75);
+    gore.fx.burst(at, dir, 14, 0.75);
+    sfx.gnaw(0.8 / (1 + this.distToCam * 0.09), at);
+    if (Math.random() < 0.5)
+      gore.fx.stain(
+        at.x + (Math.random() - 0.5) * 1.3,
+        this.w.ctx.terrain.heightAt(at.x, at.z),
+        at.z + (Math.random() - 0.5) * 1.3,
+        0.3 + Math.random() * 0.5,
+      );
+    const k = 7 + Math.random() * 9;
+    this.doll?.hit(at, { x: dir.x * k, y: k * 0.5, z: dir.z * k });
+    const can = this.loose();
+    if (this.scraps.length < LIFE.scraps && can.length && Math.random() < 0.3)
+      this.tear(can[Math.floor(Math.random() * can.length)]!, dir, 0.55);
+  }
+
+  /** Whole again, or gone for good: nothing of it is left on the ground. */
+  private clean(): void {
+    const { gore } = this.w.ctx;
+    for (const h of this.scraps.splice(0)) gore?.remains.take(h);
+    gore?.fx.stopLeaks(this.root);
+    this.limbs?.mend();
+  }
+
+  /** Those who hunted it take the door it shut in their faces. */
+  next(x: number, z: number): Prey | null {
+    if (this.state !== "enter" && this.state !== "inside") return null;
+    const s = this.door.step;
+    return Math.hypot(s.x - x, s.z - z) < 14 ? this.w.siege(this.door) : null;
   }
 
   private cry(loud: number): void {
@@ -256,6 +489,7 @@ export class Villager implements Prey {
     const indoors = this.state === "inside" || this.state === "enter";
     this.state = "dead";
     this.t = 0;
+    this.diedAt = this.w.now;
     if (indoors) {
       // dragged out over the threshold
       this.position.copy(this.door.step).addScaledVector(this.door.out, 0.3);
@@ -265,14 +499,40 @@ export class Villager implements Prey {
     this.root.updateMatrixWorld(true);
     const phys = this.w.ctx.physics;
     if (phys && this.body.rig) {
-      const doll = phys.ragdoll(this.body.rig, this.root.scale.x);
       _v.copy(this.position).sub(from).setY(0);
-      if (indoors) _v.copy(this.door.out);
-      _v.normalize().multiplyScalar(0.7);
+      if (indoors || _v.lengthSq() < 1e-4) _v.copy(this.door.out);
+      const away = _v.normalize().clone();
+      if (this.distToCam < 70) {
+        // they pull: the head goes sideways, an arm goes with whoever has hold of it
+        const luck = Math.random();
+        const side = Math.random() < 0.5 ? 1 : -1;
+        const dir = away.clone().multiplyScalar(-1);
+        if (luck < 0.5)
+          this.tear(
+            "head",
+            dir.set(away.z * side - away.x, 0.2, -away.x * side - away.z),
+            0.75,
+          );
+        else this.tear(luck < 0.75 ? "arm_l" : "arm_r", dir, 0.8);
+        const { gore } = this.w.ctx;
+        if (
+          gore &&
+          this.w.ctx.terrain.waterAt(this.position.x, this.position.z) === null
+        )
+          gore.fx.pool(
+            this.position.x,
+            this.position.y,
+            this.position.z,
+            1.7,
+            14,
+          );
+      }
+      const doll = phys.ragdoll(this.body.rig, this.root.scale.x);
       doll.start(
         this.root,
         { x: this.vx * 0.5, y: 0, z: this.vz * 0.5 },
-        { x: _v.x, y: 0, z: _v.z },
+        { x: away.x * 0.7, y: 0, z: away.z * 0.7 },
+        this.limbs?.gone,
       );
       this.doll = doll;
     }
@@ -300,15 +560,19 @@ export class Villager implements Prey {
     this.strays = false;
     this.gift = true;
     this.seated = 0;
-    this.next = 0;
+    this.turnNo = 0;
     this.vx = this.vz = 0;
+    this.wind = 1;
+    this.boltAt = this.fallT = this.knockT = 0;
+    this.dashing = this.buried = false;
+    this.clean();
     this.goInside();
   }
 
   /** Start the day in the middle of it, already busy. */
   place(i: number): void {
     const s = this.who.day[i % this.who.day.length]!;
-    this.next = i + 1;
+    this.turnNo = i + 1;
     this.spot = s;
     this.position.set(s.x, 0, s.z);
     this.yaw = s.yaw;
@@ -370,29 +634,180 @@ export class Villager implements Prey {
     if (!d) return;
     this.door = d;
     this.state = run ? "flee" : "home";
+    this.knockT = 0;
     this.t = 0;
     this.stuckN = 0;
   }
 
   private runHome(): void {
+    if (this.state === "panic" || this.state === "caught") return;
     if (this.state !== "exit" && !this.w.refuge(this)) {
-      this.state = "wait"; // no home left anywhere
+      this.state = "panic"; // no home left anywhere
+      this.duty = null;
+      this.t = this.calm = this.goalT = 0;
       return;
     }
     this.goHome(true);
     if (this.state !== "flee" && this.state !== "exit") this.state = "wait";
   }
 
-  /** Break out of a home that is lost, towards another one. */
-  escape(to: HouseDoor): void {
+  /** The door is gone: out of there in `delay` seconds, past whatever stands outside. */
+  breakOut(delay: number): void {
+    if (this.state === "inside" && !this.boltAt)
+      this.boltAt = this.w.now + delay;
+  }
+  private boltAt = 0;
+  private dashing = false;
+
+  private bolt(): void {
+    this.boltAt = 0;
     this.position.copy(this.door.inside);
+    this.yaw = Math.atan2(this.door.out.x, this.door.out.z);
     this.root.visible = true;
     this.state = "exit";
+    this.dashing = true;
     this.t = 0;
     this.spot = null;
-    this.escapeTo = to;
+    this.pushed.clear();
+    this.cryAt = 0;
+    this.cry(1.2);
   }
-  private escapeTo: HouseDoor | null = null;
+
+  /** Whoever stands in the way is knocked aside, once. */
+  private barge(): void {
+    const p = this.position;
+    const { out } = this.door;
+    for (const d of this.w.ctx.damageables) {
+      const z = d as Partial<Zombie>;
+      if (!d.alive || !z.shove || this.pushed.has(d)) continue;
+      const dx = d.root.position.x - p.x;
+      const dz = d.root.position.z - p.z;
+      if (Math.hypot(dx, dz) > 1.15) continue;
+      this.pushed.add(d);
+      const side = dx * out.z - dz * out.x > 0 ? 1 : -1;
+      _v.set(out.x * 0.5 + out.z * side, 0, out.z * 0.5 - out.x * side);
+      _v.normalize();
+      z.shove(_v.x, _v.z, 3.4);
+      impact.burst("dust", p, _v, 3);
+    }
+  }
+  private pushed = new Set<unknown>();
+
+  /* ------------------------------------------------ running for its life */
+
+  /** 1 = fresh, 0 = out of breath. */
+  private wind = 1;
+  private fallT = 0;
+  private knockT = 0;
+  private poundT = 0;
+  private calm = 0;
+  private goalT = 0;
+  private goal: { x: number; z: number } | null = null;
+  /** The way it is taking, for those behind it. */
+  private route: Int32Array | null = null;
+
+  /** Share of its speed it can still manage. */
+  private lungs(dt: number): number {
+    const p = this.position;
+    const hunted = !!this.w.threat(p.x, p.z, 18);
+    this.wind = THREE.MathUtils.clamp(
+      this.wind + (hunted ? -dt / LIFE.breath : dt / 7),
+      0,
+      1,
+    );
+    // legs that give way under it
+    if (
+      hunted &&
+      this.wind < 0.7 &&
+      this.distToCam < 70 &&
+      Math.random() < dt * 0.13
+    ) {
+      this.fallT = 1.25;
+      this.wind = Math.min(1, this.wind + 0.12);
+      this.cryAt = 0;
+      this.cry(1);
+    } else if (hunted) this.cry(0.8);
+    return THREE.MathUtils.lerp(
+      LIFE.spent,
+      1,
+      THREE.MathUtils.smoothstep(this.wind, 0, 0.6),
+    );
+  }
+
+  /** Down on hands and knees after a stumble; true while it lasts. */
+  private sprawl(dt: number): boolean {
+    if (this.fallT <= 0) return false;
+    this.fallT -= dt;
+    const k = Math.exp(-3 * dt);
+    this.vx *= k;
+    this.vz *= k;
+    const p = this.position;
+    p.x += this.vx * dt;
+    p.z += this.vz * dt;
+    this.w.ctx.collision.resolve(p, LIFE.radius);
+    p.y = this.w.ctx.terrain.heightAt(p.x, p.z);
+    this.play("crawl", 2.2, 0.22);
+    return true;
+  }
+
+  /** At a barred door in the night: beat on it until somebody opens. True when it does. */
+  private letIn(dt: number): boolean {
+    const d = this.door;
+    if (!this.w.night || !this.w.manned(d)) return true;
+    this.knockT += dt;
+    this.stand(dt);
+    this.yaw = turn(this.yaw, Math.atan2(-d.out.x, -d.out.z), dt * 9);
+    this.play("wave", 1.9, 0.15);
+    this.poundT -= dt;
+    if (this.poundT <= 0) {
+      this.poundT = 0.32 + Math.random() * 0.2;
+      sfx.doorHit(0.45 / (1 + this.distToCam * 0.05), 0, d.spec.sill);
+      this.cry(1);
+    }
+    const p = this.position;
+    if (this.knockT < LIFE.knock || this.w.threat(p.x, p.z, LIFE.heels))
+      return false;
+    this.knockT = 0;
+    return true;
+  }
+
+  /** Nowhere to go: to the player, or simply away from them. */
+  private run(dt: number): void {
+    const { ctx } = this.w;
+    const p = this.position;
+    const P = ctx.player.position;
+    this.showTool(null);
+    if (this.sprawl(dt)) return;
+    const toP = ctx.player.alive ? p.distanceTo(P) : Infinity;
+    if (toP < 3.4 && !this.w.threat(p.x, p.z, 6)) {
+      this.follow();
+      return;
+    }
+    this.calm = this.w.threat(p.x, p.z, 20) ? 0 : this.calm + dt;
+    if (this.calm > 5) {
+      this.stop();
+      return;
+    }
+    this.goalT -= dt;
+    if (this.goalT <= 0) {
+      this.goalT = 2.2;
+      if (this.w.refuge(this)) {
+        this.state = "wait";
+        this.runHome();
+        return;
+      }
+      this.goal = toP < 45 ? null : this.w.hideout(this);
+    }
+    const g = this.goal;
+    const v = this.who.run * 1.12 * this.lungs(dt);
+    const there = g
+      ? this.walk(dt, ctx.nav?.flowTo(g.x, g.z), g.x, g.z, v, 1.5)
+      : this.walk(dt, null, P.x, P.z, v, 2.2);
+    if (there) {
+      this.stand(dt);
+      this.play("cower");
+    }
+  }
 
   follow(): void {
     this.state = "follow";
@@ -464,6 +879,7 @@ export class Villager implements Prey {
   ): boolean {
     const p = this.position;
     const { ctx } = this.w;
+    this.route = field ?? null;
     const gd = Math.hypot(x - p.x, z - p.z);
     if (gd < near) return true;
     let tx = x;
@@ -564,6 +980,11 @@ export class Villager implements Prey {
       return;
     }
     if (this.state === "inside") {
+      if (this.boltAt && !this.door.broken) this.boltAt = 0;
+      if (this.boltAt && this.w.now >= this.boltAt) {
+        this.bolt();
+        return;
+      }
       if (this.health < LIFE.health && this.w.now - this.hurtAt > 20)
         this.health = Math.min(LIFE.health, this.health + dt * 4);
       return;
@@ -591,19 +1012,28 @@ export class Villager implements Prey {
 
     switch (this.state) {
       case "exit": {
-        const k = Math.min(1, this.t / LIFE.doorway);
+        const k = Math.min(
+          1,
+          this.t / (this.dashing ? LIFE.dash : LIFE.doorway),
+        );
         p.lerpVectors(this.door.inside, this.door.step, k);
         p.y = Math.max(
           ctx.terrain.heightAt(p.x, p.z),
           THREE.MathUtils.lerp(this.door.inside.y, this.door.step.y, k),
         );
         this.yaw = Math.atan2(this.door.out.x, this.door.out.z);
-        this.play("walk", 1);
+        if (this.dashing) {
+          this.play("run", 1.1, 0.08);
+          this.barge();
+        } else this.play("walk", 1);
         if (k >= 1) {
-          if (this.escapeTo) {
-            this.door = this.escapeTo;
-            this.escapeTo = null;
-            this.state = "flee";
+          if (this.dashing) {
+            this.dashing = false;
+            this.wind = 1;
+            this.vx = this.door.out.x * this.who.run;
+            this.vz = this.door.out.z * this.who.run;
+            this.state = "wait";
+            this.runHome();
           } else this.goTo(this.pick());
           this.t = 0;
         }
@@ -630,9 +1060,14 @@ export class Villager implements Prey {
           break;
         }
         this.showTool(null);
+        if (this.sprawl(dt)) break;
         const f = ctx.nav?.flowTo(d.step.x, d.step.z);
-        const v = this.state === "flee" ? this.who.run * 1.12 : this.who.run;
+        const v =
+          this.state === "flee"
+            ? this.who.run * 1.12 * this.lungs(dt)
+            : this.who.run;
         if (this.walk(dt, f, d.step.x, d.step.z, v, 0.6)) {
+          if (!this.letIn(dt)) break;
           this.state = "enter";
           this.t = 0;
           this.lx = p.x;
@@ -654,6 +1089,12 @@ export class Villager implements Prey {
         if (k >= 1) this.goInside();
         break;
       }
+      case "panic":
+        this.run(dt);
+        break;
+      case "caught":
+        this.struggle(dt);
+        break;
       case "wait": {
         this.stand(dt);
         const scared = this.w.night && !!this.w.threat(p.x, p.z, 26);
@@ -701,7 +1142,7 @@ export class Villager implements Prey {
     if (this.strays && this.pastNoon) return this.who.far;
     // whoever has a round to make stays near the square towards evening
     if (this.who.evening && this.w.late) return d[0]!;
-    return d[this.next++ % d.length]!;
+    return d[this.turnNo++ % d.length]!;
   }
   /** Set by the manager in the afternoon. */
   pastNoon = false;
@@ -859,6 +1300,7 @@ export class Villager implements Prey {
     this.buried = true;
     this.doll?.dispose();
     this.doll = null;
+    this.clean();
     this.root.visible = false;
     return true;
   }

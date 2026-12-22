@@ -58,6 +58,7 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
   let sprintCooldown = 0;
 
   let lastDamage = -100;
+  let criedAt = -10;
   let trauma = 0;
   let rollKick = 0;
   let rollKickVel = 0;
@@ -93,14 +94,19 @@ export async function createPlayer(ctx: GameContext): Promise<System> {
       if (!player.alive || amount <= 0) return;
       player.health = Math.max(0, player.health - amount);
       lastDamage = now;
-      trauma = Math.min(1, trauma + 0.35 + amount / 60);
+      // the small bites of a fire come several times a second
+      const small = amount < 5;
+      trauma = Math.min(1, trauma + (small ? 0.1 : 0.35) + amount / 60);
       pitchKick += 0.03 + amount * 0.0015;
       // tilt away from the side the attacker is on
       const dx = from.x - position.x;
       const dz = from.z - position.z;
       const side = dx * Math.cos(yaw) - dz * Math.sin(yaw);
       rollKickVel += Math.sign(side || 1) * -(1.2 + amount * 0.04);
-      sfx.hurt();
+      if (!small || now - criedAt > 1.1) {
+        criedAt = now;
+        sfx.hurt();
+      }
       ctx.events.emit("player-damaged", {
         amount,
         health: player.health,

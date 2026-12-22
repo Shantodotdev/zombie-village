@@ -3,6 +3,7 @@ import type { GameContext, System } from "../core/types";
 import type { GameEvents } from "../core/events";
 import type { HouseDoor } from "../world/village/doors";
 import type { Prey } from "../zombies/prey";
+import type { Zombie } from "../zombies/zombie";
 import { TUNE } from "../zombies/tuning";
 import { houseLit } from "../world/village/houseMats";
 import { sfx } from "../player/audio";
@@ -59,6 +60,7 @@ class DoorPrey implements Prey {
     private indoors: (d: HouseDoor) => Villager[],
     private onBreak: (d: DoorPrey) => void,
     private onHit: (d: DoorPrey) => void,
+    private runaway: (d: HouseDoor) => Prey | null,
   ) {
     this.out = door.out;
     this.position = door.spec.sill.clone().addScaledVector(door.out, 0.4);
@@ -70,12 +72,16 @@ class DoorPrey implements Prey {
   get field(): Int32Array | null {
     return this.ctx.nav?.flowTo(this.door.step.x, this.door.step.z) ?? null;
   }
+  /** Once it is down they go for those who run out of it. */
+  next(): Prey | null {
+    return this.door.broken ? this.runaway(this.door) : null;
+  }
   hurt(amount: number, from: THREE.Vector3): void {
     if (this.door.broken) {
       this.indoors(this.door)[0]?.hurt(amount * RULE.insideShare, from);
       return;
     }
-    if (this.door.hit(amount * RULE.doorShare)) this.onBreak(this);
+    if (this.door.hit(amount * RULE.doorShare, from)) this.onBreak(this);
     else this.onHit(this);
   }
 }
@@ -123,7 +129,9 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
   const posies: THREE.Object3D[] = [];
   const lanterns: THREE.Object3D[] = [];
   const indoors = (d: HouseDoor) =>
-    people.filter((v) => v.door === d && v.state === "inside");
+    people.filter(
+      (v) => v.door === d && (v.state === "inside" || v.state === "enter"),
+    );
   const world: World = {
     ctx,
     now: 0,
@@ -167,11 +175,13 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
       tend(s.x + Math.sin(s.yaw), s.z + Math.cos(s.yaw));
     },
     refuge(v) {
-      if (!v.own.broken) return v.own;
+      const beset = (d: HouseDoor) =>
+        world.night && !!threat(d.step.x, d.step.z, 5);
+      if (!v.own.broken && !beset(v.own)) return v.own;
       let best: HouseDoor | null = null;
       let bd = Infinity;
       for (const d of doors.list) {
-        if (d.broken) continue;
+        if (d.broken || beset(d)) continue;
         const l = nav.left(
           nav.flowTo(d.step.x, d.step.z)!,
           Math.round(v.position.x),
@@ -183,6 +193,24 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
         if (far < bd) {
           bd = far;
           best = d;
+        }
+      }
+      return best;
+    },
+    siege: (d) => homes.find((h) => h.door === d && h.valid) ?? null,
+    manned: (d) => people.some((v) => v.door === d && v.state === "inside"),
+    hideout(v) {
+      let best = v.own.step as { x: number; z: number };
+      let most = -Infinity;
+      for (const s of havens) {
+        const d = Math.hypot(s.x - v.position.x, s.z - v.position.z);
+        if (d < 8 || d > 70) continue;
+        const z = threat(s.x, s.z, 30);
+        const safe = z ? Math.hypot(z.x - s.x, z.z - s.z) : 30;
+        const score = safe - d * 0.25 + Math.random() * 6;
+        if (score > most) {
+          most = score;
+          best = s;
         }
       }
       return best;
@@ -219,8 +247,14 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
     const kinds = new Set<Tool>();
     for (const s of spots) if (s.tool) kinds.add(s.tool);
     for (const k of kinds) if (tools[k]) v.attach(k, tools[k]!.clone());
+    ctx.warm.push(...v.rehearse());
     people.push(v);
   });
+  /** Places with a route ready. */
+  const havens: { x: number; z: number }[] = [
+    ...doors.list.map((d) => d.step),
+    ...people.flatMap((v) => v.who.day),
+  ];
   // all routes now, not in the middle of a fight
   for (const d of doors.list) nav.flowTo(d.step.x, d.step.z);
   for (const v of people)
@@ -233,12 +267,20 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
         ctx,
         d,
         indoors,
-        ({ door }) =>
+        ({ door }) => {
+          const inside = indoors(door);
           ctx.events.emit("notice", {
             title: "They broke the door",
-            text: `${names(indoors(door))} trapped inside. Clear the doorway.`,
+            text: `${names(inside)} ${inside.length > 1 ? "are" : "is"} running for dear life.`,
             tone: "bad",
-          }),
+          });
+          // they fall in with it, which is the moment to get past them
+          for (const d of ctx.damageables) {
+            const z = d as Partial<Zombie>;
+            if (z.shove && d.root.position.distanceTo(door.step) < 2.4)
+              z.shove(-door.out.x, -door.out.z, 1.3);
+          }
+        },
         (h) => {
           if (world.now - h.warned < 60) return;
           h.warned = world.now;
@@ -247,6 +289,18 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
             text: `${names(indoors(h.door))}, ${bearing(h.position)}`,
             tone: "bad",
           });
+        },
+        (door) => {
+          let best: Villager | null = null;
+          let bd = 16;
+          for (const v of people) {
+            const d = v.position.distanceTo(door.step);
+            if (v.exposed && d < bd) {
+              bd = d;
+              best = v;
+            }
+          }
+          return best;
         },
       ),
   );
@@ -451,7 +505,10 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
     }
     if (!best)
       for (const d of doors!.list) {
-        if (d.damage <= 0.02 || !people.some((v) => v.alive && v.door === d))
+        if (
+          d.damage <= 0.02 ||
+          !people.some((v) => v.alive && (v.door === d || v.own === d))
+        )
           continue;
         const s = aim(d.spec.sill.x, d.spec.sill.z, 2.6);
         if (s <= score || threat(d.step.x, d.step.z, 2.2)) continue;
@@ -494,9 +551,11 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
         v.state === "inside" &&
         (v.door.broken ||
           (v.door.damage > 0 && !!threat(v.door.step.x, v.door.step.z, 3.5)));
+      const hunted =
+        v.held || v.state === "panic" || (world.night && v.state === "flee");
       const state: HudState = !v.alive
         ? "dead"
-        : besieged || world.now - v.hurtAt < 4
+        : besieged || hunted || world.now - v.hurtAt < 4
           ? "attacked"
           : v.state === "inside" || v.state === "enter"
             ? "home"
@@ -571,13 +630,12 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
         }
       }
     }
-    // a lost home is left as soon as the way is clear
+    // nobody stays in a house without a door
     for (const d of doors!.list) {
       if (!d.broken || t.phase === "day") continue;
-      const inside = indoors(d);
-      if (!inside.length || threat(d.step.x, d.step.z, 6)) continue;
-      const to = world.refuge(inside[0]!);
-      if (to) for (const v of inside) v.escape(to);
+      indoors(d).forEach((v, i) =>
+        v.breakOut(0.35 + i * 0.7 + Math.random() * 0.25),
+      );
     }
     for (const v of people) v.update(dt);
     if (charm > 0 && ctx.player.alive) {

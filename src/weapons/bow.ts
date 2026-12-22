@@ -35,10 +35,11 @@ const FETCH = 0.24;
 
 export interface BowInput {
   canAct: boolean;
-  /** Held, and pressed this frame. */
+  /** The string is held back, and whether that began this frame. */
   draw: boolean;
   press: boolean;
-  zoom: boolean;
+  /** Let the arrow go. */
+  loose: boolean;
 }
 
 export interface BowPose {
@@ -140,6 +141,8 @@ export function createBow(
   let nocked = o.left() > 0;
   let state: "ready" | "draw" | "recover" = "ready";
   let drawTime = 0;
+  /** Asked to shoot before the string was far enough back. */
+  let eager = false;
   let pull = 0;
   let aim = 0;
   /** Seconds since the arrow left, and how hard. */
@@ -190,20 +193,22 @@ export function createBow(
     if (!input.canAct) cancel();
     since += dt;
     if (state === "ready") {
-      if (input.canAct && input.press) {
+      // still held after a shot: the next arrow is drawn as soon as it sits
+      if (input.canAct && input.draw) {
         if (nocked && o.left() > 0) {
           state = "draw";
           drawTime = 0;
+          eager = false;
           creakAt = BOW.maxDrawTime + 0.9;
           sfx.bowCreak();
-        } else if (o.left() <= 0) sfx.dry();
+        } else if (o.left() <= 0 && input.press) sfx.dry();
       }
     } else if (state === "draw") {
-      if (!input.draw || !input.canAct) {
-        if (drawTime > 0.18 && input.canAct)
-          loose(clamp01(drawTime / BOW.maxDrawTime));
-        else cancel();
-      } else {
+      if (input.loose) eager = true;
+      if (!input.draw || !input.canAct) cancel();
+      else if (eager && drawTime > 0.18)
+        loose(clamp01(drawTime / BOW.maxDrawTime));
+      else {
         const before = drawTime;
         drawTime += dt;
         // the anchor: hand to the cheek, shoulders lock
@@ -235,7 +240,6 @@ export function createBow(
       state === "draw" ? Math.max(0, drawTime - BOW.maxDrawTime * 0.85) : 0;
     ws.drawT = drawT;
     ws.drawing = state === "draw";
-    ws.zoomed = state === "draw" && input.zoom && input.canAct;
   }
 
   // ================================================================== pose
