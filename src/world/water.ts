@@ -341,6 +341,7 @@ export async function createWater(ctx: GameContext): Promise<System> {
     m: THREE.Material,
     mats: THREE.Matrix4[],
     cols: THREE.Color[],
+    name = "reeds",
   ) => {
     if (!mats.length) return;
     const im = new THREE.InstancedMesh(g, m, mats.length);
@@ -350,7 +351,7 @@ export async function createWater(ctx: GameContext): Promise<System> {
     });
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
-    im.name = "reeds";
+    im.name = name;
     im.receiveShadow = true;
     im.frustumCulled = false;
     ctx.scene.add(im);
@@ -372,45 +373,91 @@ export async function createWater(ctx: GameContext): Promise<System> {
     Math.PI * 2 - 0.7,
   ).rotateX(-Math.PI / 2);
   const padTex = lilyTexture();
-  const padMat = new THREE.MeshStandardMaterial({
+  // Lambert: the sky map would turn the flat leaves icy at a low angle
+  const padMat = new THREE.MeshLambertMaterial({
     color: 0xffffff,
     map: padTex,
     bumpMap: padTex,
     bumpScale: 1.5,
-    roughness: 0.42,
     side: THREE.DoubleSide,
   });
   disposables.push(padGeo, padMat, padTex);
   const padMats: THREE.Matrix4[] = [];
   const padCols: THREE.Color[] = [];
-  for (let cl = 0; cl < 6; cl++) {
+  for (let cl = 0; cl < 7; cl++) {
     const a = rnd() * Math.PI * 2;
     pondPoint(a, 0.35 + rnd() * 0.45, pt);
     const cx = pt.x;
     const cz = pt.z;
-    const k = 3 + Math.floor(rnd() * 4);
+    const k = 9 + Math.floor(rnd() * 9);
     for (let s = 0; s < k; s++) {
-      const x = cx + (rnd() - 0.5) * 3.2;
-      const z = cz + (rnd() - 0.5) * 3.2;
+      const x = cx + (rnd() + rnd() - 1) * 2.3;
+      const z = cz + (rnd() + rnd() - 1) * 2.3;
       if (pondQ(x, z) > 0.88 || ground.waterY - ground.heightAt(x, z) < 0.4)
         continue;
-      const sc = 0.18 + rnd() * 0.18;
-      tmp.position.set(x, ground.waterY + 0.015, z);
-      tmp.rotation.set(0, rnd() * Math.PI * 2, 0);
+      const sc = 0.1 + Math.pow(rnd(), 0.7) * 0.2;
+      // each a hair above the last, so overlapping leaves do not flicker
+      tmp.position.set(x, ground.waterY + 0.006 + s * 0.0014, z);
+      tmp.rotation.set(
+        (rnd() - 0.5) * 0.03,
+        rnd() * Math.PI * 2,
+        (rnd() - 0.5) * 0.03,
+      );
       tmp.scale.set(sc, 1, sc);
       tmp.updateMatrix();
       padMats.push(tmp.matrix.clone());
       padCols.push(
-        new THREE.Color(0xffffff).multiplyScalar(0.65 + rnd() * 0.5),
+        // olive rather than emerald, some of them yellowing
+        new THREE.Color(1.2 + rnd() * rnd() * 0.9, 0.8, 1.25).multiplyScalar(
+          0.65 + rnd() * 0.45,
+        ),
       );
     }
   }
-  makeInstanced(padGeo, padMat, padMats, padCols);
+  makeInstanced(padGeo, padMat, padMats, padCols, "pads");
+
+  // fallen leaves drift to the banks and lodge among the pads
+  const fallGeo = new THREE.BufferGeometry();
+  fallGeo.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(
+      [
+        ...[0, 0, -1, 0.42, 0.1, -0.3, 0.34, 0.12, 0.4],
+        ...[0, 0.02, 1, -0.34, 0.12, 0.4, -0.42, 0.1, -0.3],
+      ],
+      3,
+    ),
+  );
+  fallGeo.setIndex([0, 5, 1, 1, 5, 4, 1, 4, 2, 2, 4, 3]);
+  fallGeo.computeVertexNormals();
+  const fallMat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+  disposables.push(fallGeo, fallMat);
+  const fallMats: THREE.Matrix4[] = [];
+  const fallCols: THREE.Color[] = [];
+  const tints = [0x8a6a24, 0x6b4a1e, 0x9a8a35, 0x5a5a26];
+  for (let i = 0; i < 260; i++) {
+    const a = rnd() * Math.PI * 2;
+    // the wind gathers them in some bays and leaves others clear
+    if (valueNoise(a * 2.3, 7.7, 9) < 0.35 + rnd() * 0.3) continue;
+    pondPoint(a, 0.98 - Math.pow(rnd(), 1.8) * 0.45, pt);
+    if (ground.waterY - ground.heightAt(pt.x, pt.z) < 0.03) continue;
+    const sc = 0.022 + rnd() * 0.022;
+    tmp.position.set(pt.x, ground.waterY + 0.003, pt.z);
+    tmp.rotation.set(0, rnd() * Math.PI * 2, 0);
+    tmp.scale.setScalar(sc);
+    tmp.updateMatrix();
+    fallMats.push(tmp.matrix.clone());
+    fallCols.push(
+      new THREE.Color(tints[i % 4]).multiplyScalar(0.6 + rnd() * 0.6),
+    );
+  }
+  makeInstanced(fallGeo, fallMat, fallMats, fallCols, "litter");
 
   return {
     update(_dt, time) {
       uniforms.uTime.value = time;
-      uniforms.uNight.value = ctx.time ? ctx.time.nightFactor : 0;
+      // only once it is truly dark: dusk and dawn are bright enough
+      uniforms.uNight.value = Math.pow(ctx.time?.nightFactor ?? 0, 6);
     },
     dispose() {
       for (const o of objs) o.removeFromParent();

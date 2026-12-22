@@ -51,6 +51,40 @@ export const CROP_FIELD = { x0: -105, x1: -55, z0: -95, z1: -45 };
 /** The pond: irregular ellipse. Water surface y = POND.waterY relative to terrain base. */
 export const POND = { x: -62, z: 42, rx: 20, rz: 14, depth: 2.2, rot: 0.4 };
 
+/**
+ * The river: flows from the west edge to the east edge south of the village, and the lane crosses
+ * it on the bridge. Points run downstream and x always grows (riverShape.ts relies on that).
+ */
+export const RIVER = {
+  pts: [
+    [-215, 100],
+    [-180, 90],
+    [-148, 82],
+    [-112, 90],
+    [-78, 84],
+    [-50, 68],
+    [-26, 60],
+    [-1, 64],
+    [26, 69.5],
+    [54, 66],
+    [80, 50],
+    [108, 40],
+    [142, 50],
+    [180, 46],
+    [215, 54],
+  ] as [number, number][],
+  /** Mean width at the water line, in metres; riverShape.ts varies it along the way. */
+  width: 9,
+  /** Mid-stream depth: wading depth, so people, cattle and the dead can all cross slowly. */
+  depth: 0.85,
+};
+
+/** Timber bridge where the lane crosses the river. Local +z runs along the lane (south). */
+export const BRIDGE = { x: -1, z: 64, rot: -0.197, length: 15, width: 3.6 };
+
+/** Watermill on the north bank; its wheel side (local +z) faces the river. */
+export const MILL = { x: 30, z: 60.2, rot: 0.05, w: 7, d: 6 };
+
 /** Dirt paths as polylines (x,z pairs). Width in metres. */
 export const PATHS: { pts: [number, number][]; width: number }[] = [
   // main north-south lane through the village

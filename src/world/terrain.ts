@@ -11,6 +11,7 @@ import {
   WATER_Y,
 } from "./ground/ground";
 import { pondQ } from "./ground/ground";
+import { deckAt } from "./ground/decks";
 
 /**
  * Terrain: 1 m height grid (64 frustum-culled chunks) with a splat-blended PBR material.
@@ -362,7 +363,8 @@ export async function createTerrain(ctx: GameContext): Promise<System> {
   ctx.scene.add(root);
   ctx.solidMeshes.push(root);
 
-  const heightAt = ground.heightAt;
+  const heightAt = (x: number, z: number) =>
+    deckAt(x, z) ?? ground.heightAt(x, z);
   const E = 0.6;
   ctx.terrain = {
     mesh: root,

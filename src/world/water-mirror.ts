@@ -21,7 +21,10 @@ export interface PondMirror {
 
 /** Too small, too far behind the trees or too costly to matter in rippled water. */
 const SKIP =
-  /grass|flower|cover_|^rock_|^shrub|^bush|^pond|halos|^terrain|garden|^prop_|pebble|woodpile|hay_|^fence|lamp_posts|ivy|litter/i;
+  /grass|flower|cover_|^rock_|^shrub|^bush|^pond|halos|^terrain|garden|^prop_|pebble|woodpile|hay_|^fence|lamp_posts|ivy|^pads|^litter/i;
+/** People and beasts are drawn only when they stand by the pond. */
+const FOLK = /cow|villager|zombie/i;
+const FOLK_R2 = 34 * 34;
 const FAR = 85;
 /** Room around the pond for the bent rays, in NDC. */
 const PAD_X = 0.14;
@@ -61,7 +64,7 @@ function landGeometry() {
 
 export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
   const { renderer, scene, camera } = ctx;
-  const scale = ctx.quality.shadowMapSize <= 1024 ? 0.36 : 0.5;
+  const scale = ctx.quality.shadowMapSize <= 1024 ? 0.32 : 0.38;
   const buf = renderer.getDrawingBufferSize(new THREE.Vector2());
   const rt = new THREE.WebGLRenderTarget(
     Math.max(2, Math.round(buf.x * scale)),
@@ -73,6 +76,7 @@ export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
     },
   );
   rt.scissorTest = true;
+  const size = new THREE.Vector2();
 
   const landMat = new THREE.MeshLambertMaterial({
     vertexColors: true,
@@ -112,16 +116,49 @@ export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
   const skip: THREE.Object3D[] = [];
   let hidden: Uint8Array = new Uint8Array(256);
   let age = 1e9;
+  const farOff = (o: THREE.Object3D) => {
+    const m = o.matrixWorld.elements;
+    const dx = m[12] - POND.x;
+    const dz = m[14] - POND.z;
+    return dx * dx + dz * dz > FOLK_R2;
+  };
   const collect = (o: THREE.Object3D) => {
     if (o === camera)
       skip.push(o); // the weapon hangs off the camera
     else if (o !== land && SKIP.test(o.name)) skip.push(o);
+    else if (FOLK.test(o.name) && farOff(o)) skip.push(o);
     else for (const c of o.children) collect(c);
   };
   let failed = false;
+  // A steady view reuses the last image for one frame: it is looked up by world position, so it
+  // stays in place. Any quick move draws a fresh one.
+  let fresh = false;
+  const seen = new THREE.Matrix4();
+  const steady = () => {
+    const a = seen.elements;
+    const b = camera.matrixWorld.elements;
+    const turn = a[8] * b[8] + a[9] * b[9] + a[10] * b[10];
+    const move =
+      Math.abs(a[12] - b[12]) +
+      Math.abs(a[13] - b[13]) +
+      Math.abs(a[14] - b[14]);
+    return turn > 0.9994 && move < 0.2;
+  };
 
   const render = () => {
     if (failed) return;
+    let reuse = fresh;
+    fresh = false;
+    // follow the drawing buffer: window size and pixel ratio both change it
+    renderer.getDrawingBufferSize(size);
+    if (!size.equals(buf)) {
+      buf.copy(size);
+      rt.setSize(
+        Math.max(2, Math.round(size.x * scale)),
+        Math.max(2, Math.round(size.y * scale)),
+      );
+      reuse = false; // the old image went with the old size
+    }
     camera.updateWorldMatrix(true, false);
     camPos.setFromMatrixPosition(camera.matrixWorld);
     const dist =
@@ -157,6 +194,9 @@ export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
       y0 = -LIMIT;
     }
     if (x0 > 1 || x1 < -1 || y0 > 1 || y1 < -1) return;
+    if (reuse && steady()) return;
+    seen.copy(camera.matrixWorld);
+    fresh = true;
     x0 = Math.max(-LIMIT, x0 - PAD_X);
     x1 = Math.min(LIMIT, x1 + PAD_X);
     y0 = Math.max(-LIMIT, y0 - PAD_Y);
@@ -245,23 +285,12 @@ export function createPondMirror(ctx: GameContext, waterY: number): PondMirror {
   };
   ctx.beforeRender.push(render);
 
-  const size = new THREE.Vector2();
-  const onResize = () => {
-    renderer.getDrawingBufferSize(size);
-    rt.setSize(
-      Math.max(2, Math.round(size.x * scale)),
-      Math.max(2, Math.round(size.y * scale)),
-    );
-  };
-  window.addEventListener("resize", onResize);
-
   return {
     texture: rt.texture,
     matrix,
     uvMax,
     strength,
     dispose() {
-      window.removeEventListener("resize", onResize);
       const i = ctx.beforeRender.indexOf(render);
       if (i >= 0) ctx.beforeRender.splice(i, 1);
       land.removeFromParent();

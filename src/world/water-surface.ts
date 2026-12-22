@@ -102,7 +102,7 @@ void RE_Direct_Water(const in IncidentLight l, const in vec3 gp, const in vec3 g
   o.directDiffuse += max(L.y, 0.0) * l.color;
   vec3 H = normalize(L + wV);
   vec2 d = -H.xz / max(H.y, 0.05) - wSpark;
-  float s2 = wVar + 0.0007;
+  float s2 = wVar * 0.5 + 0.00022;
   float P = exp(-dot(d, d) / (2.0 * s2)) / (6.2832 * s2);
   float F = 0.02 + 0.98 * pow(1.0 - clamp(dot(wV, H), 0.0, 1.0), 5.0);
   wGlint += min(F * P / (4.0 * max(wV.y, 0.06)), 9.0) * step(0.0, L.y) * l.color;
@@ -131,19 +131,19 @@ float g0 = texture2D(uNoise, wp * 0.013 - wind * uTime * 0.010).r;
 float g1 = texture2D(uNoise, wp * 0.034 - wind * uTime * 0.022).b;
 float gust = smoothstep(0.36, 0.68, g0 * 0.62 + g1 * 0.38);
 float open_ = smoothstep(0.0, 0.9, wDepth);
-float amp = mix(0.16, 1.0, gust) * mix(0.45, 1.0, open_);
+float amp = mix(0.27, 1.0, gust) * mix(0.5, 1.0, open_);
 
 vec2 a1 = ripple(wp, vec2(0.85, 0.53), 13.0, 0.55, 0.0);
 vec2 a2 = ripple(wp, vec2(0.36, 0.93), 8.3, 0.42, 0.0);
 vec2 b1 = ripple(wp, vec2(0.98, 0.17), 3.7, 0.30, 0.0);
 vec2 b2 = ripple(wp, vec2(0.55, 0.84), 2.3, 0.23, 0.0);
 vec2 c1 = ripple(wp, vec2(0.80, 0.60), 0.83, 0.12, -0.7);
-wSlope = (a1 + a2) * 0.0085 * mix(0.55, 1.0, amp) + (b1 + b2) * 0.017 * amp + c1 * 0.022 * amp * amp;
+wSlope = (a1 + a2) * 0.0105 * mix(0.5, 1.0, amp) + (b1 + b2) * 0.025 * amp + c1 * 0.034 * amp * amp;
 wNet = length(b1 + b2 * 0.9 + a2 * 0.4);
 
 // what is smaller than a pixel only widens the reflection
 float px = wDist * 0.0011 / max(wV.y, 0.03);
-wVar = amp * amp * (0.0007 * (1.0 - exp(-px * 1.6)) + 0.0008 * (1.0 - exp(-px * 7.0)));
+wVar = amp * amp * (0.0014 * (1.0 - exp(-px * 1.6)) + 0.0016 * (1.0 - exp(-px * 7.0)));
 
 // rings from feet, arrows and floating things
 for (int i = 0; i < ${RING_COUNT}; i++) {
@@ -155,14 +155,14 @@ for (int i = 0; i < ${RING_COUNT}; i++) {
   float env = exp(-r * r * 9.0 - age) * uRings[i].w * smoothstep(0.0, 0.12, age);
   wSlope += (q / d) * cos(r * 15.0) * env * 0.22;
 }
-wSpark = wSlope + ripple(wp, vec2(0.7, -0.71), 0.61, 0.17, -2.5) * 0.03 * amp;
+wSpark = wSlope + ripple(wp, vec2(0.7, -0.71), 0.61, 0.17, -2.5) * (0.026 + 0.034 * amp);
 `;
 
 const COMPOSE = /* glsl */ `
 {
   float lap = 0.012 * sin(uTime * 0.9 + wp.x * 0.7 + wp.y * 1.1) + 0.03 * (g1 - 0.5);
   float d = max(wDepth + lap * smoothstep(0.0, 0.03, wDepth), 0.0);
-  float edge = smoothstep(0.0, 0.07, d);
+  float edge = smoothstep(0.0, 0.09, d);
 
   // Fresnel, flattened by the ripples too small to see
   float nv = clamp(dot(wV, normalize(vec3(-wSlope.x, 1.0, -wSlope.y))), 0.0, 1.0);
@@ -176,15 +176,19 @@ const COMPOSE = /* glsl */ `
   #ifdef USE_FOG
   refl = mix(fogColor * 0.4, refl, uReflK);
   #endif
-  refl *= 1.0 + 0.35 * uNight;
+  // starlight: keep the pond readable at night
+  refl *= 1.0 + 2.4 * uNight;
+  #ifdef USE_FOG
+  refl += fogColor * 0.62 * uNight;
+  #endif
 
   // light on its way in and out again
   float path = d + d / sqrt(1.0 - (1.0 - wV.y * wV.y) * 0.5625);
-  float T = exp(-path * 1.25);
+  float T = exp(-path * 0.9);
   vec3 sun = reflectedLight.directDiffuse;
   vec3 all_ = (sun + reflectedLight.indirectDiffuse) * RECIPROCAL_PI;
-  vec3 murk = mix(vec3(0.0065, 0.0125, 0.0065), vec3(0.046, 0.042, 0.017), exp(-d * 2.2));
-  vec3 body = murk * all_ * (1.0 - T);
+  vec3 murk = mix(vec3(0.0075, 0.0135, 0.0065), vec3(0.048, 0.042, 0.015), exp(-d * 1.7));
+  vec3 body = murk * all_ * (1.0 - T) * (1.0 + 1.8 * uNight);
   // sunlight drawn into a net on the shallow bed
   float net = pow(max(1.0 - wNet * 0.55, 0.0), 3.0);
   body += sun * net * T * vec3(0.026, 0.024, 0.012) * smoothstep(0.03, 0.2, d) * (0.35 + 0.65 * amp);
@@ -192,10 +196,11 @@ const COMPOSE = /* glsl */ `
   // a thin skin of pollen and dust that collects in the still water by the bank
   float n0 = texture2D(uNoise, wp * 0.09 + wSlope * 0.4 + uTime * 0.0012).a;
   float n1 = texture2D(uNoise, wp * 0.83 + uTime * 0.002).a;
-  float film = smoothstep(0.52, 0.8, n0 * 0.6 + g1 * 0.45) * smoothstep(0.35, 0.75, n1) * (1.0 - gust) * (1.0 - smoothstep(0.3, 1.1, d)) * 0.3;
+  float film = smoothstep(0.52, 0.8, n0 * 0.6 + g1 * 0.45) * smoothstep(0.35, 0.75, n1) * (1.0 - gust) * (1.0 - smoothstep(0.3, 1.1, d)) * smoothstep(0.06, 0.3, wV.y) * 0.22;
 
   vec3 col = refl * F + wGlint + (1.0 - F) * body;
-  float a = 1.0 - (1.0 - F) * T * 0.86;
+  // soaked ground is darker than dry ground
+  float a = 1.0 - (1.0 - F) * T * 0.66;
   col = mix(col, vec3(0.11, 0.105, 0.05) * all_, film);
   a = mix(a, 1.0, film);
   diffuseColor.a = clamp(a * edge, 0.0, 1.0);
