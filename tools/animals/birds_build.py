@@ -207,7 +207,7 @@ def wings(m, tube, bvh, lod):
         hit = bvh.ray_cast(Vector((0.4, y, z)), Vector((-1, 0, 0)))
         if hit[0] is not None:
             x = max(x, hit[0].x + 0.0015)
-        return max(x, 0.030)
+        return max(x, 0.022)
 
     def soft(z, y):
         return float(np.mean([flank(z + a, y + b) for a in (-0.008, 0, 0.008) for b in (-0.008, 0, 0.008)]))
@@ -244,6 +244,10 @@ def wings(m, tube, bvh, lod):
             return unit(acr - n * (acr @ n))
 
         P, U, F, N = blade(ts, kind, w, path, across, normal, box)
+        for q in P:
+            hit = bvh.ray_cast(Vector((q[0], 1, q[2])), Vector((0, -1, 0)))
+            if hit[0] is not None and q[1] > hit[0].y + lift * 0.3:
+                q[1] = hit[0].y + lift * 0.3
         oacr = unit(np.cross(od, A(0, 1, 0)))
         if oacr[0] < 0:
             oacr = -oacr
@@ -255,7 +259,7 @@ def wings(m, tube, bvh, lod):
             m.openn.append((len(m.v) - len(P), (N if part is None else ON) * k))
 
     ns, np_ = W["n"]
-    three, two = A(0, 0.5, 0.86, 0.985), A(0, 0.62, 0.96)
+    three, two = A(0, 0.5, 0.86, 0.985), A(0, 0.52, 0.83, 0.975)
     rng = np.random.default_rng(9)
     if lod:
         three, two, ns, np_ = A(0, 0.95), A(0, 0.95), 3, 2
@@ -271,12 +275,12 @@ def wings(m, tube, bvh, lod):
         tip = lerp(p1, p0, k) + rng.normal(0, 0.0025, 2)
         feather(lerp(b1, b0, k), tip, w * wide, "flight", B.FLIGHT[i % 3], 0.0026 + 0.0011 * i, elbow + (wrist - elbow) * (1.05 - 1.35 * k), unit(A(0.10 - 0.25 * k, 0, -1)), W["chord"], 0.032 * wide, 0.001 * i, three, 1, sag=0.004)
     if not lod:
-        for row, (key, n, lift, back, ol) in enumerate((("gre", 7, 0.0120, 0.0, 0.070), ("med", 6, 0.0135, 0.020, 0.050), ("les", 6, 0.0140, 0.036, 0.046))):
+        for row, (key, n, lift, back, ol) in enumerate((("gre", 7, 0.0120, 0.0, 0.070), ("med", 7, 0.0135, 0.020, 0.050), ("les", 7, 0.0140, 0.036, 0.046))):
             q0, q1, ln, w = W[key]
             for i in range(n):
                 k = i / (n - 1)
                 b = lerp(q1, q0, k)
-                b = b + rng.normal(0, 0.0022, 2)
+                b = b + rng.normal(0, 0.003, 2) + A(-0.016 * math.sin(math.pi * k) + (0.004 if i % 2 else -0.004), 0)
                 p = b + A(-1, -0.16 + 0.26 * k + rng.normal(0, 0.04)) * ln * rng.uniform(0.92, 1.08)
                 x = 1.55 - 1.85 * k
                 ob = elbow + (wrist - elbow) * x if x < 1 else wrist + (hand - wrist) * (x - 1) * 1.6
@@ -315,7 +319,20 @@ def fan(m, tube, lod):
             q = np.cross(side_v, tg)
             return unit(q if q @ n > 0 else -q)
 
-        P, U, F, N = blade(ts, kind, w, path, lambda t: side_v, lift, box, camber=w * 0.08)
+        def across(t):
+            if not arc:
+                return side_v
+            tg = unit(path(t + 0.02) - path(max(t - 0.02, 0)))
+            return unit(np.cross(tg, A(1, 0, 0)) * 0.92 + A(0.42, 0, 0))
+
+        def face(t):
+            if not arc:
+                return lift(t)
+            tg = unit(path(t + 0.02) - path(max(t - 0.02, 0)))
+            q = np.cross(across(t), tg)
+            return unit(q if q[0] > 0 else -q)
+
+        P, U, F, N = blade(ts, kind, w, path, across, face, box, camber=w * 0.08)
         for s in (1, -1):
             k = M if s < 0 else 1
             m.add(P * k, U, (0 if part == 0 else T, T, 0), F, nhint=N * k)
@@ -348,7 +365,7 @@ def fan(m, tube, lod):
     for i in range(n):
         k = i / max(1, n - 1)
         a = math.radians(68 - 26 * k)
-        put(u0 + A(0.003 + 0.013 * k, 0.002 - 0.012 * k, 0.026), A(0.03 + 0.14 * k, math.sin(a), -math.cos(a)), A(1.0, 0.25, 0.25), 0.400 - 0.190 * k, 0.034 - 0.006 * k, "sickle", B.TAIL[2], arc=(84 - 30 * k, -62 + 14 * k, 0.05 + 0.16 * k), ts=(0, 0.5, 0.9) if lod else (0, 0.18, 0.36, 0.54, 0.72, 0.88))
+        put(u0 + A(0.003 + 0.013 * k, 0.002 - 0.012 * k, 0.026), A(0.03 + 0.14 * k, math.sin(a), -math.cos(a)), A(1.0, 0.25, 0.25), 0.400 - 0.190 * k, 0.044 - 0.012 * k, "sickle", B.TAIL[2], arc=(84 - 30 * k, -62 + 14 * k, 0.05 + 0.16 * k), ts=(0, 0.5, 0.9) if lod else (0, 0.18, 0.36, 0.54, 0.72, 0.88))
     # saddle hackles hanging down both sides of the tail
     if lod:
         return
@@ -438,11 +455,11 @@ def legs(m, tube, lod):
             else:
                 st, rs = (0, 0.22, 0.42, 0.55, 0.80, 0.90, 1.06), (1.05, 1.0, 0.80, 0.94, 0.76, 0.52, 0.06)
             path = [A(foot[0], y(min(t, 1)) - (0.002 if t > 1 else 0), foot[2]) + d * ln * t for t in st]
-            P, U, F = tubes(path, [fr * q for q in rs], 3 if lod else 6, B.SCALE, 0.40, 1.0, 0.85, up=A(0, -1, 0))
+            P, U, F = tubes(path, [fr * q for q in rs], 3 if lod else 5, B.SCALE, 0.40, 1.0, 0.85, up=A(0, -1, 0))
             if not lod:
-                U[-14:] = B.box_uv(B.BEAK, np.repeat([0.05, 0.4], 7), 0)
+                U[-12:] = B.box_uv(B.BEAK, np.repeat([0.94, 0.985], 6), 0)
                 P = np.vstack([P])
-            w = B.smooth(0.12, 0.6, np.repeat(st, (3 if lod else 6) + 1))
+            w = B.smooth(0.12, 0.6, np.repeat(st, (3 if lod else 5) + 1))
             S = np.stack([np.full(len(w), ft), np.full(len(w), tt), w], 1)
             add(P, U, S, F)
             tips.append((d, ln, y))
@@ -544,9 +561,9 @@ def head(m, tube, lod):
 
     # comb: a notched blade along the top of the skull
     cock = name == "rooster"
-    zs = [ez - 0.036 * big, ez + 0.022 * big]
-    hgt = 0.017 if not cock else 0.043
-    pts = [0.10, 0.55, 0.30, 0.86, 0.42, 1.0, 0.45, 0.90, 0.35, 0.62, 0.12]
+    zs = [ez - 0.036 * big - 0.006 * cock, ez + 0.022 * big]
+    hgt = 0.016 if not cock else 0.037
+    pts = [0.12, 0.62, 0.48, 0.88, 0.58, 1.0, 0.60, 0.92, 0.52, 0.66, 0.14]
     if lod:
         pts = [0.1, 0.8, 0.9, 0.5]
     P, U, F = [], [], []
@@ -559,7 +576,7 @@ def head(m, tube, lod):
         lean = -0.35 * h * hgt * (1 - t) * (1.2 if cock else 0.6)
         th = 0.0034 * big * (1.2 if cock else 1)
         droop = 0 if cock else 0.0025 * h  # a hen's comb flops to one side
-        for x, f in ((-th, 0), (-th * 0.75, 0.45), (0, 1), (th * 0.75, 0.45), (th, 0)):
+        for x, f in ((-th, 0), (-th * 0.75, 0.5), (0, 1), (th * 0.75, 0.5), (th, 0)):
             P.append(A(x + droop * f * f * 2, ybase + f * h * hgt, z + lean * f))
             U.append(B.box_uv(B.SKIN, 0.05 + 0.9 * t, f * h * 1.6 - 0.8))
     m.add(P, U, (H, H, 0), grid(n, 5))
@@ -686,7 +703,7 @@ def build(name, lod, count):
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-for bird, count in (("hen", 72), ("rooster", 52), ("duck", 60)):
+for bird, count in (("hen", 52), ("rooster", 14), ("duck", 54)):
     for o in list(bpy.data.objects):
         bpy.data.objects.remove(o)
     for lod in (0, 1):

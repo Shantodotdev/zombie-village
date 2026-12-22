@@ -37,12 +37,7 @@ export const POSE_STATE = PARTS * 12;
 
 export type Shape = "hen" | "rooster" | "duck";
 export type Plumage =
-  | "brown"
-  | "white"
-  | "speckled"
-  | "rooster"
-  | "drake"
-  | "duck";
+  "brown" | "white" | "speckled" | "rooster" | "drake" | "duck";
 
 export interface BirdShape {
   /** Where each part turns, at rest. */
@@ -113,6 +108,7 @@ vec3 transformed = vec3(dot(bm0, birdP), dot(bm1, birdP), dot(bm2, birdP));
 
 const FRAG_PARS = /* glsl */ `
 uniform vec3 uLid;
+uniform float uMatt;
 uniform float uGlint;
 varying float vBlink;
 `;
@@ -126,6 +122,8 @@ float lid = birdEye * smoothstep(-0.06, 0.06, eyeAt.y + mix(-1.12, 1.12, vBlink)
 diffuseColor.rgb = mix(diffuseColor.rgb, uLid * (0.8 + 0.2 * sin(eyeAt.y * 24.0)), lid);
 birdEye *= 1.0 - lid;
 float birdRough = texture2D(normalMap, vMapUv).b;
+// plumages share one map; only some of them have glossy bodies
+birdRough = mix(birdRough, max(birdRough, 0.62), uMatt * step(vMapUv.y, 0.547));
 // smooth feathers shine green, and blue where they turn away
 float shine = smoothstep(0.42, 0.28, birdRough) * (1.0 - step(0.5, birdEye + lid)) * step(vMapUv.y, 0.86);
 {
@@ -232,10 +230,7 @@ export class Flock {
     this.garbage.push(this.tex);
   }
 
-  async build(
-    assets: Assets,
-    shapes: Record<Shape, BirdShape>,
-  ): Promise<void> {
+  async build(assets: Assets, shapes: Record<Shape, BirdShape>): Promise<void> {
     const pose = { value: this.tex };
     const depth = new THREE.MeshDepthMaterial({
       side: THREE.DoubleSide,
@@ -276,6 +271,7 @@ export class Flock {
           Object.assign(sh.uniforms, {
             uPose: pose,
             uLid: lid,
+            uMatt: { value: plumage === "duck" ? 1 : 0 },
             uGlint: this.glint,
           });
           sh.vertexShader = sh.vertexShader
@@ -287,6 +283,11 @@ export class Flock {
             .replace("#include <map_fragment>", FRAG_COLOR)
             .replace("#include <roughnessmap_fragment>", FRAG_ROUGH)
             .replace("#include <metalnessmap_fragment>", FRAG_METAL)
+            .replace(
+              "#include <lights_physical_fragment>",
+              // loose feathers scatter light, they hardly mirror the sky
+              "#include <lights_physical_fragment>\nmaterial.specularColor *= mix(0.4, 1.0, max(shine, birdEye));\nmaterial.specularColorBlended = mix(material.specularColor, diffuseColor.rgb, metalnessFactor);",
+            )
             .replace("#include <normal_fragment_maps>", FRAG_NORMAL)
             .replace("#include <opaque_fragment>", FRAG_GLINT);
         };

@@ -320,7 +320,7 @@ def vane(base, tip=None, shaft=None, lace=None, bars=None, vermi=0.0, rough=0.6)
         if lace is not None:
             c = mix(c, lace, smooth(0.28, 0.12, e + 0.08 * nz))
         if shaft is not None:
-            c = mix(c, shaft, F.shaft[sl] * 0.85)
+            c = mix(c, shaft, F.shaft[sl] * 0.45)
         return c, np.full(t.shape, rough)
 
     return f
@@ -393,15 +393,15 @@ def rooster_body(F, rnd, edge):
 
 
 def rooster_flight(i, t, s, e, F, sl):
-    bay = C(0.52, 0.27, 0.10)
+    bay = C(0.42, 0.20, 0.075)
     c = mix(np.broadcast_to(bay, t.shape + (3,)), C(0.06, 0.06, 0.055), smooth(-0.1, 0.25, s + (0.6 if i > 2 else 0)))
-    return mix(c, C(0.05, 0.06, 0.055), smooth(0.80, 0.90, t)), np.full(t.shape, 0.5)
+    return mix(c, C(0.05, 0.06, 0.055), smooth(0.80, 0.90, t)), np.full(t.shape, 0.62)
 
 
 def rooster_covert(i, t, s, e, F, sl):
     if i < 3:
-        return vane(C(0.045, 0.075, 0.070), C(0.03, 0.12, 0.10), rough=0.30)(i, t, s, e, F, sl)
-    return vane(C(0.43, 0.12, 0.05), C(0.50, 0.15, 0.06), rough=0.45)(i, t, s, e, F, sl)
+        return vane(C(0.030, 0.050, 0.047), C(0.025, 0.085, 0.070), rough=0.55)(i, t, s, e, F, sl)
+    return vane(C(0.31, 0.080, 0.038), C(0.37, 0.105, 0.045), rough=0.6)(i, t, s, e, F, sl)
 
 
 def rooster_hackle(i, t, s, e, F, sl):
@@ -471,8 +471,8 @@ def speculum(grey):
         c = np.broadcast_to(grey, t.shape + (3,)).copy()
         r = np.full(t.shape, 0.55)
         if i < 3:
-            blue = smooth(0.56, 0.60, t)
-            c = mix(c, mix(np.broadcast_to(C(0.045, 0.12, 0.42), t.shape + (3,)), C(0.12, 0.08, 0.36), smooth(-1, 1, s)), blue)
+            blue = smooth(0.66, 0.69, t)
+            c = mix(c, mix(np.broadcast_to(C(0.055, 0.115, 0.275), t.shape + (3,)), C(0.10, 0.08, 0.25), smooth(-1, 1, s)), blue)
             r = r * (1 - blue) + 0.26 * blue
             c = mix(c, C(0.03, 0.03, 0.035), smooth(0.86, 0.88, t))
             c = mix(c, C(0.88, 0.87, 0.84), smooth(0.94, 0.955, t))
@@ -487,8 +487,8 @@ def duck_covert(grey, body):
     def f(i, t, s, e, F, sl):
         if i < 2:  # greater coverts: white, then black at the tip
             c = np.broadcast_to(grey, t.shape + (3,)).copy()
-            c = mix(c, C(0.86, 0.85, 0.82), smooth(0.80, 0.83, t))
-            return mix(c, C(0.04, 0.04, 0.045), smooth(0.91, 0.93, t)), np.full(t.shape, 0.55)
+            c = mix(c, C(0.86, 0.85, 0.82), smooth(0.84, 0.86, t))
+            return mix(c, C(0.04, 0.04, 0.045), smooth(0.92, 0.94, t)), np.full(t.shape, 0.55)
         return body(i, t, s, e, F, sl)
 
     return f
@@ -524,8 +524,8 @@ PLUMAGE = {
         ),
         "speckled": dict(
             CHICKEN, body=spotted, leg=C(0.66, 0.56, 0.36),
-            flight=lambda i, t, s, e, F, sl: vane(C(0.085, 0.085, 0.09), tip=C(0.10, 0.10, 0.105), shaft=C(0.03, 0.03, 0.03), lace=C(0.16, 0.16, 0.16), rough=0.48)(i, t, s, e, F, sl) if i % 3 else spot(i, t, s, e, F, sl),
-            covert=lambda i, t, s, e, F, sl: spot(i, t, s, e, F, sl) if i % 2 == 0 else vane(C(0.08, 0.08, 0.085), lace=C(0.16, 0.16, 0.16), rough=0.45)(i, t, s, e, F, sl),
+            flight=lambda i, t, s, e, F, sl: vane(C(0.085, 0.085, 0.09), tip=C(0.10, 0.10, 0.105), shaft=C(0.03, 0.03, 0.03), lace=C(0.13, 0.13, 0.13), rough=0.62)(i, t, s, e, F, sl) if i % 3 else spot(i, t, s, e, F, sl),
+            covert=lambda i, t, s, e, F, sl: spot(i, t, s, e, F, sl) if i % 2 == 0 else vane(C(0.08, 0.08, 0.085), lace=C(0.13, 0.13, 0.13), rough=0.62)(i, t, s, e, F, sl),
             tail=lambda i, t, s, e, F, sl: spot(i, t, s, e, F, sl) if i == 0 else vane(C(0.06, 0.065, 0.07), rough=0.42)(i, t, s, e, F, sl),
             hackle=vane(C(0.08, 0.08, 0.085), C(0.7, 0.68, 0.63)),
         ),
@@ -547,7 +547,7 @@ PLUMAGE = {
 
 
 def spot(i, t, s, e, F, sl):
-    c, r = vane(C(0.08, 0.08, 0.085), lace=C(0.16, 0.16, 0.16), rough=0.45)(i, t, s, e, F, sl)
+    c, r = vane(C(0.08, 0.08, 0.085), lace=C(0.13, 0.13, 0.13), rough=0.62)(i, t, s, e, F, sl)
     return mix(c, C(0.84, 0.82, 0.77), smooth(0.86, 0.91, t - 0.05 * np.abs(s) + 0.03)), r
 
 

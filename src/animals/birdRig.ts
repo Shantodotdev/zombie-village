@@ -31,12 +31,12 @@ const v5 = V();
 const mBody = new THREE.Matrix4();
 const mPart = new THREE.Matrix4();
 const mAll = new THREE.Matrix4();
+const SIDES = [1, -1] as const;
 const ONE = new THREE.Vector3(1, 1, 1);
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 /** 0..1..0 over x = 0..1 */
-const bump = (x: number) =>
-  x <= 0 || x >= 1 ? 0 : Math.sin(Math.PI * x) ** 2;
+const bump = (x: number) => (x <= 0 || x >= 1 ? 0 : Math.sin(Math.PI * x) ** 2);
 
 interface Foot {
   /** On the ground, world space. */
@@ -133,7 +133,7 @@ export class BirdRig {
     this.legA = j[PART.drumL]!.distanceTo(j[PART.shankL]!);
     this.legB = j[PART.shankL]!.distanceTo(j[PART.footL]!);
     // sitting: the belly comes down to the ground
-    this.fold = kind === "hen" ? 0.112 : kind === "rooster" ? 0.162 : 0.078;
+    this.fold = kind === "hen" ? 0.12 : kind === "rooster" ? 0.178 : 0.08;
     const foot = (side: 1 | -1): Foot => ({
       at: V(),
       from: V(),
@@ -213,8 +213,7 @@ export class BirdRig {
     this.crowT += dt;
     this.shakeT += dt;
     const crow =
-      smoothstep(this.crowT, 0, 0.35) *
-      (1 - smoothstep(this.crowT, 1.9, 2.3));
+      smoothstep(this.crowT, 0, 0.35) * (1 - smoothstep(this.crowT, 1.9, 2.3));
     const shake =
       this.shakeT < 0.9
         ? Math.sin(this.shakeT * 52) * bump(this.shakeT / 0.9)
@@ -315,7 +314,7 @@ export class BirdRig {
     // ---------------------------------------------------------- wings
     this.beat += dt * lerp(11, 15, this.flap) * Math.PI * (duck ? 1 : 1.15);
     const beat = Math.sin(this.beat);
-    for (const side of [1, -1] as const) {
+    for (const side of SIDES) {
       const part = side > 0 ? PART.wingL : PART.wingR;
       const lift =
         s.open * (0.25 + beat * 0.95) +
@@ -410,7 +409,11 @@ export class BirdRig {
         const q = (p - stance) / (1 - stance);
         if (f.swing < 0) f.from.copy(f.at);
         f.swing = q;
-        this.home(f, (this.v * stance * stride) / Math.max(speed, 0.05) / 2, v1);
+        this.home(
+          f,
+          (this.v * stance * stride) / Math.max(speed, 0.05) / 2,
+          v1,
+        );
         const e = q * q * (3 - 2 * q);
         f.at.lerpVectors(f.from, v1, e);
         f.yaw = this.yaw;
@@ -444,7 +447,8 @@ export class BirdRig {
         v3.z = lerp(v3.z, this.z + fz * 0.05 * k - fx * f.side * 0.03, s.sit);
         v3.y = lerp(v3.y, ground + ankle * 0.7, s.sit);
       }
-      const rake = this.scratch.t * 1.9 - (this.scratch.side === f.side ? 0 : 1);
+      const rake =
+        this.scratch.t * 1.9 - (this.scratch.side === f.side ? 0 : 1);
       if (rake > 0 && rake < 1 && !loose && speed < 0.15) {
         // reach forward, then rake back over the ground
         const go = rake < 0.35 ? rake / 0.35 : 1 - (rake - 0.35) / 0.65;
@@ -603,7 +607,9 @@ export class BirdRig {
       if (this.thrust ? ahead < -step * 0.42 : ahead > step * 0.5)
         this.thrust = !this.thrust;
       const go = this.thrust ? step * 0.55 : 0;
-      const kx = this.thrust ? 34 : 34 * (1 - nod * smoothstep(this.v, 0.03, 0.12));
+      const kx = this.thrust
+        ? 34
+        : 34 * (1 - nod * smoothstep(this.v, 0.03, 0.12));
       h.x = damp(h.x, p.x + fx * go * nod, Math.max(kx, 0.4), dt);
       h.z = damp(h.z, p.z + fz * go * nod, Math.max(kx, 0.4), dt);
       // sideways it follows, or turning would leave it behind
@@ -650,7 +656,10 @@ export class BirdRig {
       v2.y -= 0.03;
       v2.z += 0.09 + 0.012 * Math.sin(t * 6);
       p.lerp(v2, s.upend);
-      qHead.slerp(qB.setFromAxisAngle(X, 0.25 + 0.2 * Math.sin(t * 5)), s.upend);
+      qHead.slerp(
+        qB.setFromAxisAngle(X, 0.25 + 0.2 * Math.sin(t * 5)),
+        s.upend,
+      );
     }
     // ---- beak in the feathers
     const pre = Math.abs(s.preen);
@@ -692,7 +701,7 @@ export class BirdRig {
     v2.subVectors(j[PART.neck1]!, base).normalize(); // direction at the chest
     v3.set(0, 0.86, 0.5).normalize().applyQuaternion(qHead); // and into the skull
     const len = Math.max(p.distanceTo(base), 0.05);
-    const k0 = len * 0.42;
+    const k0 = len * (0.42 - 0.2 * Math.max(pre, tuck));
     const k1 = len * 0.34;
     for (let i = 0; i < 3; i++) {
       const part = PART.neck1 + i;
@@ -746,7 +755,9 @@ export class BirdRig {
 
     // a small pendulum
     const w = this.wattle;
-    v3.set(0, -1, 0).applyQuaternion(qInv).applyQuaternion(qB.copy(qHead).invert());
+    v3.set(0, -1, 0)
+      .applyQuaternion(qInv)
+      .applyQuaternion(qB.copy(qHead).invert());
     const hang = clamp(Math.atan2(-v3.z, Math.max(-v3.y, 0.2)), -0.9, 0.9);
     w.v += ((hang + g.yaw * 0.1 - w.a) * 160 - w.v * 9) * Math.min(dt, 0.03);
     w.a = clamp(w.a + w.v * Math.min(dt, 0.03), -1.2, 1.2);
