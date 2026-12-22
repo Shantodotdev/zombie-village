@@ -9,6 +9,7 @@ import { sfx } from "../player/audio";
 import { weaponStatus as ws } from "../player/status";
 import { loadBody, loadStandIn, loadTools } from "./models";
 import { PEOPLE, settle, type Tool } from "./roster";
+import { Graveyard } from "./graves";
 import { LIFE, Villager, type World } from "./villager";
 
 const RULE = {
@@ -43,6 +44,7 @@ export interface Villagers extends System {
 class DoorPrey implements Prey {
   readonly isDoor = true;
   readonly position: THREE.Vector3;
+  readonly out: THREE.Vector3;
   warned = -100;
   constructor(
     private ctx: GameContext,
@@ -51,6 +53,7 @@ class DoorPrey implements Prey {
     private onBreak: (d: DoorPrey) => void,
     private onHit: (d: DoorPrey) => void,
   ) {
+    this.out = door.out;
     this.position = door.spec.sill.clone().addScaledVector(door.out, 0.4);
     this.position.y = ctx.terrain.heightAt(this.position.x, this.position.z);
   }
@@ -212,6 +215,7 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
   let lastPhase = "";
   let rung = false;
   let strayed: Villager | null = null;
+  const graves = new Graveyard(ctx);
   let lastStray = "";
 
   function pickStray(): void {
@@ -241,8 +245,9 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
       for (const d of doors!.list) d.repair();
       let k = 0;
       for (const v of people) {
-        if (!v.alive) v.bury();
-        else {
+        if (!v.alive) {
+          if (v.bury()) graves.bury(v.who.name);
+        } else {
           v.gift = true;
           if (v.state === "inside") {
             v.door = v.own;

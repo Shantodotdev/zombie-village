@@ -48,6 +48,9 @@ export interface World {
 
 const _way = { x: 0, z: 0 };
 const _v = new THREE.Vector3();
+const _axis = new THREE.Vector3();
+const _pq = new THREE.Quaternion();
+const _tq = new THREE.Quaternion();
 
 function turn(from: number, to: number, most: number): number {
   let d = (to - from) % (Math.PI * 2);
@@ -124,6 +127,24 @@ export class Villager implements Prey {
           q: o.quaternion.clone(),
         });
     });
+    for (const [name, share] of [
+      ["neck_01", 0.4],
+      ["head", 0.6],
+    ] as const) {
+      const bone = this.model.getObjectByName(name);
+      if (bone)
+        this.neck.push({
+          bone,
+          share,
+          base: new THREE.Quaternion(),
+          turned: false,
+        });
+    }
+    for (const m of this.meshes) {
+      const index = m.morphTargetDictionary?.blink;
+      if (index !== undefined && m.morphTargetInfluences)
+        this.lids.push({ influences: m.morphTargetInfluences, index });
+    }
     this.root.visible = false;
     w.ctx.scene.add(this.root);
   }
@@ -570,7 +591,10 @@ export class Villager implements Prey {
     const every = this.distToCam > 60 ? 3 : 1;
     this.skip += dt;
     if (++this.frame % every === 0) {
+      this.unlook();
       this.mixer.update(this.skip);
+      this.root.updateMatrixWorld(true);
+      this.look(this.skip);
       this.skip = 0;
     }
     const cast = this.distToCam < 38;
@@ -702,10 +726,67 @@ export class Villager implements Prey {
     doll.apply();
   }
 
-  /** The dead are carried away in the morning. */
-  bury(): void {
+  /** The dead are carried away in the morning. False if that has been done. */
+  bury(): boolean {
+    if (this.buried) return false;
+    this.buried = true;
     this.doll?.dispose();
     this.doll = null;
     this.root.visible = false;
+    return true;
   }
+  private buried = false;
+
+  /** Eyes and head: follow the player when near, blink every few seconds. */
+  private look(dt: number): void {
+    const s = this.state;
+    const P = this.w.ctx.player.position;
+    const p = this.position;
+    let want = 0;
+    if (
+      this.distToCam < 7 &&
+      (s === "busy" || s === "wait" || s === "follow") &&
+      this.cur !== "chop" &&
+      this.cur !== "hoe" &&
+      this.cur !== "cower"
+    ) {
+      const a = turn(0, Math.atan2(P.x - p.x, P.z - p.z) - this.yaw, 9);
+      if (Math.abs(a) < 1.9) want = Math.max(-1.05, Math.min(1.05, a));
+    }
+    this.gaze += (want - this.gaze) * Math.min(1, dt * 4.5);
+    if (Math.abs(this.gaze) > 0.01)
+      for (const n of this.neck) {
+        n.base.copy(n.bone.quaternion);
+        n.bone.parent!.getWorldQuaternion(_pq).invert();
+        _axis.set(0, 1, 0).applyQuaternion(_pq);
+        n.bone.quaternion.premultiply(
+          _tq.setFromAxisAngle(_axis, this.gaze * n.share),
+        );
+        n.bone.updateMatrixWorld(true);
+        n.turned = true;
+      }
+    this.blinkT -= dt;
+    if (this.blinkT < 0) this.blinkT = 2 + Math.random() * 4;
+    const shut =
+      this.blinkT < 0.16 ? Math.sin((this.blinkT / 0.16) * Math.PI) : 0;
+    for (const m of this.lids) m.influences[m.index] = shut;
+  }
+
+  /** Undo the head turn before the animation is applied again. */
+  private unlook(): void {
+    for (const n of this.neck)
+      if (n.turned) {
+        n.bone.quaternion.copy(n.base);
+        n.turned = false;
+      }
+  }
+  private gaze = 0;
+  private blinkT = Math.random() * 4;
+  private neck: {
+    bone: THREE.Object3D;
+    share: number;
+    base: THREE.Quaternion;
+    turned: boolean;
+  }[] = [];
+  private lids: { influences: number[]; index: number }[] = [];
 }

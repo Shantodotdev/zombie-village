@@ -652,6 +652,14 @@ export class Zombie implements Damageable {
   hunt(prey: Prey): void {
     if (!this.alive || this.dawn || this.state === S.Dead) return;
     this.prey = prey;
+    this.place.copy(prey.position);
+    if (prey.out) {
+      // shoulder to shoulder along the wall, the late ones behind
+      const s = this.lane * 0.95;
+      const b = Math.abs(this.lane) * 0.25 + Math.random() * 0.35;
+      this.place.x += prey.out.z * s + prey.out.x * b;
+      this.place.z += -prey.out.x * s + prey.out.z * b;
+    }
     this.aggro = true;
     this.lastSeen = this.sh.now;
     if (this.state === S.Wander || this.state === S.Idle) {
@@ -672,8 +680,12 @@ export class Zombie implements Damageable {
   }
 
   private get quarry(): THREE.Vector3 {
-    return this.prey ? this.prey.position : this.sh.ctx.player.position;
+    const { prey } = this;
+    if (!prey) return this.sh.ctx.player.position;
+    return prey.isDoor ? this.place : prey.position;
   }
+  /** Its own spot in the crowd at a door. */
+  private place = new THREE.Vector3();
 
   /** Called by neighbours' screams. */
   hearAlert(): void {
@@ -992,9 +1004,19 @@ export class Zombie implements Damageable {
 
     const P = ctx.player.position;
     const Q = this.quarry;
-    const toX = Q.x - p.x;
-    const toZ = Q.z - p.z;
+    let toX = Q.x - p.x;
+    let toZ = Q.z - p.z;
     const d = Math.hypot(toX, toZ) || 1e-3;
+    const wall = this.prey?.out;
+    if (wall && d < 1.7) {
+      // in the crowd at a door: face the door, not the spot on the ground
+      toX = -wall.x * d;
+      toZ = -wall.z * d;
+    }
+    const inPlace =
+      !wall ||
+      d < 0.5 ||
+      (d < 1.7 && this.vx * this.vx + this.vz * this.vz < 0.06);
 
     // ---- state behaviour
     let want = 0;
@@ -1008,6 +1030,7 @@ export class Zombie implements Damageable {
         facePlayer = d < 4 && this.direct;
         if (
           this.direct &&
+          !wall &&
           d < 5 &&
           sh.now > this.avoidUntil &&
           sh.now > this.sidestepUntil
@@ -1015,11 +1038,12 @@ export class Zombie implements Damageable {
           this.dx = toX / d;
           this.dz = toZ / d;
         }
-        if (d <= this.cfg.attackRange * 0.85) want = 0;
+        if (d <= (wall ? 0.35 : this.cfg.attackRange * 0.85)) want = 0;
         if (
           ctx.player.alive &&
           this.attackCd <= 0 &&
-          d <= this.cfg.attackRange &&
+          inPlace &&
+          d <= (wall ? 1.7 : this.cfg.attackRange) &&
           (toX * Math.sin(this.yaw) + toZ * Math.cos(this.yaw)) / d > 0.75
         ) {
           this.beginAttack();
@@ -1069,7 +1093,8 @@ export class Zombie implements Damageable {
     // ---- velocity
     let tvx = 0;
     let tvz = 0;
-    if (want > 0.01) {
+    const atDoor = want <= 0.01 && !!this.prey?.isDoor;
+    if (want > 0.01 || atDoor) {
       tvx = this.dx * want;
       tvz = this.dz * want;
       // separation
@@ -1210,7 +1235,7 @@ export class Zombie implements Damageable {
       this.kbx += (toX / d) * 2.4;
       this.kbz += (toZ / d) * 2.4;
     }
-    const range = this.cfg.attackRange * 1.15 + 0.25;
+    const range = this.prey?.out ? 2 : this.cfg.attackRange * 1.15 + 0.25;
     const dot = (toX * Math.sin(this.yaw) + toZ * Math.cos(this.yaw)) / d;
     if (d <= range && dot > 0.2) {
       if (this.prey) {
