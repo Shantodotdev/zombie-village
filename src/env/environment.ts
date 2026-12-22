@@ -3,6 +3,7 @@ import { Sky } from "three/examples/jsm/objects/Sky.js";
 import type { GameContext, System } from "../core/types";
 import { TimeSystem, lerp, smoothstep } from "./timeOfDay";
 import { createNightDome, patchSkyForFog } from "./skyfx";
+import { createClouds } from "./clouds";
 import { createPost, type PostChain } from "./post";
 import { Ambience } from "./ambience";
 
@@ -76,7 +77,10 @@ const CLOUD_SHADE_DAY = C(0.48, 0.55, 0.7);
 const CLOUD_SHADE_GOLD = C(0.3, 0.22, 0.32);
 const ZENITH_DAY = C(0.68, 0.8, 0.97);
 const ZENITH_GOLD = C(0.92, 0.94, 1.0);
-const CLOUD_DARK = C(0.02, 0.028, 0.05);
+const CLOUD_LIT_GLOW = C(0.62, 0.24, 0.17);
+const CLOUD_LIT_NIGHT = C(0.02, 0.022, 0.04);
+const CLOUD_LIT_MOON = C(0.05, 0.062, 0.09);
+const CLOUD_SHADE_NIGHT = C(0.014, 0.02, 0.04);
 const SHAFT_DAY = C(0.09, 0.075, 0.05);
 const SHAFT_GOLD = C(0.3, 0.14, 0.05);
 const HEMI_GND_GOLD = C(0.22, 0.12, 0.07);
@@ -120,16 +124,20 @@ export async function createEnvironment(
   su.rayleigh.value = 1.3;
   su.mieCoefficient.value = 0.0035;
   su.mieDirectionalG.value = 0.85;
-  su.cloudCoverage.value = 0.34;
-  su.cloudDensity.value = 0.5;
-  su.cloudScale.value = 0.00026;
-  su.cloudSpeed.value = 0.000035;
-  su.cloudElevation.value = 0.55;
+  su.cloudCoverage.value = 0; // the clouds are drawn by clouds.ts
   scene.add(sky);
 
   const dome = createNightDome(fogColor);
   const du = (dome.material as THREE.ShaderMaterial).uniforms;
   scene.add(dome);
+
+  let clouds: ReturnType<typeof createClouds> | null = null;
+  try {
+    clouds = createClouds(renderer, ctx.quality.shadowMapSize <= 1024);
+    scene.add(clouds.mesh);
+  } catch (err) {
+    console.warn("[env] clouds disabled", err);
+  }
 
   // ---- lights -------------------------------------------------------------------------
   const light = new THREE.DirectionalLight(0xffffff, T.sunIntensity);
@@ -220,6 +228,7 @@ export async function createEnvironment(
   const sf = new THREE.Vector3();
   const sr = new THREE.Vector3();
   const su3 = new THREE.Vector3();
+  const cloudLight = new THREE.Vector3(0, 1, 0);
   let elapsed = 0;
   let gold = 0;
   let nightSky = 0;
@@ -291,7 +300,6 @@ export async function createEnvironment(
     // sky uniforms
     su.sunPosition.value.copy(t.sunDir);
     su.time.value = elapsed;
-    su.cloudCoverage.value = nightSky > 0.98 ? 0 : 0.34;
     du.uSunDir.value.copy(t.sunDir);
     du.uMoonDir.value.copy(t.moonDir);
     du.uNight.value = nightSky;
@@ -305,15 +313,26 @@ export async function createEnvironment(
         .copy(ZENITH_DAY)
         .lerp(ZENITH_GOLD, gold);
     }
-    const set = su.uCloudLit?.value as THREE.Color | undefined;
-    set
-      ?.copy(CLOUD_LIT_DAY)
-      .lerp(CLOUD_LIT_GOLD, gold)
-      .lerp(CLOUD_DARK, nightSky);
-    (su.uCloudShade?.value as THREE.Color | undefined)
-      ?.copy(CLOUD_SHADE_DAY)
-      .lerp(CLOUD_SHADE_GOLD, gold)
-      .lerp(CLOUD_DARK, nightSky);
+    if (clouds) {
+      // last glow: the clouds stay lit for a while after the sun has left the ground
+      const glow = smoothstep(0.12, -0.02, sunY);
+      const dark = smoothstep(-0.01, -0.13, sunY);
+      const moon = smoothstep(-0.11, -0.2, sunY);
+      clouds.lit
+        .copy(CLOUD_LIT_DAY)
+        .lerp(CLOUD_LIT_GOLD, gold)
+        .lerp(CLOUD_LIT_GLOW, glow)
+        .lerp(CLOUD_LIT_NIGHT, dark)
+        .lerp(CLOUD_LIT_MOON, moon);
+      clouds.shade
+        .copy(CLOUD_SHADE_DAY)
+        .lerp(CLOUD_SHADE_GOLD, gold)
+        .lerp(CLOUD_SHADE_NIGHT, nightSky);
+      clouds.setOpacity(lerp(1, 0.86, nightSky));
+      cloudLight.copy(sunY > -0.115 ? t.sunDir : t.moonDir);
+      cloudLight.y = Math.max(cloudLight.y, 0.02);
+      cloudLight.normalize();
+    }
 
     if (post) {
       post.ao.strength = lerp(T.aoDay, T.aoNight, nightSky);
@@ -375,6 +394,7 @@ export async function createEnvironment(
     camPos.setFromMatrixPosition(camera.matrixWorld);
     sky.position.copy(camPos);
     dome.position.copy(camPos);
+    clouds?.mesh.position.copy(camPos);
   }
 
   // initial state so the very first frame is already correct
@@ -394,6 +414,7 @@ export async function createEnvironment(
         updateLighting();
         followCamera();
         updateShadowFrustum();
+        clouds?.update(elapsed, cloudLight);
         refreshEnvironment(elapsed, envForced);
         envForced = false;
       } catch (err) {
@@ -429,6 +450,7 @@ export async function createEnvironment(
       post?.dispose();
       envRT?.dispose();
       pmrem?.dispose();
+      clouds?.dispose();
       try {
         sky.dispose();
         envSky.dispose();

@@ -16,19 +16,12 @@ export function patchSkyForFog(sky: Sky, fogColor: THREE.Color): void {
   };
   swap(
     "uniform float pixelAngle;",
-    "uniform float pixelAngle;\nuniform vec3 uFogColor;\nuniform float uHorizonMix;\nuniform float uSkyGain;\nuniform vec3 uCloudLit;\nuniform vec3 uCloudShade;\nuniform vec3 uZenith;",
+    "uniform float pixelAngle;\nuniform vec3 uFogColor;\nuniform float uHorizonMix;\nuniform float uSkyGain;\nuniform vec3 uZenith;",
   );
   // the sun disc is added at the end so it can be capped (it blew bloom into a white blob)
   swap(
     "vec3 texColor = skyInscatter + L0 * 0.04 + sundiscColor;",
-    "vec3 texColor = skyInscatter + L0 * 0.04;\n\t\t\tfloat cloudA = 0.0;\n\t\t\tfloat cloudL = 0.0;",
-  );
-  // keep the cloud shape and self-shadowing, but colour it ourselves
-  swap(
-    "texColor = mix( texColor, aerialCloud, alpha );",
-    `cloudA = smoothstep( 0.02, 0.9, alpha );
-									cloudL = exp( -tau * 0.4 ) * mix( 1.0, 0.55, smoothstep( 0.4, 3.5, optDepth ) );
-									cloudL += 0.5 * pow( max( cosTheta, 0.0 ), 8.0 ) * ( 1.0 - smoothstep( 0.2, 2.5, optDepth ) );`,
+    "vec3 texColor = skyInscatter + L0 * 0.04;",
   );
   swap(
     "gl_FragColor = vec4( texColor, 1.0 );",
@@ -38,9 +31,7 @@ export function patchSkyForFog(sky: Sky, fogColor: THREE.Color): void {
 			if ( skyL > 0.5 ) texColor *= ( 0.5 + ( skyL - 0.5 ) / ( 1.0 + ( skyL - 0.5 ) * 1.4 ) ) / skyL;
 			// deeper, cleaner blue towards the zenith
 			texColor *= mix( vec3( 1.0 ), uZenith, smoothstep( 0.02, 0.6, direction.y ) );
-			texColor += min( sundiscColor * 0.6, vec3( 14.0 ) ) * ( 1.0 - cloudA );
-			vec3 cloudCol = mix( uCloudShade, uCloudLit, clamp( cloudL, 0.0, 1.0 ) );
-			texColor = mix( texColor, cloudCol, cloudA * ( 0.55 + 0.45 * smoothstep( 0.02, 0.2, direction.y ) ) );
+			texColor += min( sundiscColor * 0.6, vec3( 14.0 ) );
 			float hz = 1.0 - smoothstep( 0.0, 0.16, direction.y );
 			texColor = mix( texColor, uFogColor, hz * uHorizonMix );
 			gl_FragColor = vec4( texColor, 1.0 );`,
@@ -50,9 +41,7 @@ export function patchSkyForFog(sky: Sky, fogColor: THREE.Color): void {
   m.uniforms.uFogColor = { value: fogColor };
   m.uniforms.uHorizonMix = { value: 0.92 };
   m.uniforms.uSkyGain = { value: 0.6 };
-  m.uniforms.uCloudLit = { value: new THREE.Color(1.5, 1.45, 1.35) };
   m.uniforms.uZenith = { value: new THREE.Color(0.68, 0.8, 0.97) };
-  m.uniforms.uCloudShade = { value: new THREE.Color(0.42, 0.48, 0.62) };
   m.needsUpdate = true;
 }
 
