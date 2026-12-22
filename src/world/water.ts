@@ -3,16 +3,15 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { GameContext, System } from "../core/types";
 import { POND } from "./layout";
 import { getGround, pondPoint, pondQ } from "./ground/ground";
-import { GROUND_GLSL, chunksPresent } from "./ground/glsl";
+import { chunksPresent } from "./ground/glsl";
 import { valueNoise } from "./ground/noise";
-import { createPondReflection } from "./reflection";
-import { RING_COUNT, rings } from "./impact";
+import { rings } from "./impact";
+import { createPondMirror } from "./water-mirror";
+import { rippleTexture, waterMaterial } from "./water-surface";
 
 /**
- * Pond: a single transparent plane whose shader derives depth from the terrain height texture
- * (murky shallows -> dark centre, soft shore fade, Fresnel boost), animated procedural ripple normals,
- * PBR spec/env reflection from the scene lights + scene.environment (works day and night).
- * Plus wind-animated reeds, cattails and lily pads placed from the terrain.
+ * The pond: its surface (water-surface.ts), the mirror of trees and sky (water-mirror.ts), and
+ * wind-animated reeds, cattails, lily pads and fallen leaves placed from the terrain.
  */
 
 function mulberry32(seed: number) {
@@ -25,80 +24,6 @@ function mulberry32(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-
-const WATER_FRAG_COMMON = /* glsl */ `
-${GROUND_GLSL}
-uniform float uTime;
-uniform float uWaterY;
-uniform sampler2D uRefl;
-uniform mat4 uReflM;
-uniform float uReflK;
-uniform vec4 uRings[${RING_COUNT}];
-varying vec3 vWPos;
-vec3 wWaveN;
-vec2 waveGrad(vec2 p, vec2 d, float k, float w, float amp) {
-  return d * (k * amp * cos(dot(p, d) * k + uTime * w));
-}
-`;
-
-const WATER_MAP = /* glsl */ `
-float wDepth = uWaterY - groundH(vWPos.xz);
-if (wDepth < 0.004) discard;
-float dT = smoothstep(0.0, 1.7, wDepth);
-diffuseColor.rgb = mix(vec3(0.075, 0.085, 0.040), vec3(0.010, 0.020, 0.018), dT);
-float wShore = smoothstep(0.004, 0.22, wDepth);
-diffuseColor.a = clamp(0.32 + wDepth * 0.75, 0.0, 0.93) * wShore;
-`;
-
-const WATER_NORMAL = /* glsl */ `
-{
-  vec2 p = vWPos.xz;
-  vec2 g = vec2(0.0);
-  g += waveGrad(p, vec2(0.80, 0.60), 0.85, 0.9, 0.012);
-  g += waveGrad(p, vec2(-0.55, 0.84), 1.6, 1.25, 0.007);
-  g += waveGrad(p, vec2(0.30, -0.95), 2.9, 1.7, 0.0045);
-  g += waveGrad(p, vec2(-0.9, -0.4), 5.3, 2.4, 0.0025);
-  const float e = 0.01;
-  vec2 u1 = p * 0.21 + vec2(uTime * 0.011, uTime * 0.007);
-  float a0 = texture2D(uNoise, u1).b;
-  g += vec2(texture2D(uNoise, u1 + vec2(e, 0.0)).b - a0, texture2D(uNoise, u1 + vec2(0.0, e)).b - a0) / e * 0.21 * 0.012;
-  vec2 u2 = p * 0.55 + vec2(-uTime * 0.017, uTime * 0.013);
-  float b0 = texture2D(uNoise, u2).a;
-  g += vec2(texture2D(uNoise, u2 + vec2(e, 0.0)).a - b0, texture2D(uNoise, u2 + vec2(0.0, e)).a - b0) / e * 0.55 * 0.004;
-  // rings from feet, arrows and floating things
-  for (int i = 0; i < ${RING_COUNT}; i++) {
-    float age = uTime - uRings[i].z;
-    if (age < 0.0 || age > 4.5) continue;
-    vec2 q = p - uRings[i].xy;
-    float d = length(q) + 1e-4;
-    float r = d - age * 1.15;
-    float env = exp(-r * r * 9.0) * exp(-age * 1.0) * uRings[i].w * smoothstep(0.0, 0.12, age);
-    g += (q / d) * cos(r * 15.0) * env * 0.3;
-  }
-  vec3 nW = normalize(vec3(-g.x, 1.0, -g.y));
-  wWaveN = nW;
-  normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
-}
-`;
-
-const WATER_OPAQUE = /* glsl */ `
-{
-  float nv = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
-  float fr = pow(1.0 - nv, 4.0);
-  diffuseColor.a = mix(diffuseColor.a, 1.0, fr * 0.85 * wShore);
-  // planar mirror, bent by the ripples; Schlick Fresnel for water (F0 = 0.02)
-  if (uReflK > 0.0) {
-    vec4 rp = uReflM * vec4(vWPos, 1.0);
-    vec2 ruv = rp.xy / rp.w + wWaveN.xz * vec2(1.6, 3.4) / (4.0 + rp.w);
-    vec3 refl = texture2D(uRefl, clamp(ruv, 0.002, 0.998)).rgb;
-    float F = 0.03 + 0.97 * pow(1.0 - nv, 4.0);
-    F = min(F, 0.85) * uReflK;
-    outgoingLight = outgoingLight * (1.0 - F) + refl * F * 0.92;
-    diffuseColor.a = max(diffuseColor.a, F * wShore);
-  }
-}
-#include <opaque_fragment>
-`;
 
 /** Wind sway for instanced plants (reeds, cattails). Bends with (y/top)^2. */
 const PLANT_VS_COMMON = /* glsl */ `
@@ -295,70 +220,38 @@ export async function createWater(ctx: GameContext): Promise<System> {
   const objs: THREE.Object3D[] = [];
 
   /* ---------- surface ---------- */
-  const mirror = createPondReflection(
-    ctx,
-    ground.waterY,
-    POND,
-    Math.max(POND.rx, POND.rz) + 2,
-  );
+  const mirror = createPondMirror(ctx, ground.waterY);
+  const ripples = rippleTexture();
   const uniforms = {
     uTime: { value: 0 },
     uWaterY: { value: ground.waterY },
+    uNight: { value: 0 },
     uHeight: { value: ground.heightTex },
     uNoise: { value: ground.noiseTex },
+    uRipple: { value: ripples },
     uRefl: { value: mirror.texture },
     uReflM: { value: mirror.matrix },
+    uReflMax: { value: mirror.uvMax },
     uReflK: mirror.strength,
     uRings: { value: rings },
   };
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.1,
-    metalness: 0,
-    transparent: true,
-    depthWrite: false,
-    // the sky PMREM is bright; keep the pond dark and murky rather than icy
-    envMapIntensity: 0.4,
-    emissive: new THREE.Color(0.01, 0.016, 0.018),
-  });
-  mat.customProgramCacheKey = () => "village-pond-water";
-  mat.onBeforeCompile = (shader) => {
-    if (
-      !chunksPresent(
-        shader,
-        ["#include <common>", "#include <begin_vertex>"],
-        [
-          "#include <common>",
-          "#include <map_fragment>",
-          "#include <normal_fragment_maps>",
-          "#include <opaque_fragment>",
-        ],
-      )
-    )
-      return;
-    Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWPos;")
-      .replace(
-        "#include <begin_vertex>",
-        "#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;",
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\n" + WATER_FRAG_COMMON)
-      .replace("#include <map_fragment>", WATER_MAP)
-      .replace("#include <normal_fragment_maps>", WATER_NORMAL)
-      .replace("#include <opaque_fragment>", WATER_OPAQUE);
-  };
-  const size = Math.max(POND.rx, POND.rz) * 2.5;
-  const geo = new THREE.PlaneGeometry(size, size).rotateX(-Math.PI / 2);
+  const mat = waterMaterial(uniforms);
+  // a disc a little wider than the water line; the shader finds the exact edge
+  const shape = new THREE.Shape();
+  const rim = { x: 0, z: 0 };
+  for (let i = 0; i < 48; i++) {
+    pondPoint((i / 48) * Math.PI * 2, 1.12, rim);
+    shape[i ? "lineTo" : "moveTo"](rim.x - POND.x, POND.z - rim.z);
+  }
+  const geo = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
   const water = new THREE.Mesh(geo, mat);
   water.position.set(POND.x, ground.waterY, POND.z);
   water.name = "pond";
   water.renderOrder = 2;
-  water.frustumCulled = false;
+  water.receiveShadow = true;
   ctx.scene.add(water);
   objs.push(water);
-  disposables.push(geo, mat);
+  disposables.push(geo, mat, ripples, mirror);
 
   /* ---------- plants ---------- */
   const rnd = mulberry32(77);
@@ -514,15 +407,10 @@ export async function createWater(ctx: GameContext): Promise<System> {
   }
   makeInstanced(padGeo, padMat, padMats, padCols);
 
-  const dayEm = new THREE.Color(0.012, 0.018, 0.014);
-  const nightEm = new THREE.Color(0.002, 0.003, 0.007);
   return {
     update(_dt, time) {
       uniforms.uTime.value = time;
-      const nf = ctx.time ? ctx.time.nightFactor : 0;
-      // the sky env map is only the fallback when the mirror is off
-      mat.envMapIntensity = 0.4 * (1 - mirror.strength.value);
-      mat.emissive.copy(dayEm).lerp(nightEm, nf);
+      uniforms.uNight.value = ctx.time ? ctx.time.nightFactor : 0;
     },
     dispose() {
       for (const o of objs) o.removeFromParent();

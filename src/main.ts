@@ -15,6 +15,8 @@ import { createImpact } from "./world/impact";
 import { createDoors } from "./world/village/doors";
 import { createLife } from "./world/life";
 import { createPhysics } from "./physics/physics";
+import { createLivestock } from "./animals/livestock";
+import { createPoultry } from "./animals/poultry";
 import { createCows } from "./animals/cows";
 import { createPlayer } from "./player/player";
 import { createWeapons } from "./weapons/weapons";
@@ -130,6 +132,10 @@ async function boot() {
   if (doors) ctx.doors = doors;
   const cows = await load("cows", () => createCows(ctx));
   if (cows) ctx.herd = cows.herd;
+  await Promise.all([
+    load("livestock", () => createLivestock(ctx)),
+    load("poultry", () => createPoultry(ctx)),
+  ]);
   await load("player", () => createPlayer(ctx));
   const weapons = await load("weapons", () => createWeapons(ctx));
   await load("zombies", () => createZombies(ctx));
