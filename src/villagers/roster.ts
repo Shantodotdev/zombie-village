@@ -105,7 +105,7 @@ export const PEOPLE: Person[] = [
     walk: 1.25,
     run: 3.4,
     day: [
-      at(6.3, 4.6, T1, "work", 40),
+      at(5.65, 4.17, T1, "work", 40),
       bench(...T1, 1, -0.25),
       at(9.3, -3.4, [10.8, -4.6], "idle2", 12),
     ],
@@ -122,7 +122,7 @@ export const PEOPLE: Person[] = [
     walk: 1.2,
     run: 3.2,
     day: [
-      at(-3.4, 5.4, T2, "work", 34),
+      at(-6.44, 5.32, T2, "work", 34),
       at(17.5, -12.5, [20, -22], "idle2", 14),
       bench(...T2, 1, 0.25),
     ],
