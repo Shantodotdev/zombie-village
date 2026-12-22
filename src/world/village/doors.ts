@@ -22,7 +22,7 @@ export interface DoorSpec {
 }
 
 export const DOOR = {
-  health: 460,
+  health: 560,
   /** Width of the opening swing (rad); doors open inwards. */
   swing: 1.75,
   /** Planks thrown when it gives way. */

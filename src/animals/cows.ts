@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { Damageable, GameContext, System } from "../core/types";
+import { sfx } from "../player/audio";
 import { PASTURE } from "../world/layout";
 import { COATS, loadCowKit } from "./cowModel";
 import { CowRig } from "./cowRig";
@@ -32,15 +33,15 @@ const T = {
 
 /** Resting place: the south side of the pasture, across the fence from the barn. */
 const REST = { x: 57, z: -38.5 };
-/** Bed of each cow relative to REST, and whether it lies (1) or dozes on its feet (0). */
-const BEDS: [x: number, z: number, lies: 0 | 1][] = [
-  [0, 0, 1],
-  [4.1, -1.2, 1],
-  [-3.7, -1.5, 1],
-  [1.4, -3.9, 0],
-  [7.6, -0.4, 1],
-  [5.4, -4.9, 1],
-  [-2.2, -5.2, 0],
+/** Bed of each cow relative to REST, whether it lies (1) or dozes on its feet (0), and its heading. */
+const BEDS: [x: number, z: number, lies: 0 | 1, yaw: number][] = [
+  [0, 0, 1, 1.3],
+  [4.1, -1.2, 1, -2.5],
+  [-3.7, -1.5, 1, 2.2],
+  [1.4, -3.9, 0, -0.6],
+  [7.6, -0.4, 1, -1.4],
+  [5.4, -4.9, 1, 0.5],
+  [-2.2, -5.2, 0, 0.9],
 ];
 
 type State = "graze" | "stand" | "walk" | "rest" | "flee" | "watch";
@@ -163,7 +164,11 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
     if (night()) {
       const bx = REST.x + cow.bed[0];
       const bz = REST.z + cow.bed[1];
-      if (Math.hypot(p.x - bx, p.z - bz) > 1.6) walkTo(cow, bx, bz);
+      const far = Math.hypot(p.x - bx, p.z - bz);
+      const h = cow.bed[3];
+      // comes in from behind its bed, so that they do not all lie the same way
+      if (far > 4.5) walkTo(cow, bx - Math.sin(h) * 3, bz - Math.cos(h) * 3);
+      else if (far > 1.3) walkTo(cow, bx, bz);
       else enter(cow, "rest", rand(12, 30));
       return;
     }
@@ -209,11 +214,19 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
     }
   }
   const playerV = { x: 0, z: 0 };
+  let mooIn = rand(12, 40);
+
+  function moo(cow: Cow): void {
+    sfx.moo(cow.position);
+    cow.rig.low();
+    mooIn = night() ? rand(80, 180) : rand(25, 60);
+  }
 
   function startle(cow: Cow): void {
     if (cow.state !== "flee") {
       cow.trot = T.trot * rand(0.9, 1.1);
       cow.rig.startle();
+      if (cow.spook < 0 && !herd.some((o) => o.state === "flee")) moo(cow);
     }
     enter(cow, "flee", 9);
     cow.calm = 0;
@@ -555,6 +568,14 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
           PASTURE.z0 + 12,
           PASTURE.z1 - 14,
         );
+      }
+
+      mooIn -= dt;
+      if (mooIn <= 0) {
+        const cow = herd[Math.floor(Math.random() * herd.length)];
+        // not with a mouthful of grass, nor asleep: try another one shortly
+        if (cow.rig.graze || cow.rig.sleepy) mooIn = 1;
+        else moo(cow);
       }
 
       const glint = 1 - 0.72 * (ctx.time?.nightFactor ?? 0);

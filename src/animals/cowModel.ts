@@ -48,7 +48,7 @@ export const COATS: Coat[] = [
     ...HOLSTEIN,
     pattern: [1, 1],
     light: 0xd0c2ab,
-    dark: 0x6e3c20,
+    dark: 0x55301d,
     nose: 0,
     horns: true,
   },

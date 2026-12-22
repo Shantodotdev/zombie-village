@@ -186,7 +186,7 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
             tone: "bad",
           }),
         (h) => {
-          if (world.now - h.warned < 40) return;
+          if (world.now - h.warned < 60) return;
           h.warned = world.now;
           ctx.events.emit("notice", {
             title: "A home is under attack",

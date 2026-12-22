@@ -211,6 +211,7 @@ export class CowRig {
   private blink = 9;
   private flickAt = [2, 3];
   private flick = [9, 9];
+  private call = 9;
   private swishAt = 4;
   private swish = 9;
   private swishSide = 1;
@@ -348,6 +349,11 @@ export class CowRig {
 
   get clock(): number {
     return this.time;
+  }
+
+  /** Stretch the neck and open the mouth for a moo. */
+  low(): void {
+    this.call = 0;
   }
 
   /** Ears and tail go off at once. */
@@ -750,6 +756,8 @@ export class CowRig {
     const rate = this.lookOn ? 3.2 : 1.6;
     this.headYaw = damp(this.headYaw, yaw * free, rate, dt);
     this.headPitch = damp(this.headPitch, pitch * free, rate, dt);
+    this.call += dt;
+    const call = Math.sin(Math.min(1, this.call / 2.1) * Math.PI);
 
     // grazing: sweep from side to side and tug at the grass
     const sweep = Math.sin(time * 0.55) * 0.3 + Math.sin(time * 1.37) * 0.07;
@@ -767,7 +775,7 @@ export class CowRig {
     this.turnEuler("Neck3", 0.12 * g + base * 0.15 + x * 0.25, y * 0.22, 0);
     this.turnEuler(
       "Head",
-      -0.28 * g - 0.07 * tug * g - base * 0.7 + x * 0.5,
+      -0.28 * g - 0.07 * tug * g - base * 0.7 + x * 0.5 - call * 0.32,
       y * 0.24,
       -y * 0.06 + sweep * 0.25 * g,
     );
@@ -780,7 +788,8 @@ export class CowRig {
     const c = time * 7.2;
     this.turnEuler(
       "Jaw",
-      chew * (0.045 + 0.045 * Math.sin(c)),
+      chew * (0.045 + 0.045 * Math.sin(c)) +
+        0.26 * Math.sin(Math.min(1, this.call / 2.1) * Math.PI),
       chew * 0.06 * Math.cos(c),
       0,
     );
