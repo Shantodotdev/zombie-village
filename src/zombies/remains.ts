@@ -6,6 +6,7 @@ import { flames, type Flame } from "../world/flames";
 import { impact } from "../world/impact";
 import { coarse } from "./coarse";
 import type { ZombieFx } from "./fx";
+import { Heap, type Plot } from "./heap";
 import { smoke } from "../world/smoke";
 import { burningMaterial, newBurn, stillMaterial, type Burn } from "./flesh";
 
@@ -66,23 +67,66 @@ export class Husk {
     }
   }
 
+  /** It will not move any more. */
+  still = false;
   private level = 0;
   private readonly full: (THREE.BufferAttribute | null)[] = [];
+  private plots: Plot[] | null = null;
 
-  /** Fewer triangles the further away it is; a little slack so that it does not flicker. */
-  detail(far: number): void {
+  /**
+   * Fewer triangles the further away it is; a little slack so that it does not flicker. Once it
+   * lies still and is not right in front of one, it is drawn together with the others in `heap`.
+   * True when it was put there just now.
+   */
+  detail(far: number, shade: boolean, heap: Heap | null): boolean {
     let l = 0;
     while (l < STEPS.length && far > STEPS[l]! + (this.level > l ? -1 : 1)) l++;
-    if (l === this.level) return;
+    if (this.plots || (heap && l > 0 && this.still && !this.burn)) {
+      const fresh = !this.plots;
+      if (this.pile(heap)) {
+        this.level = l;
+        const seen = far < REACH.seen;
+        for (const p of this.plots!) p.lot.show(p, seen ? l - 1 : -1, shade);
+        const own = l === 0;
+        for (const m of this.meshes) m.visible = own;
+        return fresh;
+      }
+    }
+    if (l === this.level) return false;
     let all = true;
     this.meshes.forEach((m, i) => {
       const full = this.full[i];
       if (!full) return;
-      const idx = coarse(full, m.geometry.attributes.position!.array, l);
-      if (idx) m.geometry.setIndex(idx);
-      else all = false;
+      if (l === 0) m.geometry.setIndex(full);
+      else {
+        const c = coarse(full, m.geometry.attributes.position!.array);
+        if (c) m.geometry.setIndex(c.levels[l - 1]!);
+        else all = false;
+      }
     });
     if (all) this.level = l;
+    return false;
+  }
+
+  private pile(heap: Heap | null): boolean {
+    if (this.plots) return true;
+    const c = this.meshes.map((m, i) => {
+      const full = this.full[i];
+      return full && coarse(full, m.geometry.attributes.position!.array);
+    });
+    if (!heap || !c.every((x) => !!x)) return false;
+    this.meshes.forEach((m, i) => m.geometry.setIndex(this.full[i]!));
+    this.plots = this.meshes.map((m, i) => heap.add(m, c[i]!));
+    return true;
+  }
+
+  /** Drawn on its own again. */
+  unpile(heap: Heap): void {
+    if (!this.plots) return;
+    for (const p of this.plots) heap.free(p);
+    this.plots = null;
+    this.level = 0;
+    for (const m of this.meshes) m.visible = true;
   }
 
   /** Seconds of flames, then of thin smoke, that it brought along from when it stood. */
@@ -173,11 +217,14 @@ export class Husk {
 
 export class Remains {
   private list: Husk[] = [];
+  private readonly heap: Heap;
 
   constructor(
     private ctx: GameContext,
     private fx: ZombieFx,
-  ) {}
+  ) {
+    this.heap = new Heap(ctx.scene);
+  }
 
   get count(): number {
     return this.list.length;
@@ -208,6 +255,7 @@ export class Remains {
     if (h.body) this.ctx.physics?.remove(h.body);
     h.body = null;
     this.fx.stopLeaks(h.root);
+    h.unpile(this.heap);
     h.dispose();
   }
 
@@ -230,6 +278,7 @@ export class Remains {
 
   update(dt: number, sun: boolean, eye: THREE.Vector3): void {
     if (dt <= 0) return;
+    let room = 2; // copying a body takes a moment
     for (let i = this.list.length - 1; i >= 0; i--) {
       const h = this.list[i]!;
       const p = h.root.position;
@@ -247,10 +296,12 @@ export class Remains {
         const shade = far < (h.size > 0.8 ? REACH.shade : REACH.crumb);
         for (const m of h.meshes)
           if (m.castShadow !== shade) m.castShadow = shade;
+        if (h.detail(far, shade, room > 0 ? this.heap : null)) room--;
         if (sun && !h.body && !h.mortal) {
           if (h.fuse < 0) h.fuse = 2 + Math.random() * 16;
           h.fuse -= dt;
           if (h.fuse <= 0) {
+            h.unpile(this.heap);
             h.ignite();
             for (const m of h.meshes) m.castShadow = false;
             if (far < 60)
@@ -272,8 +323,9 @@ export class Remains {
       }
       // beyond this the grass and the fog have it
       h.root.visible = far < REACH.seen;
-      if (h.root.visible) h.detail(far);
+      if (h.burnt >= 0 && h.root.visible) h.detail(far, false, null);
     }
+    this.heap.flush();
   }
 
   private tumble(h: Husk, far: number): void {
@@ -306,11 +358,14 @@ export class Remains {
 
   /** What came to rest in the water goes down to the bed. */
   private sink(h: Husk, dt: number): void {
-    if (h.age > 40) return;
+    if (h.still) return;
     const p = h.root.position;
     const ter = this.ctx.terrain;
     const w = ter.waterAt(p.x, p.z, p.y);
-    if (w === null) return;
+    if (w === null || h.age > 40) {
+      h.still = true;
+      return;
+    }
     const bed = ter.heightAt(p.x, p.z, p.y) + 0.12;
     if (p.y > bed) p.y = Math.max(bed, p.y - 0.16 * dt);
   }
