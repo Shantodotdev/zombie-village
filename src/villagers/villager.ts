@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { GameContext } from "../core/types";
+import type { HerdMember } from "../animals/cows";
 import type { HouseDoor } from "../world/village/doors";
 import type { Ragdoll } from "../physics/ragdoll";
 import type { Prey } from "../zombies/prey";
@@ -282,6 +283,19 @@ export class Villager implements Prey {
   }
 
   goTo(s: Spot): void {
+    if (s.act === "pet") {
+      // the cows roam: set out for the nearest one, roughly (few different routes to keep)
+      let bd = 70;
+      for (const c of this.w.ctx.herd ?? []) {
+        const d = c.position.distanceTo(this.position);
+        if (d >= bd || Math.hypot(c.position.x, c.position.z) > 75) continue;
+        const x = Math.round(c.position.x / 6) * 6;
+        const z = Math.round(c.position.z / 6) * 6;
+        if (!this.w.ctx.collision.isFree(x, z, 0.5)) continue;
+        bd = d;
+        s = { ...s, x, z };
+      }
+    }
     this.spot = s;
     this.state = "walk";
     this.t = 0;
@@ -634,7 +648,7 @@ export class Villager implements Prey {
       return;
     }
     if (s.act === "pet" && this.tendCow(dt)) {
-      if (this.t > this.stay && !(this.strays && s === this.who.far))
+      if (this.t > this.stay && !(this.strays && s.where))
         this.goTo(this.pick());
       return;
     }
@@ -655,15 +669,14 @@ export class Villager implements Prey {
       this.play(s.act);
       this.toolSound(s.act);
     }
-    if (this.t > this.stay && !(this.strays && s === this.who.far))
-      this.goTo(this.pick());
+    if (this.t > this.stay && !(this.strays && s.where)) this.goTo(this.pick());
   }
 
   /** Walk up to the flank of the nearest cow and stroke it. False if none is within reach. */
   private tendCow(dt: number): boolean {
     const { herd, nav } = this.w.ctx;
     const p = this.position;
-    let cow: { position: THREE.Vector3; yaw: number } | null = null;
+    let cow: HerdMember | null = null;
     let bd = 18;
     for (const c of herd ?? []) {
       const d = c.position.distanceTo(p) - (c === this.cow ? 4 : 0);
@@ -690,9 +703,10 @@ export class Villager implements Prey {
     const to = Math.atan2(cow.position.x - p.x, cow.position.z - p.z);
     this.yaw = turn(this.yaw, to, dt * 4);
     this.play("pet");
+    cow.hold = 2;
     return true;
   }
-  private cow: { position: THREE.Vector3; yaw: number } | null = null;
+  private cow: HerdMember | null = null;
 
   /** The axe bites once per swing, the hoe once per stroke. */
   private toolSound(act: Act): void {

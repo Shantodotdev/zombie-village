@@ -2,13 +2,14 @@ import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import type { Damageable, GameContext, System } from "../core/types";
 import { sfx } from "../player/audio";
-import { PASTURE } from "../world/layout";
+import { createGround } from "./ground";
 import { COATS, loadCowKit } from "./cowModel";
 import { CowRig } from "./cowRig";
 
 /**
- * The herd in the fenced pasture. By day it grazes in a loose group that drifts over the field;
- * at night it gathers at the barn side to lie down. Zombies and a sprinting player startle it.
+ * Free-roaming cows: each wanders the village, the meadows and the lanes on its own, stopping
+ * to graze or to look about. At night they lie down wherever they happen to be. Zombies and a
+ * sprinting player startle them.
  * This file decides where cows go; cowRig.ts moves their bodies.
  */
 
@@ -22,8 +23,10 @@ const T = {
   /** Body = two circles, this far before and behind the middle. */
   half: 0.55,
   radius: 0.42,
-  fence: 0.75, // closest a body circle comes to the fence
-  herd: 9, // m, how loose the group is by day
+  count: 10,
+  range: 98, // m from the middle of the village, along either axis
+  home: 62, // m, beyond this they tend to turn back
+  hop: [7, 26], // m, length of one stroll
   apart: 3.4, // m, room each cow likes to have
   zombieFear: 13,
   calmAfter: 7, // s without a threat
@@ -31,17 +34,18 @@ const T = {
   shadow: 38, // m
 };
 
-/** Resting place: the south side of the pasture, across the fence from the barn. */
-const REST = { x: 57, z: -38.5 };
-/** Bed of each cow relative to REST, whether it lies (1) or dozes on its feet (0), and its heading. */
-const BEDS: [x: number, z: number, lies: 0 | 1, yaw: number][] = [
-  [0, 0, 1, 1.3],
-  [4.1, -1.2, 1, -2.5],
-  [-3.7, -1.5, 1, 2.2],
-  [1.4, -3.9, 0, -0.6],
-  [7.6, -0.4, 1, -1.4],
-  [5.4, -4.9, 1, 0.5],
-  [-2.2, -5.2, 0, 0.9],
+/** Where they are when the game starts: some in sight of the square, the rest further out. */
+const START: [x: number, z: number][] = [
+  [-13, 12],
+  [17, 9],
+  [-20, 1],
+  [12, -30],
+  [-37, 30],
+  [48, 6],
+  [-45, -24],
+  [24, 48],
+  [-14, 58],
+  [27, -58],
 ];
 
 type State = "graze" | "stand" | "walk" | "rest" | "flee" | "watch";
@@ -50,6 +54,8 @@ export interface HerdMember {
   /** Live position of the middle of the body, on the ground. */
   readonly position: THREE.Vector3;
   readonly yaw: number;
+  /** Seconds to stay put: someone is stroking it. */
+  hold: number;
 }
 
 export interface CowSystem extends System {
@@ -59,7 +65,8 @@ export interface CowSystem extends System {
 
 interface Cow extends HerdMember {
   rig: CowRig;
-  bed: (typeof BEDS)[number];
+  /** Lies down at night; the others doze on their feet. */
+  lies: boolean;
   state: State;
   timer: number;
   tx: number;
@@ -95,22 +102,12 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
     return { herd, update() {} };
   }
 
-  const probe = { x: 0, z: 0 };
-  const anchor = { x: 66, z: -56, timer: 50 };
   /** Nearest danger found by the last look round. */
   const threat = { x: 0, z: 0, d: Infinity, y: 0 };
   const last = { x: 0, z: 0, speed: 0, seen: false };
-  const x0 = PASTURE.x0 + T.fence;
-  const x1 = PASTURE.x1 - T.fence;
-  const z0 = PASTURE.z0 + T.fence;
-  const z1 = PASTURE.z1 - T.fence;
-
-  function free(x: number, z: number, r: number): boolean {
-    if (x < x0 + r || x > x1 - r || z < z0 + r || z > z1 - r) return false;
-    probe.x = x;
-    probe.z = z;
-    return !ctx.collision.resolve(probe, r);
-  }
+  const R = T.range;
+  const probe = { x: 0, z: 0 };
+  const { free, stopping, open } = createGround(ctx, R);
 
   const night = () => (ctx.time?.nightFactor ?? 0) > 0.55;
 
@@ -121,7 +118,7 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
     cow.timer = time;
     const rig = cow.rig;
     rig.graze = state === "graze" ? 1 : 0;
-    rig.lie = state === "rest" && cow.bed[2] ? 1 : 0;
+    rig.lie = state === "rest" && cow.lies ? 1 : 0;
     rig.sleepy = 0;
     rig.hurry = state === "flee" ? 2.4 : 1;
     if (state !== "walk" && state !== "flee") cow.want = 0;
@@ -130,55 +127,62 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
   function walkTo(cow: Cow, x: number, z: number): void {
     cow.tx = x;
     cow.tz = z;
-    enter(cow, "walk", 70);
+    const p = cow.position;
+    enter(cow, "walk", 5 + Math.hypot(x - p.x, z - p.z) / (T.walk * 0.6));
   }
 
-  /** A free spot in the loose group, away from the others. */
+  /** Somewhere else, mostly onwards; back towards the village when it has strayed far. */
   function newSpot(cow: Cow): void {
+    const p = cow.position;
+    const out = Math.hypot(p.x, p.z);
+    const back = Math.atan2(-p.x, -p.z);
     let best = -Infinity;
-    let bx = anchor.x;
-    let bz = anchor.z;
-    for (let i = 0; i < 10; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * T.herd;
-      const x = anchor.x + Math.cos(a) * r;
-      const z = anchor.z + Math.sin(a) * r;
-      if (!free(x, z, 1.4)) continue;
+    let bx = p.x;
+    let bz = p.z;
+    for (let i = 0; i < 14; i++) {
+      const turnBack = out > T.home && Math.random() < 0.6;
+      const a = turnBack ? back + rand(-0.9, 0.9) : cow.yaw + rand(-2.2, 2.2);
+      const r = rand(T.hop[0], T.hop[1]);
+      const x = p.x + Math.sin(a) * r;
+      const z = p.z + Math.cos(a) * r;
+      if (!stopping(x, z) || !open(p.x, p.z, x, z)) continue;
       let near = 9;
       for (const o of herd)
         if (o !== cow)
           near = Math.min(near, Math.hypot(o.tx - x, o.tz - z) - T.apart);
-      const far = Math.hypot(x - cow.position.x, z - cow.position.z);
-      const score = Math.min(near, 2) * 2 - Math.max(0, far - 6) * 0.15;
+      const score = Math.min(near, 3) + Math.random() * 3;
       if (score > best) {
         best = score;
         bx = x;
         bz = z;
       }
     }
-    walkTo(cow, bx, bz);
+    if (best > -Infinity) walkTo(cow, bx, bz);
+    else {
+      // hemmed in: turn round where it stands and try again shortly
+      enter(cow, "graze", rand(2, 5));
+      cow.creep = 0;
+      cow.aim = cow.yaw + rand(1.5, 3);
+    }
   }
 
   function choose(cow: Cow): void {
-    const p = cow.position;
-    if (night()) {
-      const bx = REST.x + cow.bed[0];
-      const bz = REST.z + cow.bed[1];
-      const far = Math.hypot(p.x - bx, p.z - bz);
-      const h = cow.bed[3];
-      // comes in from behind its bed, so that they do not all lie the same way
-      if (far > 4.5) walkTo(cow, bx - Math.sin(h) * 3, bz - Math.cos(h) * 3);
-      else if (far > 1.3) walkTo(cow, bx, bz);
-      else enter(cow, "rest", rand(12, 30));
+    if (cow.hold > 0) {
+      enter(cow, "stand", rand(3, 6));
       return;
     }
-    const strayed = Math.hypot(p.x - anchor.x, p.z - anchor.z) > T.herd + 2;
+    if (night()) {
+      if (stopping(cow.position.x, cow.position.z) || cow.state === "rest")
+        enter(cow, "rest", rand(12, 30));
+      else newSpot(cow);
+      return;
+    }
     const r = Math.random();
-    if (strayed || r < 0.22) newSpot(cow);
+    if (r < 0.6) newSpot(cow);
     else if (r < 0.85 || cow.state === "stand") {
-      enter(cow, "graze", rand(18, 45));
+      enter(cow, "graze", rand(6, 18));
       cow.creep = rand(1, 5);
-    } else enter(cow, "stand", rand(6, 14));
+    } else enter(cow, "stand", rand(4, 10));
   }
 
   // ---------------------------------------------------------------- fear
@@ -238,13 +242,13 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
     for (let i = 0; i < 9; i++) {
       const a = away + (i - 4) * 0.4;
       const r = i % 2 ? 13 : 19;
-      const x = clamp(p.x + Math.sin(a) * r, x0 + 1.5, x1 - 1.5);
-      const z = clamp(p.z + Math.cos(a) * r, z0 + 1.5, z1 - 1.5);
+      const x = clamp(p.x + Math.sin(a) * r, 2 - R, R - 2);
+      const z = clamp(p.z + Math.cos(a) * r, 2 - R, R - 2);
       if (!free(x, z, 0.8)) continue;
       let score = Math.hypot(x - threat.x, z - threat.z);
       score -= Math.abs(i - 4) * 0.7;
       score -= Math.abs(wrap(a - cow.yaw)) * 0.8;
-      score -= Math.hypot(x - 70, z + 58) * 0.12; // keeps the herd together
+      if (!open(p.x, p.z, x, z)) score -= 6;
       if (score > best) {
         best = score;
         cow.tx = x;
@@ -253,7 +257,7 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
     }
     for (const o of herd)
       if (o !== cow && o.state !== "flee" && o.spook < 0)
-        if (o.position.distanceToSquared(p) < 110) o.spook = rand(0.15, 0.8);
+        if (o.position.distanceToSquared(p) < 60) o.spook = rand(0.15, 0.8);
   }
 
   // ---------------------------------------------------------------- deciding
@@ -297,8 +301,8 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
         const a =
           Math.atan2(p.x - q.x, p.z - q.z) * 0.5 +
           (cow.yaw + wrap(Math.atan2(p.x - q.x, p.z - q.z) - cow.yaw)) * 0.5;
-        const x = clamp(p.x + Math.sin(a) * 4, x0 + 1, x1 - 1);
-        const z = clamp(p.z + Math.cos(a) * 4, z0 + 1, z1 - 1);
+        const x = p.x + Math.sin(a) * 4;
+        const z = p.z + Math.cos(a) * 4;
         if (free(x, z, 0.6)) walkTo(cow, x, z);
       }
     } else {
@@ -456,13 +460,13 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
     }
   }
 
-  /** Solid things and the fence. Only needed while the cow is under way. */
+  /** Solid things. Only needed while the cow is under way. */
   function confine(cow: Cow): void {
     for (let k = -1; k <= 1; k += 2) {
       const x = cow.position.x + Math.sin(cow.yaw) * T.half * k;
       const z = cow.position.z + Math.cos(cow.yaw) * T.half * k;
-      probe.x = clamp(x, x0, x1);
-      probe.z = clamp(z, z0, z1);
+      probe.x = clamp(x, -R, R);
+      probe.z = clamp(z, -R, R);
       ctx.collision.resolve(probe, T.radius);
       const dx = probe.x - x;
       const dz = probe.z - z;
@@ -492,13 +496,15 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
 
   // ---------------------------------------------------------------- start
 
-  COATS.forEach((coat, i) => {
+  for (let i = 0; i < T.count; i++) {
+    const coat = COATS[i % COATS.length]!;
     const rig = new CowRig(kit, coat, i + 1, ctx.terrain, cloneSkinned);
     ctx.scene.add(rig.root);
     const cow: Cow = {
       rig,
       position: rig.root.position,
-      bed: BEDS[i % BEDS.length],
+      lies: i % 7 !== 3 && i % 7 !== 6,
+      hold: 0,
       state: "stand",
       timer: 0,
       tx: 0,
@@ -516,18 +522,20 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
       skip: i,
     };
     herd.push(cow);
-    if (night()) {
-      cow.tx = REST.x + cow.bed[0];
-      cow.tz = REST.z + cow.bed[1];
-      enter(cow, "rest", rand(5, 20));
-    } else {
-      newSpot(cow);
-      enter(cow, "graze", rand(4, 30));
+    // the wished-for place, or the nearest one with room
+    const [sx, sz] = START[i % START.length]!;
+    cow.tx = sx;
+    cow.tz = sz;
+    for (let k = 0; k < 60 && !stopping(cow.tx, cow.tz); k++) {
+      cow.tx = sx + Math.cos(k * 2.4) * k * 0.3;
+      cow.tz = sz + Math.sin(k * 2.4) * k * 0.3;
     }
+    if (night()) enter(cow, "rest", rand(5, 20));
+    else enter(cow, "graze", rand(2, 14));
     cow.aim = cow.yaw;
     rig.place(cow.tx, cow.tz, cow.yaw);
     for (let k = 0; k < 3; k++) rig.update(0.05);
-  });
+  }
 
   // ---------------------------------------------------------------- frame
 
@@ -554,22 +562,6 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
         last.seen = true;
       }
 
-      // the whole group drifts across the field
-      anchor.timer -= dt;
-      if (anchor.timer <= 0) {
-        anchor.timer = rand(60, 120);
-        anchor.x = clamp(
-          anchor.x + rand(-14, 14),
-          PASTURE.x0 + 12,
-          PASTURE.x1 - 12,
-        );
-        anchor.z = clamp(
-          anchor.z + rand(-14, 14),
-          PASTURE.z0 + 12,
-          PASTURE.z1 - 14,
-        );
-      }
-
       mooIn -= dt;
       if (mooIn <= 0) {
         const cow = herd[Math.floor(Math.random() * herd.length)];
@@ -583,6 +575,11 @@ export async function createCows(ctx: GameContext): Promise<CowSystem> {
         const rig = cow.rig;
         cow.timer -= dt;
         cow.think -= dt;
+        if (cow.hold > 0) {
+          cow.hold -= dt;
+          if (cow.state === "walk") enter(cow, "stand", 4);
+          if (cow.state === "graze") cow.want = 0;
+        }
         if (cow.spook >= 0) {
           cow.spook -= dt;
           if (cow.spook < 0) startle(cow);
