@@ -23,6 +23,8 @@ const MAX = 240;
 
 /** Beyond these distances (m) a body is drawn with fewer triangles; even at 3 m it hardly shows. */
 export const STEPS = [7, 22];
+/** How near (m) a body throws a shadow, how near a part of one does, and how near they are drawn. */
+export const REACH = { shade: 16, crumb: 8, seen: 95 };
 
 /** A dead body or a part of one: plain meshes that lie where they fell until the sun comes. */
 export class Husk {
@@ -54,6 +56,7 @@ export class Husk {
   ) {
     this.root.position.copy(at);
     for (const s of shapes) {
+      if (s.geometry.index?.count === 0) continue; // cut away whole
       const m = new THREE.Mesh(s.geometry, stillMaterial(s.material));
       m.receiveShadow = true;
       m.castShadow = true;
@@ -241,7 +244,7 @@ export class Remains {
         }
       } else {
         if (h.afire > 0 || h.smoulder > 0) h.simmer(dt, far);
-        const shade = far < 20;
+        const shade = far < (h.size > 0.8 ? REACH.shade : REACH.crumb);
         for (const m of h.meshes)
           if (m.castShadow !== shade) m.castShadow = shade;
         if (sun && !h.body && !h.mortal) {
@@ -268,7 +271,7 @@ export class Remains {
         }
       }
       // beyond this the grass and the fog have it
-      h.root.visible = far < 95;
+      h.root.visible = far < REACH.seen;
       if (h.root.visible) h.detail(far);
     }
   }
