@@ -10,13 +10,13 @@ One for every model of the game, laid out like `public/assets`: `blender/village
 2. Put it into the game:
 
    ```bash
-   blender -b --factory-startup --python tools/blender/to_game.py -- blender/villagers/tomas.blend
+   ./game models to-game blender/villagers/tomas.blend
    ```
 
 3. Reload the game.
 
 People, zombies, animals and the player's arms take their pictures from `public/assets`; the Blender files only point there, so paint over those files. All other models carry their pictures inside. The patterns of cows, sheep, pigs and the dog are mixed by the game, so they look plain white in Blender.
 
-The houses, the trees, the bridge and the river have no Blender file: they are built by code, in `src/world`.
+The houses, the trees, the bridge and the river have no Blender file: they are built by code, in `src/features`.
 
-`tools/blender/make_blends.py` makes a file for each new model that has none yet.
+`./game models make` makes a file for each new model that has none yet.

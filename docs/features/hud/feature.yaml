@@ -1,0 +1,23 @@
+id: hud
+name: HUD, menus and map
+summary: "Everything drawn over the game: health, arrows, villagers, messages, the small and full map, the menus and settings."
+public:
+  - src/features/hud/hud.ts
+dependsOn:
+  - audio
+  - ground
+  - player
+  - villagers
+assets:
+  - public/assets/ui
+tools:
+  - tools/ui
+playtests:
+  - volume
+bigFiles:
+  - path: src/features/hud/map-art.ts
+    note: Canvas painting of the map ground and marks; search paintGround, makeMarks, makeRim, riverPath, GRAVES
+  - path: src/features/hud/map.ts
+    note: Small map and full chart, legend, names, mark placing and map input; search createMap, learn, layMarks, drawSmall, drawChart, NAMES
+  - path: src/features/hud/hud.ts
+    note: HUD markup, event handlers, screens and the per-frame update; search createHud, drawHealth, drawQuiver, setScreen, stage, updateDial

@@ -1,0 +1,20 @@
+id: player
+name: Player
+summary: "The one who plays: walking, swimming, health, and the sounds of the own body and weapons."
+public:
+  - src/features/player/audio.ts
+  - src/features/player/player.ts
+  - src/features/player/status.ts
+dependsOn:
+  - audio
+  - effects
+  - ground
+assets: []
+tools: []
+playtests:
+  - river
+bigFiles:
+  - path: src/features/player/audio.ts
+    note: Synthesised effects and the sfx calls used across the game; search noise, tone, synth, VOICES, sfx
+  - path: src/features/player/player.ts
+    note: Movement, collision, swimming, health and camera; search createPlayer, damage, update, swim, applyCamera, deathUpdate

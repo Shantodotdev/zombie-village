@@ -1,0 +1,44 @@
+id: village
+name: Village
+summary: "The houses with their doors, lamps, fences, fire, well and everything lying about."
+public:
+  - src/features/village/bonfire.ts
+  - src/features/village/doors.ts
+  - src/features/village/house-mats.ts
+  - src/features/village/house-mesh.ts
+  - src/features/village/house-parts.ts
+  - src/features/village/house-roofs.ts
+  - src/features/village/lights.ts
+  - src/features/village/unrest.ts
+  - src/features/village/util.ts
+  - src/features/village/village.ts
+dependsOn:
+  - effects
+  - ground
+  - physics
+  - plants
+  - player
+  - river
+assets: []
+tools: []
+playtests:
+  - burst
+  - mend
+  - raid
+bigFiles:
+  - path: src/features/village/props.ts
+    note: "Instanced yard things, well, woodpiles, lamp posts, vegetable gardens. Search StaticProps, wellMesh, woodpile, lampPost, buildProps, buildGardens."
+  - path: src/features/village/scatter.ts
+    note: "Seeded placement of trees, bushes, pebbles, rocks, ground cover. Search SCATTER, NearField, blocked, doorway, buildScatter, buildCover."
+  - path: src/features/village/house-parts.ts
+    note: "Parts shared by buildings. Search wallShell, windowUnit, doorUnit, timberFrame, plinth, chimney, boardWall, ivy."
+  - path: src/features/village/houses.ts
+    note: "Assembles each building, colliders, merged meshes, door specs, hay bales. Search buildCottage, buildShed, buildBarn, buildHouses, addLantern."
+  - path: src/features/village/doors.ts
+    note: "Front door behaviour and breaking. Search DOOR, HouseDoor, hit, mend, repair, smash, letArrowsGo, write, createDoors."
+  - path: src/features/village/house-roofs.ts
+    note: "Roofs and porch. Search tilePlane, tiledRoof, thatchedRoof, boardedRoof, porch."
+  - path: src/features/village/util.ts
+    note: "Seeded random, MeshBuilder, shared village materials, model loading, wind sway. Search mulberry32, MeshBuilder, loadMats, loadModelFile, applySway, getModel."
+  - path: src/features/village/house-mesh.ts
+    note: "Geometry builder for buildings. Search class HouseMesh, beam, quad, tube, blade, noise3."

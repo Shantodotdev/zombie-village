@@ -78,7 +78,7 @@ Check the log for `[skip]` / `[warn]` lines. Reload the game; the console prints
 - The character is scaled to 1.78 m automatically; per-zombie scale varies +-7 %.
 - Hit boxes (capsules + a head sphere) are generated from the skeleton, so they fit any Mixamo character.
 - Grime (dirt, dried blood, desaturation) is applied on top of the Mixamo textures in code.
-- Tuning (speeds, timings, waves): `src/zombies/tuning.ts` and `ZOMBIE_KINDS` in `src/core/config.ts`.
+- Tuning (speeds, timings, waves): `src/features/zombies/tuning.ts` and `ZOMBIE_KINDS` in `src/core/config.ts`.
 
 ## Credits for the bundled CC0 zombies
 

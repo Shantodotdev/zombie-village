@@ -1,0 +1,40 @@
+id: zombies
+name: Zombies
+summary: "The dead: walkers, runners and the possessed women on all fours, their waves, wounds, burning and the bodies they leave."
+public:
+  - src/features/zombies/anatomy.ts
+  - src/features/zombies/borrow.ts
+  - src/features/zombies/flesh.ts
+  - src/features/zombies/limbs.ts
+  - src/features/zombies/navfield.ts
+  - src/features/zombies/prey.ts
+  - src/features/zombies/remains.ts
+  - src/features/zombies/tuning.ts
+  - src/features/zombies/zombie.ts
+  - src/features/zombies/zombies.ts
+dependsOn:
+  - audio
+  - effects
+  - ground
+  - physics
+  - player
+assets:
+  - public/assets/zombies
+tools:
+  - tools/zombies
+  - tools/possessed
+playtests:
+  - bent
+  - raid
+  - hits
+  - wounds
+  - possessed
+  - corpses
+  - bodies
+  - pieces
+  - fire-arrow
+bigFiles:
+  - path: src/features/zombies/zombie.ts
+    note: "One zombie, class Zombie: search init, takeHit, whatGives, sever, ignite, die, goLimp, hunt, think, update, pickAnim, layDown; states in S"
+  - path: src/features/zombies/anatomy.ts
+    note: "Where bodies come apart: search CUTS, class Anatomy (body, part, flesh, bareBone) and petrify (skinned pose to plain mesh)"

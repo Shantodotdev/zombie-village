@@ -36,14 +36,16 @@ Or on your own computer: double-click `play.sh` (or run it in a terminal). It st
 - Wear headphones: every step of the dead comes from where it falls, and sounds dull from behind a wall.
 - The dead burn at dawn. Whoever lives comes out again; whoever died stays dead, and their house stays dark.
 
-## Debug
+## Changing the game
 
-Add `?debug` to the address: F1-F4 jump to day, dusk, night, dawn; F6 speeds time up; F7-F9 spawn a walker, runner, crawler.
+[docs/](docs/README.md) explains the code, feature by feature, and [AGENTS.md](AGENTS.md) how to work on it, for people and coding agents alike. You need Node 24:
 
-## Building
+```bash
+npm ci
+./game dev     # play it at http://127.0.0.1:5173, with ?debug for time travel and extra zombies
+./game help    # checks, tests, pictures, models
+```
 
-`npm run build` writes a version to `dist/` that any web server can host. Credits for all free assets are in `public/assets/CREDITS.md`, `public/assets/sounds/CREDITS.md` and `public/assets/villagers/CREDITS.md`.
+`./game build` writes a version to `dist/` that any web server can host. Every model has a Blender file in `blender/`; its [README](blender/README.md) tells how to edit one and put it back into the game.
 
-The painting and modelling tools save large, nearly lossless pictures. Run `npm i --no-save sharp && node tools/shrink/shrink.mjs` after them: it makes the pictures about a third of the size without a visible loss, so that the game loads quickly online.
-
-Every model has a Blender file in `blender/`; its [README](blender/README.md) tells how to edit one and put it back into the game.
+Credits for all free assets are in `public/assets/CREDITS.md`, `public/assets/sounds/CREDITS.md` and `public/assets/villagers/CREDITS.md`.

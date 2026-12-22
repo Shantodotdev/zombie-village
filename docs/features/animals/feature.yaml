@@ -1,0 +1,36 @@
+id: animals
+name: Animals
+summary: "Cows, sheep, pigs, a dog, hens, ducks and wild birds that live their own day around the village, flee from danger and get out of the way."
+public:
+  - src/features/animals/cows.ts
+  - src/features/animals/life.ts
+  - src/features/animals/livestock.ts
+  - src/features/animals/poultry.ts
+dependsOn:
+  - effects
+  - ground
+  - player
+  - village
+assets:
+  - public/assets/models/cow.glb
+  - public/assets/models/sheep.glb
+  - public/assets/models/pig.glb
+  - public/assets/models/dog.glb
+  - public/assets/models/hen.glb
+  - public/assets/models/duck.glb
+  - public/assets/models/rooster.glb
+tools:
+  - tools/animals
+  - tools/cows
+playtests:
+  - crowd
+  - home
+bigFiles:
+  - path: src/features/animals/beast-rig.ts
+    note: "Body of sheep, pigs and dog: planted feet and bone poses. Search BeastRig, stepFeet, bendLeg, update, moveHead, moveSmall."
+  - path: src/features/animals/cow-rig.ts
+    note: "Body of one cow: planted hooves and bone poses. Search CowRig, stepFeet, bendLeg, update, moveHead, moveSmall."
+  - path: src/features/animals/bird-rig.ts
+    note: "Joints of one hen, rooster or duck. Search BirdRig, update, legs, neck, crow."
+  - path: src/features/animals/cows.ts
+    note: "Cow herd: where to go, fear, separation, per-frame loop. Search createCows, newSpot, choose, lookRound, startle, think, move, separate, confine."

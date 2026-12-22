@@ -1,0 +1,17 @@
+id: sky
+name: Sky and light
+summary: "Day and night: sun, yellowish moon, clouds, lightning, exposure, fog colour and the final picture."
+public:
+  - src/features/sky/environment.ts
+  - src/features/sky/storm.ts
+dependsOn:
+  - audio
+  - ground
+  - horror
+assets:
+  - public/assets/textures/moon
+tools:
+  - tools/sky
+playtests:
+  - moon
+bigFiles: []

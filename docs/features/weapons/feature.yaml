@@ -1,0 +1,24 @@
+id: weapons
+name: Bow and knife
+summary: "The bow, arrows that stick and can be taken back, the knife, and the hands that hold them."
+public:
+  - src/features/weapons/weapons.ts
+dependsOn:
+  - effects
+  - player
+  - village
+assets:
+  - public/assets/models/weapons
+  - public/assets/models/arms
+tools:
+  - tools/weapons
+playtests:
+  - hits
+  - fire-arrow
+bigFiles:
+  - path: src/features/weapons/arrows.ts
+    note: Flight, hits, sticking, bouncing and pickups of loosed arrows; search createArrows, fly, hitDamageable, resolveHit, stick, followBody, pickups, SURFACE
+  - path: src/features/weapons/knife.ts
+    note: Knife view-model, attacks, blade trail and blood; search createKnife, findTarget, strike, react, advance, overlay, bloodyBlade
+  - path: src/features/weapons/arrow-view.ts
+    note: Instanced drawing of arrows, marks, shadows, trails and puffs with their shaders; search createArrowView, VERT, makeMark, puff, draw, SHEEN

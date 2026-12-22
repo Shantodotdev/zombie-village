@@ -1,0 +1,17 @@
+# Settings of `./game structure check` (docs/architecture/structure.md).
+
+# Source files under src/ longer than `fail` lines fail the check.
+lines:
+  fail: 1500
+  # Files that were longer when the rule started, each at its length: they may shrink, never grow.
+  # Split one and take its entry out; never raise a number.
+  ratchet:
+    src/features/plants/trees.ts: 1606
+    src/features/zombies/zombie.ts: 2003
+
+# Play-tests that belong to no single feature.
+generalPlaytests:
+  - night
+  - perf
+  - shot
+  - views

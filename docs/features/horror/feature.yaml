@@ -1,0 +1,16 @@
+id: horror
+name: Horror
+summary: "What makes the night worse as it goes on: fog, figures in the fields, crows, a watcher and staged frights."
+public:
+  - src/features/horror/fog-bank.ts
+  - src/features/horror/horror.ts
+dependsOn:
+  - audio
+  - ground
+  - sky
+  - village
+assets: []
+tools: []
+playtests:
+  - figures
+bigFiles: []

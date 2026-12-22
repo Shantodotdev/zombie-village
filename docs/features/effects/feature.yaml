@@ -1,0 +1,14 @@
+id: effects
+name: Fire, smoke and impacts
+summary: "Flames, smoke, splashes, dust and splinters, drawn in shared batches for everybody."
+public:
+  - src/features/effects/flames.ts
+  - src/features/effects/impact.ts
+  - src/features/effects/smoke.ts
+dependsOn:
+  - player
+assets: []
+tools: []
+playtests:
+  - fire
+bigFiles: []

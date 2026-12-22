@@ -1,0 +1,26 @@
+id: river
+name: River, pond, bridge and mill
+summary: "The wide strong river with its life, the pond, the stone bridge and the water mill."
+public:
+  - src/features/river/bridge.ts
+  - src/features/river/mill.ts
+  - src/features/river/river-plants.ts
+  - src/features/river/river-stones.ts
+  - src/features/river/riverlife.ts
+  - src/features/river/water.ts
+dependsOn:
+  - audio
+  - effects
+  - ground
+  - player
+  - village
+assets: []
+tools: []
+playtests:
+  - river
+  - flow
+bigFiles:
+  - path: src/features/river/mill.ts
+    note: "The mill building, wheel mount, yard and colliders in createMill; search for heights, openings, stone ground floor, half-timbered, sack hoist, wheel, miller's yard, colliders"
+  - path: src/features/river/bridge.ts
+    note: "The bridge, its deck and colliders in createBridge; search for decks.push, planks, frame underneath, rails, stonework, piers, lantern post"

@@ -1,0 +1,20 @@
+id: ground
+name: Ground
+summary: "The map itself: the layout everything stands on, the shaped and painted terrain, the river's bed and current, and what floats."
+public:
+  - src/features/ground/afloat.ts
+  - src/features/ground/current.ts
+  - src/features/ground/decks.ts
+  - src/features/ground/glsl.ts
+  - src/features/ground/ground.ts
+  - src/features/ground/layout.ts
+  - src/features/ground/noise.ts
+  - src/features/ground/river-bed.ts
+  - src/features/ground/river-shape.ts
+  - src/features/ground/terrain.ts
+dependsOn: []
+assets: []
+tools: []
+playtests:
+  - flow
+bigFiles: []

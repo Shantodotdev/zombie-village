@@ -1,0 +1,20 @@
+id: plants
+name: Trees and grass
+summary: "The forest, orchard trees and bushes, and the grass that bends in the wind."
+public:
+  - src/features/plants/grass.ts
+  - src/features/plants/trees.ts
+dependsOn:
+  - ground
+  - village
+assets:
+  - public/assets/textures/foliage
+tools:
+  - tools/trees
+playtests:
+  - views
+bigFiles:
+  - path: src/features/plants/trees.ts
+    note: "Tree shapes, materials, cards and detail by distance; search DETAIL, foliageMaterial, shrinkAway, buildFoliage, growSkeleton, spruce, bakeCard, TreeField, TreeDetail"
+  - path: src/features/plants/grass.ts
+    note: "The GPU grass and flowers; search BANDS, COMMON_VS, BLADE_VS, FLOWER_VS, surveyCells, createGrass, pack"

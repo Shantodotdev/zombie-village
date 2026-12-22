@@ -61,9 +61,9 @@ Processed (decimated, re-packed foliage cards, merged, resized) by `tools/assets
 
 ## User interface (public/assets/ui)
 
-- `fonts/vod-woodcut.woff2`: display face made for this game by eroding the outlines of Gloock (Copyright 2022 The Gloock Project Authors, https://github.com/duartp/gloock) with `src/ui/art/make_font.py`. SIL Open Font License 1.1, see `fonts/vod-woodcut-OFL.txt`.
+- `fonts/vod-woodcut.woff2`: display face made for this game by eroding the outlines of Gloock (Copyright 2022 The Gloock Project Authors, https://github.com/duartp/gloock) with `tools/ui/make_font.py`. SIL Open Font License 1.1, see `fonts/vod-woodcut-OFL.txt`.
 - `fonts/big-shoulders-*.woff2`: subset of Big Shoulders (Copyright 2019 The Big Shoulders Project Authors, https://github.com/xotypeco/big_shoulders). SIL Open Font License 1.1, see `fonts/big-shoulders-OFL.txt`.
-- All pictures (logo, health, bow, knife, dial, blood, key caps, fog and so on): own work (CC0 1.0), drawn by `src/ui/art/make_art.py`.
+- All pictures (logo, health, bow, knife, dial, blood, key caps, fog and so on): own work (CC0 1.0), drawn by `tools/ui/make_art.py`.
 
 ## Existing textures (Poly Haven CC0)
 

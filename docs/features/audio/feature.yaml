@@ -1,0 +1,19 @@
+id: audio
+name: Audio
+summary: "The sound engine: recordings and synthesised sounds placed in space for headphones, the volume setting, night sounds and dread."
+public:
+  - src/features/audio/bank.ts
+  - src/features/audio/dread.ts
+  - src/features/audio/engine.ts
+  - src/features/audio/night-sounds.ts
+  - src/features/audio/volume.ts
+dependsOn: []
+assets:
+  - public/assets/sounds
+tools:
+  - tools/sound
+playtests:
+  - volume
+  - loudness
+  - ears
+bigFiles: []

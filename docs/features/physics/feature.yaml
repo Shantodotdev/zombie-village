@@ -1,0 +1,17 @@
+id: physics
+name: Physics
+summary: "Rapier rigid bodies: ragdolls, loose parts and props that fall, roll and float."
+public:
+  - src/features/physics/groups.ts
+  - src/features/physics/movables.ts
+  - src/features/physics/physics.ts
+  - src/features/physics/ragdoll.ts
+dependsOn:
+  - effects
+  - ground
+  - player
+assets: []
+tools: []
+playtests:
+  - hits
+bigFiles: []

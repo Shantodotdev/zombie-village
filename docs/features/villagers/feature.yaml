@@ -1,0 +1,31 @@
+id: villagers
+name: Villagers
+summary: "Seven people who work by day and must be protected by night: they go home, hide, run, are caught, saved or killed."
+public:
+  - src/features/villagers/roster.ts
+  - src/features/villagers/villagers.ts
+dependsOn:
+  - animals
+  - effects
+  - ground
+  - physics
+  - player
+  - village
+  - zombies
+assets:
+  - public/assets/villagers
+tools:
+  - tools/villagers
+playtests:
+  - escort
+  - caught
+  - dawn
+  - home
+  - owalis
+  - portraits
+  - burst
+bigFiles:
+  - path: src/features/villagers/villager.ts
+    note: "One person: states, walking, fleeing, being caught and killed, animation, head turn. Search LIFE, update, walk, runHome, seize, die, work, look."
+  - path: src/features/villagers/villagers.ts
+    note: "The manager: day and night rules, doors as prey, gifts and mending, HUD news. Search RULE, DoorPrey, createVillagers, onPhase, ring, offer, interact, news, preyNear."
