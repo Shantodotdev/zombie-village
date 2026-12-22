@@ -26,8 +26,9 @@ port.onmessage = async ({ data: { id, index, position } }) => {
   let from = index;
   let welded = false;
   const steps = LEVELS.map(({ keep, error }) => {
-    if (index.length < SMALL * 3) return from;
     const target = Math.floor((index.length * keep) / 3) * 3;
+    // the step before may have gone further than this one asks for
+    if (index.length < SMALL * 3 || from.length <= target) return from;
     const fewer = () =>
       simplifier.simplify(from, position, 3, target, error, ["Prune"])[0];
     let to = fewer();
