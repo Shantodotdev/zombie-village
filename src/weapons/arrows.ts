@@ -544,6 +544,31 @@ export function createArrows(
     return true;
   }
 
+  /** The bone of the body part nearest to a point; `out` is where on that part. */
+  const partM = new THREE.Matrix4();
+  function limbAt(
+    d: Damageable,
+    p: THREE.Vector3,
+    out: THREE.Vector3,
+  ): THREE.Object3D | null {
+    let best: THREE.Object3D | null = null;
+    let least = Infinity;
+    for (const part of d.hitMeshes) {
+      const g = (part as THREE.Mesh).geometry;
+      if (!g) continue;
+      if (!g.boundingBox) g.computeBoundingBox();
+      part.updateWorldMatrix(true, false);
+      v1.copy(p).applyMatrix4(partM.copy(part.matrixWorld).invert());
+      g.boundingBox!.clampPoint(v1, v1).applyMatrix4(part.matrixWorld);
+      const far = v1.distanceToSquared(p);
+      if (far >= least) continue;
+      least = far;
+      best = part.parent;
+      out.copy(v1);
+    }
+    return best;
+  }
+
   function resolveHit(a: ArrowInst, hit: Cand, dir: THREE.Vector3) {
     const speed = a.vel.length();
     if (hit.kind === "zombie" && hit.d) {
@@ -562,8 +587,14 @@ export function createArrows(
       a.stuckTo = d;
       a.pickable = false;
       quiver(a, 0.3 + 0.5 * f, 0.8);
-      // into the limb itself, before the blow moves it
-      const holder = hit.bone ?? d.root;
+      // into the limb itself, before the blow moves it: held by the body as a whole it would
+      // stay in the air when that falls
+      let holder = hit.bone ?? null;
+      if (!holder) {
+        holder = limbAt(d, hit.point, v2) ?? d.root;
+        // it passed close by: seat it in the flesh
+        a.node.position.add(v2).sub(hit.point);
+      }
       holder.updateWorldMatrix(true, false);
       holder.attach(a.node);
       if (a.fire) {
