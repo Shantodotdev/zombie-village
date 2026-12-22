@@ -44,7 +44,7 @@ def end_grain():
 
 
 def bark():
-    im = Image.open(os.path.join(ROOT, "public/assets/textures/bark_brown_02/diff.jpg")).convert("RGB").resize((1024, 1024), 3).crop((0, 0, N, N))
+    im = Image.open(os.path.join(ROOT, "public/assets/textures/bark_brown_02/diff.webp")).convert("RGB").resize((1024, 1024), 3).crop((0, 0, N, N))
     c = np.asarray(im) / 255.0
     l = c.mean(-1, keepdims=True)
     c = (l * 0.45 + c * 0.55) * np.array((1.32, 1.22, 1.18)) + 0.015

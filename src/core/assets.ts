@@ -8,7 +8,14 @@ import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 
 import { insist } from "./fetchFile";
+import { SHRUNK } from "./shrunk";
 import { texturePress } from "./texturePress";
+
+/** The name under which a picture can be had: many a .jpg was made a smaller .webp. */
+export function picture(path: string): string {
+  const name = path.replace(/\.jpg$/, "");
+  return SHRUNK.has(name) ? name + ".webp" : path;
+}
 
 /** A PBR texture set as produced by tools/: diff.jpg (sRGB), nor.jpg (OpenGL normal), arm.jpg (R=AO, G=rough, B=metal). */
 export interface PbrSet {
@@ -76,7 +83,9 @@ export class Assets {
 
   texture(path: string, srgb = false, repeat = 1): Promise<THREE.Texture> {
     return this.track(`tex:${path}:${srgb}:${repeat}`, async () => {
-      const t = await insist(() => this.texLoader.loadAsync("/assets/" + path));
+      const t = await insist(() =>
+        this.texLoader.loadAsync("/assets/" + picture(path)),
+      );
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.repeat.set(repeat, repeat);

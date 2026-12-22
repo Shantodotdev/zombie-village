@@ -40,7 +40,8 @@ async function buildArrays(ctx: GameContext) {
   const make = async (file: string, srgb: boolean) => {
     // decoded and scaled on other threads
     const load = async (n: string) => {
-      const url = `/assets/textures/${n}/${file}.jpg`;
+      // made at TEX_RES already by tools/shrink/shrink.mjs
+      const url = `/assets/textures/${n}/ground_${file}.avif`;
       const res = await fetchFile(url);
       if (!res.ok) throw new Error(`${url}: ${res.status}`);
       return createImageBitmap(await res.blob(), {
