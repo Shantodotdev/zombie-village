@@ -8,12 +8,13 @@ import { ZombieFx } from "./fx";
 import { ZombieAudio } from "./audio";
 import { Zombie, type Shared } from "./zombie";
 import { NavField } from "./navfield";
+import type { Prey } from "./prey";
 import { TUNE } from "./tuning";
 
 interface Spawn {
   kind: ZombieKind;
-  /** Heads for a home. */
-  raid: boolean;
+  /** The home it heads for, if any. */
+  home: Prey | null;
   cx: number;
   cz: number;
   at: number;
@@ -185,6 +186,11 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       TUNE.raidShare.max,
       TUNE.raidShare.base + TUNE.raidShare.perWave * (w + n - 1),
     );
+    // a wave falls on one home, later ones on two or three: the player can be there in time
+    const homes: (Prey | null)[] = [];
+    const sieges = Math.min(3, 1 + Math.floor((w + 2 * (n - 1)) / 4));
+    for (let i = 0; i < sieges; i++)
+      homes.push(ctx.villagers?.raidTarget() ?? null);
     let center = pickSpawnCenter(n);
     let g = 0;
     for (let i = 0; i < count; i++) {
@@ -197,7 +203,10 @@ export async function createZombies(ctx: GameContext): Promise<System> {
         r < runnerP ? "runner" : r < runnerP + crawlerP ? "crawler" : "walker";
       queue.push({
         kind,
-        raid: Math.random() < raidP,
+        home:
+          Math.random() < raidP
+            ? homes[Math.floor(Math.random() * homes.length)]!
+            : null,
         cx: center.x,
         cz: center.z,
         at:
@@ -232,8 +241,7 @@ export async function createZombies(ctx: GameContext): Promise<System> {
         if (ctx.collision.isFree(x, z, 0.5)) break;
       }
       const zb = spawn(s.kind, x, z);
-      const home = s.raid ? ctx.villagers?.raidTarget() : null;
-      if (home) zb?.hunt(home);
+      if (s.home?.valid) zb?.hunt(s.home);
       queue[i] = queue[queue.length - 1]!;
       queue.pop();
       cap--;

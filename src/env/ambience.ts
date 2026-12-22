@@ -1,110 +1,200 @@
 import type { TimeOfDay } from "../core/types";
+import { dread, nightfall, updateDread } from "../audio/dread";
+import {
+  bankLoaded,
+  ear,
+  liveContext,
+  mixer,
+  pauseAudio,
+  pinkNoise,
+  play,
+  recording,
+} from "../audio/engine";
+import type { SoundName } from "../audio/bank";
+
+/** A looping recording (or its synthesised stand-in) whose level wanders. */
+interface Bed {
+  name: SoundName;
+  pan: number;
+  /** Level by day and by night. */
+  day: number;
+  night: number;
+  /** How far gusts and lulls move the level, 0..1. */
+  sway: number;
+  /** How much danger hushes it, 0..1. */
+  shy: number;
+  gain: GainNode | null;
+}
+
+const bed = (
+  name: SoundName,
+  pan: number,
+  day: number,
+  night: number,
+  sway: number,
+  shy: number,
+): Bed => ({ name, pan, day, night, sway, shy, gain: null });
+
+/** Something heard now and then in the distance. */
+interface Caller {
+  name: SoundName;
+  /** Seconds between calls, shortest and longest. */
+  every: [number, number];
+  gain: [number, number];
+  /** Metres away, for its dullness and echo. */
+  far: [number, number];
+  /** How likely it is right now, 0..1, from how much day (d) and night (n) there is. */
+  when: (d: number, n: number, phase: string) => number;
+  next: number;
+}
+
+const between = (r: [number, number]) => r[0] + Math.random() * (r[1] - r[0]);
 
 /**
- * Procedurally synthesised ambience (no audio files): wind + birds by day, crickets + owl by
- * night, and a low drone that swells when night begins. Starts after the first user gesture.
+ * The village around the player: wind in the leaves, birds by day, crickets, an owl and a far dog
+ * by night, a rooster at dawn. Recordings with loops of unequal length on the left and right, so
+ * that the whole never repeats; synthesised where a recording is missing. Also drives the tension
+ * bed, which swells when night begins.
  */
 export class Ambience {
-  private ac: AudioContext | null = null;
-  private master!: GainNode;
-  private windGain!: GainNode;
-  private windFilter!: BiquadFilterNode;
-  private cricketGain!: GainNode;
-  private droneGain!: GainNode;
+  private ac: BaseAudioContext | null = null;
+  private out!: GainNode;
   private owlBus!: GainNode;
-  private birdBus!: GainNode;
-  private birdTimer = 4;
-  private owlTimer = 15;
+  private leaves: GainNode | null = null;
   private paramTimer = 0;
-  private swell = 0;
+  private gustTimer = 0;
+  private gust = 0.5;
   private lastPhase = "";
   private disposed = false;
-  private paused = false;
-  private readonly start = () => this.init();
 
-  constructor(private time: () => TimeOfDay | undefined) {
-    addEventListener("pointerdown", this.start, { once: true });
-    addEventListener("keydown", this.start, { once: true });
+  private readonly beds: Bed[] = [
+    bed("bed_wind1", -0.35, 0.42, 0.3, 0.75, 0),
+    bed("bed_wind2", 0.4, 0.26, 0.34, 0.9, 0),
+    bed("bed_birds1", -0.6, 0.62, 0, 0.35, 0.7),
+    bed("bed_birds2", 0.6, 0.55, 0, 0.35, 0.7),
+    bed("bed_crickets1", 0.55, 0, 0.24, 0.35, 0.75),
+    bed("bed_crickets2", -0.55, 0, 0.2, 0.35, 0.75),
+  ];
+
+  private readonly callers: Caller[] = [
+    {
+      name: "bird",
+      every: [4, 13],
+      gain: [0.1, 0.3],
+      far: [12, 45],
+      when: (d) => d,
+      next: 3,
+    },
+    {
+      name: "crow",
+      every: [35, 100],
+      gain: [0.12, 0.25],
+      far: [45, 90],
+      when: (d, _n, phase) => (phase === "dusk" ? 1 : d),
+      next: 25,
+    },
+    {
+      name: "rooster",
+      every: [70, 160],
+      gain: [0.1, 0.18],
+      far: [60, 100],
+      when: (d, _n, phase) => (phase === "dawn" ? 1 : phase === "day" ? d : 0),
+      next: 12,
+    },
+    {
+      name: "dog",
+      every: [45, 130],
+      gain: [0.08, 0.18],
+      far: [70, 130],
+      when: () => 0.8,
+      next: 40,
+    },
+    {
+      name: "owl",
+      every: [28, 75],
+      gain: [0.14, 0.3],
+      far: [35, 80],
+      when: (_d, n) => n,
+      next: 14,
+    },
+    {
+      name: "cricket",
+      every: [5, 16],
+      gain: [0.06, 0.16],
+      far: [4, 14],
+      when: (_d, n) => n * (1 - dread.level),
+      next: 5,
+    },
+  ];
+
+  constructor(private time: () => TimeOfDay | undefined) {}
+
+  private init(ac: BaseAudioContext): void {
+    this.ac = ac;
+    this.out = ac.createGain();
+    this.out.gain.value = 0;
+    this.out.gain.setTargetAtTime(1, ac.currentTime, 1.5);
+    this.out.connect(mixer()!.ambience);
+    for (const b of this.beds) b.gain = null;
+    this.leaves = this.buildLeaves(ac);
+    this.buildOwlBus(ac);
   }
 
-  private init(): void {
-    removeEventListener("pointerdown", this.start);
-    removeEventListener("keydown", this.start);
-    if (this.disposed || this.ac) return;
-    try {
-      const Ctor =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      const ac = new Ctor();
-      void ac.resume();
-      this.ac = ac;
-      this.master = ac.createGain();
-      this.master.gain.value = 0;
-      this.master.connect(ac.destination);
-      this.master.gain.setTargetAtTime(0.55, ac.currentTime, 1.5);
-      this.buildWind(ac);
-      this.buildCrickets(ac);
-      this.buildDrone(ac);
-      this.birdBus = ac.createGain();
-      this.birdBus.gain.value = 0.5;
-      this.birdBus.connect(this.master);
-      this.buildOwlBus(ac);
-    } catch (err) {
-      console.warn("[env] ambience audio unavailable", err);
-      this.ac = null;
-    }
+  /** Start a loop once its recording is there; if there is none, make one up. */
+  private startBed(ac: BaseAudioContext, b: Bed): void {
+    const buffer = recording(b.name);
+    if (!buffer && !bankLoaded()) return;
+    b.gain = ac.createGain();
+    b.gain.gain.value = 0;
+    const pan = ac.createStereoPanner();
+    pan.pan.value = b.pan;
+    b.gain.connect(pan).connect(this.out);
+    if (buffer) {
+      const src = ac.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      src.connect(b.gain);
+      src.start(0, Math.random() * buffer.duration);
+    } else if (b.name === "bed_crickets1") this.buildCrickets(ac, b.gain);
+    else if (b.name.startsWith("bed_wind")) this.buildWind(ac, b.gain);
   }
 
-  private noiseBuffer(ac: AudioContext, seconds: number): AudioBuffer {
-    const len = Math.floor(ac.sampleRate * seconds);
-    const buf = ac.createBuffer(1, len, ac.sampleRate);
-    const d = buf.getChannelData(0);
-    // pink-ish noise (Paul Kellet)
-    let b0 = 0,
-      b1 = 0,
-      b2 = 0;
-    for (let i = 0; i < len; i++) {
-      const w = Math.random() * 2 - 1;
-      b0 = 0.99765 * b0 + w * 0.099046;
-      b1 = 0.963 * b1 + w * 0.2965164;
-      b2 = 0.57 * b2 + w * 1.0526913;
-      d[i] = (b0 + b1 + b2 + w * 0.1848) * 0.2;
-    }
-    return buf;
-  }
-
-  private buildWind(ac: AudioContext): void {
+  /** The fine hiss of leaves in a gust, which the wind recordings lack. */
+  private buildLeaves(ac: BaseAudioContext): GainNode {
     const src = ac.createBufferSource();
-    src.buffer = this.noiseBuffer(ac, 5);
+    src.buffer = pinkNoise(ac, 9);
     src.loop = true;
-    this.windFilter = ac.createBiquadFilter();
-    this.windFilter.type = "bandpass";
-    this.windFilter.frequency.value = 420;
-    this.windFilter.Q.value = 0.6;
-    this.windGain = ac.createGain();
-    this.windGain.gain.value = 0.1;
-    // slow gusts
-    const lfo = ac.createOscillator();
-    lfo.frequency.value = 0.11;
-    const lfoDepth = ac.createGain();
-    lfoDepth.gain.value = 220;
-    lfo.connect(lfoDepth).connect(this.windFilter.frequency);
-    const lfo2 = ac.createOscillator();
-    lfo2.frequency.value = 0.07;
-    const lfo2Depth = ac.createGain();
-    lfo2Depth.gain.value = 0.04;
-    lfo2.connect(lfo2Depth).connect(this.windGain.gain);
-    src.connect(this.windFilter).connect(this.windGain).connect(this.master);
+    const hp = ac.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 2300;
+    const lp = ac.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 6500;
+    const g = ac.createGain();
+    g.gain.value = 0;
+    src.connect(hp).connect(lp).connect(g).connect(this.out);
     src.start();
-    lfo.start();
-    lfo2.start();
+    return g;
   }
 
-  private buildCrickets(ac: AudioContext): void {
-    this.cricketGain = ac.createGain();
-    this.cricketGain.gain.value = 0;
-    this.cricketGain.connect(this.master);
+  private buildWind(ac: BaseAudioContext, to: AudioNode): void {
+    const src = ac.createBufferSource();
+    src.buffer = pinkNoise(ac, 5);
+    src.loop = true;
+    const f = ac.createBiquadFilter();
+    f.type = "bandpass";
+    f.frequency.value = 420;
+    f.Q.value = 0.6;
+    const level = ac.createGain();
+    level.gain.value = 0.25;
+    src.connect(f).connect(level).connect(to);
+    src.start();
+  }
+
+  private buildCrickets(ac: BaseAudioContext, to: AudioNode): void {
+    const quiet = ac.createGain();
+    quiet.gain.value = 0.2;
+    quiet.connect(to);
     const voice = (freq: number, pulse: number, burst: number, pan: number) => {
       const osc = ac.createOscillator();
       osc.type = "sine";
@@ -129,7 +219,7 @@ export class Ambience {
       const lvl = ac.createGain();
       lvl.gain.value = 0.5;
       osc.connect(am).connect(env).connect(lvl).connect(panner);
-      panner.connect(this.cricketGain);
+      panner.connect(quiet);
       osc.start();
       pl.start();
       bl.start();
@@ -139,36 +229,7 @@ export class Ambience {
     voice(3900, 24, 1.1, 0.1);
   }
 
-  private buildDrone(ac: AudioContext): void {
-    this.droneGain = ac.createGain();
-    this.droneGain.gain.value = 0;
-    const lp = ac.createBiquadFilter();
-    lp.type = "lowpass";
-    lp.frequency.value = 170;
-    lp.connect(this.droneGain).connect(this.master);
-    for (const [f, type, g] of [
-      [55, "sawtooth", 0.5],
-      [55.7, "sawtooth", 0.5],
-      [82.4, "sine", 0.4],
-      [27.5, "sine", 0.6],
-    ] as const) {
-      const o = ac.createOscillator();
-      o.type = type;
-      o.frequency.value = f;
-      const gn = ac.createGain();
-      gn.gain.value = g;
-      o.connect(gn).connect(lp);
-      o.start();
-    }
-    const lfo = ac.createOscillator();
-    lfo.frequency.value = 0.08;
-    const d = ac.createGain();
-    d.gain.value = 40;
-    lfo.connect(d).connect(lp.frequency);
-    lfo.start();
-  }
-
-  private buildOwlBus(ac: AudioContext): void {
+  private buildOwlBus(ac: BaseAudioContext): void {
     this.owlBus = ac.createGain();
     this.owlBus.gain.value = 0.9;
     const delay = ac.createDelay(1);
@@ -179,10 +240,10 @@ export class Ambience {
     lp.type = "lowpass";
     lp.frequency.value = 900;
     this.owlBus.connect(lp);
-    lp.connect(this.master);
+    lp.connect(this.out);
     lp.connect(delay);
     delay.connect(fb).connect(delay);
-    delay.connect(this.master);
+    delay.connect(this.out);
   }
 
   private chirp(): void {
@@ -191,7 +252,7 @@ export class Ambience {
     const t0 = ac.currentTime + 0.02;
     const pan = ac.createStereoPanner();
     pan.pan.value = Math.random() * 1.6 - 0.8;
-    pan.connect(this.birdBus);
+    pan.connect(this.out);
     const base = 2200 + Math.random() * 2200;
     const notes = 2 + Math.floor(Math.random() * 4);
     const rise = Math.random() < 0.5;
@@ -242,65 +303,85 @@ export class Ambience {
     }
   }
 
-  /** Silence wind, crickets and birds while the game is paused. */
+  /** Silence everything while the game is paused. */
   setPaused(p: boolean): void {
-    if (p === this.paused) return;
-    this.paused = p;
-    const ac = this.ac;
-    if (!ac || ac.state === "closed") return;
-    void (p ? ac.suspend() : ac.resume()).catch(() => {});
+    if (!this.disposed) pauseAudio(p);
+  }
+
+  private call(c: Caller): void {
+    const a = Math.random() * Math.PI * 2;
+    const at = {
+      x: ear.x + Math.sin(a) * 14,
+      y: ear.y + 3,
+      z: ear.z + Math.cos(a) * 14,
+    };
+    const far = between(c.far);
+    if (play(c.name, { at, far, gain: between(c.gain), ambient: true })) return;
+    if (c.name === "bird") this.chirp();
+    else if (c.name === "owl") this.hoot();
   }
 
   update(dt: number): void {
-    const ac = this.ac;
+    if (this.disposed) return;
+    updateDread(dt);
+    const ac = liveContext();
     const t = this.time();
-    if (!ac || !t || ac.state === "closed") return;
-    if (ac.state === "suspended" && !this.paused) void ac.resume();
+    if (!ac || !t || dt <= 0) return;
+    if (this.ac !== ac) this.init(ac);
 
-    const night = t.nightFactor;
-    const dayish = Math.max(0, 1 - night * 1.4);
-    const nightish = Math.max(0, night * 1.25 - 0.25);
+    const n = t.nightFactor;
+    const dayish = Math.max(0, 1 - n * 1.4);
+    const nightish = Math.max(0, n * 1.25 - 0.25);
 
     if (t.phase !== this.lastPhase) {
+      if (this.lastPhase) {
+        if (t.phase === "night") nightfall();
+        if (t.phase === "dawn") this.callers[2]!.next = 2.5;
+      }
       this.lastPhase = t.phase;
-      if (t.phase === "night") this.swell = 1; // swell as night begins
     }
-    this.swell = Math.max(0, this.swell - dt / 30);
 
+    // gusts and lulls: every few seconds the wind makes up its mind anew
+    this.gustTimer -= dt;
+    if (this.gustTimer <= 0) {
+      this.gustTimer = 2.5 + Math.random() * 6;
+      this.gust = Math.random() ** 1.4;
+      this.paramTimer = 0;
+    }
     this.paramTimer -= dt;
     if (this.paramTimer <= 0) {
-      this.paramTimer = 0.25;
+      this.paramTimer = 0.5;
       const now = ac.currentTime;
-      this.windGain.gain.setTargetAtTime(0.07 + 0.05 * dayish, now, 0.8);
-      this.cricketGain.gain.setTargetAtTime(0.05 * nightish, now, 1.2);
-      this.droneGain.gain.setTargetAtTime(
-        0.015 + 0.05 * night + 0.1 * this.swell,
+      for (const b of this.beds) {
+        if (!b.gain) this.startBed(ac, b);
+        if (!b.gain) continue;
+        const wind = b.name.startsWith("bed_wind");
+        // crickets and birds hold their breath in a gust, and more so in danger
+        const breath = wind ? this.gust : 1 - this.gust;
+        const level =
+          (b.day * dayish + b.night * nightish) *
+          (1 - b.sway + b.sway * breath) *
+          (1 - b.shy * dread.level);
+        b.gain.gain.setTargetAtTime(level, now, 1.6);
+      }
+      this.leaves?.gain.setTargetAtTime(
+        (0.01 + 0.06 * this.gust * this.gust) * (0.6 + 0.4 * dayish),
         now,
-        this.swell > 0.5 ? 2.5 : 3,
+        1.1,
       );
     }
 
-    if (dayish > 0.5) {
-      this.birdTimer -= dt;
-      if (this.birdTimer <= 0) {
-        this.birdTimer = 2.5 + Math.random() * 7;
-        this.chirp();
-      }
-    }
-    if (nightish > 0.5) {
-      this.owlTimer -= dt;
-      if (this.owlTimer <= 0) {
-        this.owlTimer = 20 + Math.random() * 30;
-        this.hoot();
-      }
+    for (const c of this.callers) {
+      c.next -= dt;
+      if (c.next > 0) continue;
+      c.next = between(c.every);
+      if (Math.random() < c.when(dayish, nightish, t.phase)) this.call(c);
     }
   }
 
   dispose(): void {
     this.disposed = true;
-    removeEventListener("pointerdown", this.start);
-    removeEventListener("keydown", this.start);
-    void this.ac?.close();
+    if (this.ac) this.out.disconnect();
     this.ac = null;
   }
 }

@@ -1,42 +1,39 @@
-/** Tiny procedural Web Audio toolkit and the game's synthesised sound effects. */
+import { setHealth } from "../audio/dread";
+import {
+  duck,
+  ear,
+  liveContext,
+  mixer,
+  play,
+  startAudio,
+  type Point,
+} from "../audio/engine";
+import { pathMask } from "../world/ground/ground";
 
-let actx: AudioContext | null = null;
-let master: GainNode | null = null;
+/**
+ * The player's side of the sound: recordings where there are any (see src/audio), and small
+ * synthesised effects (`noise`, `tone`) for the menu and as a fallback.
+ */
+
 let noiseBuf: AudioBuffer | null = null;
 
-function ensure(): AudioContext | null {
-  if (actx) return actx;
-  try {
-    const AC =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    actx = new AC();
-    master = actx.createGain();
-    master.gain.value = 0.9;
-    const comp = actx.createDynamicsCompressor();
-    comp.threshold.value = -14;
-    comp.ratio.value = 4;
-    master.connect(comp).connect(actx.destination);
-    const len = actx.sampleRate * 2;
-    noiseBuf = actx.createBuffer(1, len, actx.sampleRate);
-    const d = noiseBuf.getChannelData(0);
-    let b = 0;
-    for (let i = 0; i < len; i++) {
-      // slightly pinkish noise
-      b = b * 0.5 + (Math.random() * 2 - 1) * 0.5;
-      d[i] = b * 1.4;
-    }
-  } catch {
-    actx = null;
+function noiseSource(c: BaseAudioContext): AudioBuffer {
+  if (noiseBuf?.sampleRate === c.sampleRate) return noiseBuf;
+  const len = c.sampleRate * 2;
+  noiseBuf = c.createBuffer(1, len, c.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  let b = 0;
+  for (let i = 0; i < len; i++) {
+    // slightly pinkish noise
+    b = b * 0.5 + (Math.random() * 2 - 1) * 0.5;
+    d[i] = b * 1.4;
   }
-  return actx;
+  return noiseBuf;
 }
 
 /** Call from a user gesture (click) to unlock audio. */
 export function resumeAudio(): void {
-  const c = ensure();
-  if (c && c.state === "suspended") void c.resume().catch(() => {});
+  startAudio();
 }
 
 interface NoiseOpts {
@@ -52,12 +49,13 @@ interface NoiseOpts {
 }
 
 export function noise(o: NoiseOpts): void {
-  const c = ensure();
-  if (!c || !master || !noiseBuf || c.state !== "running") return;
+  const c = liveContext();
+  const master = mixer()?.effects;
+  if (!c || !master) return;
   try {
     const t0 = c.currentTime + (o.delay ?? 0);
     const src = c.createBufferSource();
-    src.buffer = noiseBuf;
+    src.buffer = noiseSource(c);
     src.loop = true;
     const f = c.createBiquadFilter();
     f.type = o.type ?? "bandpass";
@@ -98,8 +96,9 @@ interface ToneOpts {
 }
 
 export function tone(o: ToneOpts): void {
-  const c = ensure();
-  if (!c || !master || c.state !== "running") return;
+  const c = liveContext();
+  const master = mixer()?.effects;
+  if (!c || !master) return;
   try {
     const t0 = c.currentTime + (o.delay ?? 0);
     const osc = c.createOscillator();
@@ -130,7 +129,8 @@ export function tone(o: ToneOpts): void {
 
 const r = (a: number, b: number) => a + Math.random() * (b - a);
 
-export const sfx = {
+/** Synthesised stand-ins, used until (or instead of) a recording. */
+const synth = {
   /** vol 0..1 */
   footstep(vol: number, sprint: boolean) {
     const v = vol;
@@ -393,5 +393,162 @@ export const sfx = {
   },
   holster() {
     noise({ freq: 900, q: 1, dur: 0.1, gain: 0.05, attack: 0.03 });
+  },
+};
+
+export type Ground = "grass" | "dirt" | "wood" | "water";
+export type Surface = "flesh" | "wood" | "ground" | "stone";
+
+const HITS = {
+  flesh: "hit_flesh",
+  wood: "hit_wood",
+  ground: "hit_ground",
+  stone: "hit_stone",
+} as const;
+
+let foot = 1;
+let mooAt = 0;
+
+/**
+ * All game sounds. `at` is optional everywhere: with it the sound comes from that place, without it
+ * from straight ahead. The volumes given by callers already fall off with distance.
+ */
+export const sfx = {
+  /** vol 0..1. The ground is looked up under the listener unless given. */
+  footstep(vol: number, sprint: boolean, ground?: Ground) {
+    const g = ground ?? (pathMask(ear.x, ear.z) > 0.45 ? "dirt" : "grass");
+    foot = -foot;
+    const gain = 0.25 + 0.75 * vol;
+    if (
+      !play(`step_${g}`, { gain, rate: sprint ? 1.08 : 0.98, pan: foot * 0.13 })
+    )
+      synth.footstep(vol, sprint);
+  },
+  splash(vol: number, at?: Point) {
+    // light splashes are steps in shallow water
+    const name = vol < 0.95 ? "step_water" : "splash";
+    if (!play(name, { gain: Math.min(1, vol), at, scaled: true }))
+      synth.splash(vol);
+  },
+  jump() {
+    if (!play("step_grass", { gain: 0.5, rate: 1.15 })) synth.jump();
+  },
+  land(vol: number) {
+    if (!play("land", { gain: 0.35 + 0.65 * vol })) synth.land(vol);
+  },
+  hurt() {
+    if (play("hurt")) play("body", { gain: 0.5, rate: 1.2 });
+    else synth.hurt();
+    duck(0.45, 0.5);
+  },
+  breath(vol: number) {
+    if (!play("breath", { gain: Math.min(1.3, vol) })) synth.breath(vol);
+  },
+  /** 0..1 of full health, 0 = dead. Below a third the heart is heard. Cheap; call every frame. */
+  vitals(health: number) {
+    setHealth(health);
+  },
+  bowCreak() {
+    if (!play("bow_creak")) synth.bowCreak();
+  },
+  nock() {
+    synth.nock();
+  },
+  twang(power: number) {
+    if (!play("bow_loose", { gain: 0.45 + 0.55 * power })) synth.twang(power);
+  },
+  whoosh(power: number) {
+    if (!play("arrow_fly", { gain: power, delay: 0.03 })) synth.whoosh(power);
+  },
+  /** An arrow (or something as sharp) strikes. */
+  impact(kind: Surface, vol: number, at?: Point) {
+    if (!play(HITS[kind], { gain: vol, at, scaled: true }))
+      synth.impact(kind, vol);
+  },
+  /** A loose thing of wood knocks against something. */
+  knock(vol: number, at?: Point) {
+    if (!play("knock", { gain: vol, at, scaled: true }))
+      synth.impact("wood", vol);
+  },
+  /** A body or a limb hits the ground. */
+  bodyFall(vol: number, at?: Point) {
+    if (!play("body", { gain: vol, at, scaled: true }))
+      synth.impact("ground", vol);
+  },
+  /** A door swings open or falls shut; vol as for `impact`. */
+  doorMove(open: boolean, vol: number, at?: Point) {
+    const o = { gain: Math.min(1, vol * (open ? 3 : 2)), at, scaled: true };
+    if (!play(open ? "door_creak" : "knock", o)) synth.impact("wood", vol);
+  },
+  /** A fist or shoulder on a barred door; `strain` 0..1 adds cracking. */
+  doorHit(vol: number, strain: number, at?: Point) {
+    if (!play("door_hit", { gain: vol, at, scaled: true, rate: 0.95 })) {
+      synth.doorHit(vol, strain);
+      return;
+    }
+    if (Math.random() < 0.15 + 0.8 * strain)
+      play("wood_crack", {
+        gain: vol * (0.4 + 0.5 * strain),
+        at,
+        scaled: true,
+        delay: 0.02 + Math.random() * 0.04,
+      });
+  },
+  doorBreak(vol: number, at?: Point) {
+    if (!play("door_break", { gain: vol, at, scaled: true, echo: 0.3 }))
+      synth.doorBreak(vol);
+    duck(0.55 * Math.min(1, vol), 1.4);
+  },
+  /** The village bell: a few slow strokes. */
+  bell(vol: number, strokes = 5, at?: Point) {
+    let ok = false;
+    for (let i = 0; i < strokes; i++)
+      ok = play("bell", {
+        gain: vol * (0.68 + Math.random() * 0.1),
+        at,
+        scaled: true,
+        far: 28,
+        delay: i * 1.95 + Math.random() * 0.06,
+        echo: 0.35,
+      });
+    if (!ok) synth.bell(vol, strokes);
+    duck(0.35, strokes * 1.9);
+  },
+  /** A frightened cry; `pitch` 1 = low man's voice, 1.8 = young woman's. */
+  cry(vol: number, pitch: number, at?: Point) {
+    const man = pitch < 1.3;
+    const rate = man
+      ? 1 + (pitch - 0.95) * 0.5
+      : 0.94 + Math.min(0.14, (pitch - 1.3) * 0.25);
+    const o = { gain: vol, at, scaled: true, rate };
+    if (!play(man ? "cry_man" : "cry_woman", o)) synth.cry(vol, pitch);
+  },
+  /** One of the cows lows now and then; calls that come too soon are ignored. */
+  moo(at: Point) {
+    const now = performance.now();
+    if (now < mooAt) return;
+    mooAt = now + 9000 + Math.random() * 16000;
+    play("moo", { gain: 0.8, at, ref: 7, rate: 0.96 });
+  },
+  knifeSwish(heavy: boolean) {
+    if (
+      !play("knife_swish", { gain: heavy ? 1 : 0.8, rate: heavy ? 0.82 : 1.05 })
+    )
+      synth.knifeSwish(heavy);
+  },
+  knifeHit(heavy: boolean) {
+    if (
+      !play("knife_hit", { gain: heavy ? 1 : 0.8, rate: heavy ? 0.92 : 1.05 })
+    )
+      synth.knifeHit(heavy);
+  },
+  pickup() {
+    synth.pickup();
+  },
+  dry() {
+    synth.dry();
+  },
+  holster() {
+    synth.holster();
   },
 };

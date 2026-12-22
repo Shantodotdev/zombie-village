@@ -1,4 +1,14 @@
 import type * as THREE from "three";
+import { alarm, sense } from "../audio/dread";
+import {
+  duck,
+  ear,
+  liveContext,
+  mixer,
+  moveEar,
+  pinkNoise,
+  play,
+} from "../audio/engine";
 
 interface VoiceSpec {
   f0: number;
@@ -14,103 +24,42 @@ interface VoiceSpec {
 }
 
 /**
- * Procedurally synthesised, positional zombie voices (Web Audio). Created lazily, started only after
- * a user gesture. A voice = sawtooth + vibrato + noise -> two formant band-passes -> grit -> envelope -> panner.
+ * Positional voices of the dead: recordings, varied in pitch and speed by kind. If a recording is
+ * missing, a voice is synthesised: sawtooth + vibrato + noise -> two formant band-passes -> grit ->
+ * envelope -> panner.
  */
 export class ZombieAudio {
-  private ac: AudioContext | null = null;
-  private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
-  private shaper: WaveShaperNode | null = null;
+  private curve: Float32Array<ArrayBuffer> | null = null;
   private voices = 0;
   private static readonly MAX_VOICES = 10;
-  private unlock = () => this.start();
 
-  constructor(private camera: THREE.Camera) {
-    for (const ev of ["pointerdown", "keydown", "click", "touchstart"])
-      addEventListener(ev, this.unlock, { capture: true });
-  }
-
-  private start(): void {
-    try {
-      if (!this.ac) {
-        const AC =
-          window.AudioContext ??
-          (window as unknown as { webkitAudioContext: typeof AudioContext })
-            .webkitAudioContext;
-        if (!AC) return;
-        const ac = new AC();
-        this.ac = ac;
-        const comp = ac.createDynamicsCompressor();
-        comp.threshold.value = -14;
-        comp.ratio.value = 6;
-        this.master = ac.createGain();
-        this.master.gain.value = 0.9;
-        this.master.connect(comp).connect(ac.destination);
-        // noise buffer
-        const len = ac.sampleRate * 2;
-        const buf = ac.createBuffer(1, len, ac.sampleRate);
-        const d = buf.getChannelData(0);
-        let b0 = 0;
-        for (let i = 0; i < len; i++) {
-          const w = Math.random() * 2 - 1;
-          b0 = 0.97 * b0 + 0.03 * w; // brown-ish
-          d[i] = (w * 0.5 + b0 * 6) * 0.6;
-        }
-        this.noise = buf;
-        const sh = ac.createWaveShaper();
-        const curve = new Float32Array(256);
-        for (let i = 0; i < 256; i++) {
-          const x = (i / 255) * 2 - 1;
-          curve[i] = Math.tanh(x * 2.6);
-        }
-        sh.curve = curve;
-        this.shaper = sh;
-      }
-      if (this.ac.state === "suspended") void this.ac.resume();
-      if (this.ac.state === "running") {
-        for (const ev of ["pointerdown", "keydown", "click", "touchstart"])
-          removeEventListener(ev, this.unlock, { capture: true });
-      }
-    } catch {
-      /* audio unavailable */
-    }
-  }
+  constructor(private camera: THREE.Camera) {}
 
   get ready(): boolean {
-    return !!this.ac && this.ac.state === "running";
+    return !!liveContext();
   }
 
   /** Keep the listener on the camera. */
   update(): void {
-    const ac = this.ac;
-    if (!ac || ac.state !== "running") return;
-    const l = ac.listener;
-    const e = this.camera.matrixWorld.elements;
-    if (l.positionX) {
-      l.positionX.value = e[12]!;
-      l.positionY.value = e[13]!;
-      l.positionZ.value = e[14]!;
-      l.forwardX.value = -e[8]!;
-      l.forwardY.value = -e[9]!;
-      l.forwardZ.value = -e[10]!;
-      l.upX.value = e[4]!;
-      l.upY.value = e[5]!;
-      l.upZ.value = e[6]!;
-    }
+    moveEar(this.camera.matrixWorld.elements);
+  }
+
+  /** One of the dead, `d` metres away, is chasing: raises the tension. Call every frame for each. */
+  sense(d: number): void {
+    sense(d);
   }
 
   private voice(x: number, y: number, z: number, s: VoiceSpec): void {
-    const ac = this.ac;
-    if (
-      !ac ||
-      ac.state !== "running" ||
-      !this.master ||
-      !this.noise ||
-      !this.shaper
-    )
-      return;
-    if (this.voices >= ZombieAudio.MAX_VOICES) return;
+    const ac = liveContext();
+    const out = mixer()?.effects;
+    if (!ac || !out || this.voices >= ZombieAudio.MAX_VOICES) return;
+    if (this.noise?.sampleRate !== ac.sampleRate) this.noise = pinkNoise(ac, 2);
+    if (!this.curve) {
+      this.curve = new Float32Array(256);
+      for (let i = 0; i < 256; i++)
+        this.curve[i] = Math.tanh(((i / 255) * 2 - 1) * 2.6);
+    }
     this.voices++;
     const t = ac.currentTime;
     const end = t + s.dur;
@@ -160,7 +109,7 @@ export class ZombieAudio {
     mix.connect(low).connect(lowG).connect(sum);
 
     const shaper = ac.createWaveShaper();
-    shaper.curve = this.shaper.curve;
+    shaper.curve = this.curve;
     const env = ac.createGain();
     const atk = s.attack ?? 0.09;
     env.gain.setValueAtTime(0.0001, t);
@@ -179,7 +128,7 @@ export class ZombieAudio {
       pan.positionY.value = y;
       pan.positionZ.value = z;
     }
-    sum.connect(shaper).connect(env).connect(pan).connect(this.master);
+    sum.connect(shaper).connect(env).connect(pan).connect(out);
 
     osc.start(t);
     lfo.start(t);
@@ -199,6 +148,18 @@ export class ZombieAudio {
   }
 
   groan(x: number, y: number, z: number, kind: string, chasing: boolean): void {
+    if (chasing) alarm(this.away(x, y, z));
+    const loudest = chasing ? 0.85 : 0.6;
+    const at = { x, y, z };
+    if (kind === "runner") {
+      const name = chasing || Math.random() < 0.5 ? "z_chase" : "z_groan";
+      if (play(name, { at, gain: loudest, rate: 1.08 })) return;
+    } else if (kind === "crawler") {
+      if (play("z_rasp", { at, gain: loudest * 0.9, rate: 0.95 })) return;
+    } else {
+      const name = chasing && Math.random() < 0.35 ? "z_chase" : "z_groan";
+      if (play(name, { at, gain: loudest, rate: 0.94 })) return;
+    }
     const r = Math.random();
     const loud = chasing ? 1.0 : 0.65;
     if (kind === "runner") {
@@ -243,6 +204,11 @@ export class ZombieAudio {
   }
 
   scream(x: number, y: number, z: number, kind: string): void {
+    const d = this.away(x, y, z);
+    alarm(d * 0.5);
+    if (d < 45) duck(0.5 * (1 - d / 60), 1.6);
+    const rate = kind === "runner" ? 1.12 : kind === "crawler" ? 0.86 : 0.97;
+    if (play("z_scream", { at: { x, y, z }, gain: 0.95, rate, ref: 5 })) return;
     const base = kind === "crawler" ? 200 : kind === "runner" ? 330 : 260;
     this.voice(x, y, z, {
       f0: base,
@@ -271,6 +237,7 @@ export class ZombieAudio {
   }
 
   attack(x: number, y: number, z: number): void {
+    if (play("z_attack", { at: { x, y, z }, gain: 0.95 })) return;
     this.voice(x, y, z, {
       f0: 150,
       f1: 110,
@@ -286,6 +253,7 @@ export class ZombieAudio {
   }
 
   hurt(x: number, y: number, z: number): void {
+    if (play("z_hurt", { at: { x, y, z }, gain: 0.9 })) return;
     this.voice(x, y, z, {
       f0: 170,
       f1: 120,
@@ -301,6 +269,7 @@ export class ZombieAudio {
   }
 
   death(x: number, y: number, z: number): void {
+    if (play("z_death", { at: { x, y, z }, gain: 0.95 })) return;
     this.voice(x, y, z, {
       f0: 140,
       f1: 80,
@@ -315,13 +284,10 @@ export class ZombieAudio {
     });
   }
 
-  dispose(): void {
-    for (const ev of ["pointerdown", "keydown", "click", "touchstart"])
-      removeEventListener(ev, this.unlock, { capture: true });
-    try {
-      void this.ac?.close();
-    } catch {
-      /* ignore */
-    }
+  private away(x: number, y: number, z: number): number {
+    return Math.hypot(x - ear.x, y - ear.y, z - ear.z);
   }
+
+  /** The context is shared with the rest of the game, so there is nothing to close. */
+  dispose(): void {}
 }

@@ -20,8 +20,8 @@ const RULE = {
   release: 13,
   arrows: 10,
   /** Doors take this much of a zombie's blow, people behind a broken one this much. */
-  doorShare: 0.5,
-  insideShare: 0.5,
+  doorShare: 0.36,
+  insideShare: 0.35,
   reach: 2.5,
 };
 
