@@ -165,6 +165,8 @@ export async function createZombies(ctx: GameContext): Promise<System> {
   let nightNo = 0;
   let waveIdx = 0;
   let nextWaveAt = Infinity;
+  /** Homes under siege by the current waves. */
+  const homes: (Prey | null)[] = [];
 
   function startWave(): void {
     const n = Math.max(1, nightNo);
@@ -186,11 +188,12 @@ export async function createZombies(ctx: GameContext): Promise<System> {
       TUNE.raidShare.max,
       TUNE.raidShare.base + TUNE.raidShare.perWave * (w + n - 1),
     );
-    // a wave falls on one home, later ones on two or three: the player can be there in time
-    const homes: (Prey | null)[] = [];
-    const sieges = Math.min(3, 1 + Math.floor((w + 2 * (n - 1)) / 4));
+    // two waves in a row fall on the same home, later in the game on two or three at once:
+    // the player has to be able to get there
+    const sieges = Math.min(3, 1 + Math.floor((w + 3 * (n - 1)) / 4));
+    if (w % 2 === 0) homes.length = 0;
     for (let i = 0; i < sieges; i++)
-      homes.push(ctx.villagers?.raidTarget() ?? null);
+      if (!homes[i]?.valid) homes[i] = ctx.villagers?.raidTarget() ?? null;
     let center = pickSpawnCenter(n);
     let g = 0;
     for (let i = 0; i < count; i++) {

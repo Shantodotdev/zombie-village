@@ -23,6 +23,9 @@ const RULE = {
   doorShare: 0.36,
   insideShare: 0.35,
   reach: 2.5,
+  /** Mending a door: health per go, seconds between two, needs the doorstep clear. */
+  mend: 80,
+  mendEvery: 0.9,
 };
 
 type HudState = GameEvents["villagers-changed"]["list"][number]["state"];
@@ -297,6 +300,7 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
   };
   addEventListener("keydown", onKey);
   let hint = "";
+  let mendAt = 0;
 
   function offer(v: Villager): { text: string; act: () => void } | null {
     const n = v.who.name;
@@ -350,6 +354,24 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
       best = o;
       score = s;
     }
+    if (!best)
+      for (const d of doors!.list) {
+        if (d.damage <= 0.02 || !people.some((v) => v.alive && v.door === d))
+          continue;
+        const s = aim(d.spec.sill.x, d.spec.sill.z, 2.6);
+        if (s <= score || threat(d.step.x, d.step.z, 2.2)) continue;
+        score = s;
+        best = {
+          text: d.broken
+            ? "Board up the doorway  [E]"
+            : `Mend the door, ${Math.round((1 - d.damage) * 100)}% whole  [E]`,
+          act: () => {
+            if (world.now < mendAt) return;
+            mendAt = world.now + RULE.mendEvery;
+            d.mend(RULE.mend);
+          },
+        };
+      }
     const mine = hint !== "" && ws.hint === hint;
     if (best && (ws.hint === "" || mine)) {
       ws.hint = hint = best.text;

@@ -106,6 +106,18 @@ export class HouseDoor {
     return true;
   }
 
+  /** Boards nailed across, from the street side. Closes a broken doorway again. */
+  mend(amount: number): void {
+    if (this.broken) {
+      this.repair();
+      this.health = 0;
+    }
+    this.health = Math.min(DOOR.health, this.health + amount);
+    this.shake = 0.5;
+    const d = this.ctx.camera.position.distanceTo(this.spec.sill);
+    sfx.doorHit(0.55 / (1 + d * 0.05), 0);
+  }
+
   repair(): void {
     this.health = DOOR.health;
     this.broken = false;

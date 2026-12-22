@@ -167,6 +167,8 @@ export class CowRig {
   lookOn = false;
   chewing = false;
   sleepy = 0;
+  /** Gets up (and down) this much faster. */
+  hurry = 1;
 
   readonly uniforms: CowUniforms;
   readonly material: THREE.Material;
@@ -342,6 +344,16 @@ export class CowRig {
     this.plant();
     this.lying = this.lie;
     this.grazeK = this.graze;
+  }
+
+  get clock(): number {
+    return this.time;
+  }
+
+  /** Ears and tail go off at once. */
+  startle(): void {
+    this.flick[0] = this.flick[1] = this.swish = 0;
+    this.blinkAt = 0;
   }
 
   setShadow(on: boolean): void {
@@ -639,12 +651,16 @@ export class CowRig {
     // lying down takes longer than getting up
     if (this.lie > 0.5 || this.lying > 0) {
       const was = this.lying;
-      this.lying = clamp(was + (this.lie > 0.5 ? dt / 4.6 : -dt / 3.4), 0, 1);
+      this.lying = clamp(
+        was + (this.lie > 0.5 ? dt / 4.6 : (-dt / 3.4) * this.hurry),
+        0,
+        1,
+      );
       if (was === 1 && this.lying < 1) this.plant();
     }
     const L = this.lying;
-    this.dropF = 0.3 * smoothstep(L, 0.05, 0.4) + 0.2 * smoothstep(L, 0.72, 1);
-    this.dropR = 0.475 * smoothstep(L, 0.38, 0.86);
+    this.dropF = 0.3 * smoothstep(L, 0.05, 0.4) + 0.23 * smoothstep(L, 0.72, 1);
+    this.dropR = 0.52 * smoothstep(L, 0.38, 0.86);
     const down = smoothstep(L, 0.5, 1);
 
     if (L === 0) this.stepFeet(dt);
@@ -833,9 +849,9 @@ export class CowRig {
         z *= 1 - down * 0.75;
         // lies on the ground round the hock
         if (i === 2) x -= down * -0.12;
-        if (i === 4) z += down * 0.75 * this.lieSide;
-        if (i === 5) z += down * 0.62 * this.lieSide;
-        if (i > 5) x += down * -0.18;
+        if (i === 5) z += down * 0.3 * this.lieSide;
+        if (i === 6) z += down * 0.6 * this.lieSide;
+        if (i === 7) z += down * 0.45 * this.lieSide;
       }
       this.turnEuler(TAIL[i - 1], x, 0, z);
     }

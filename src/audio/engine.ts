@@ -74,8 +74,8 @@ const voices: Voice[] = Array.from({ length: MAX_VOICES }, () => ({
   weight: 0,
 }));
 
-/** The listener, kept as plain numbers for the distance sums. */
-export const ear = { x: 0, y: 1.7, z: 0 };
+/** The listener, kept as plain numbers for the distance sums; f = where it looks. */
+export const ear = { x: 0, y: 1.7, z: 0, fx: 0, fz: -1 };
 
 /** Counters for tests and the debug console. */
 export const audioStats = {
@@ -262,6 +262,8 @@ export function moveEar(e: ArrayLike<number>): void {
   ear.x = e[12]!;
   ear.y = e[13]!;
   ear.z = e[14]!;
+  ear.fx = -e[8]!;
+  ear.fz = -e[10]!;
   const l = ac?.listener;
   if (!l) return;
   if (l.positionX) {
@@ -323,7 +325,12 @@ export function play(name: SoundName, o: PlayOptions = REST): boolean {
     const air = ctx.createBiquadFilter();
     air.type = "lowpass";
     air.Q.value = 0.4;
-    air.frequency.value = Math.min(ctx.sampleRate * 0.45, airCutoff(d));
+    // the head and ears dull what is behind, which the panner alone understates
+    const ahead =
+      ((at.x - ear.x) * ear.fx + (at.z - ear.z) * ear.fz) / Math.max(1, near);
+    air.frequency.value =
+      Math.min(ctx.sampleRate * 0.45, airCutoff(d)) *
+      (1 - 0.84 * Math.max(0, -ahead));
     air.connect(out);
     head = air;
     const p = ctx.createPanner();

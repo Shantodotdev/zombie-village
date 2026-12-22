@@ -24,7 +24,7 @@ export interface Coat {
 }
 
 const HOLSTEIN = {
-  light: 0xe4dccd,
+  light: 0xccc3b2,
   dark: 0x17130f,
   points: 0,
   pointAmount: 0,
@@ -35,8 +35,8 @@ export const COATS: Coat[] = [
   { ...HOLSTEIN, pattern: [0, 0], nose: 0.25, horns: false },
   {
     pattern: [0, 1],
-    light: 0xa9764a,
-    dark: 0x9c6a40,
+    light: 0xa07650,
+    dark: 0x9a7049,
     points: 0x3a2416,
     pointAmount: 0.85,
     pale: 0.85,
@@ -47,17 +47,17 @@ export const COATS: Coat[] = [
   {
     ...HOLSTEIN,
     pattern: [1, 1],
-    light: 0xe6d8c2,
-    dark: 0x70341a,
+    light: 0xd0c2ab,
+    dark: 0x6e3c20,
     nose: 0,
     horns: true,
   },
   { ...HOLSTEIN, pattern: [1, 0], nose: 0.1, horns: false },
   {
     pattern: [1, 2],
-    light: 0x7d6a55,
-    dark: 0x6d5a47,
-    points: 0x2a211a,
+    light: 0x84694e,
+    dark: 0x7c6248,
+    points: 0x2c2018,
     pointAmount: 0.95,
     pale: 0.75,
     nose: 1,
@@ -167,9 +167,9 @@ vec3 cowCol = mix(bare, coat, hide);
 float mudA = cowNoise(vRest * 9.0 + uSeed * 7.0);
 float mudB = cowNoise(vRest * 31.0 + uSeed * 3.0);
 float mudN = mudA * 0.62 + mudB * 0.38;
-float mudH = smoothstep(0.52, 0.02, vRest.y) * 0.80 + smoothstep(0.95, 0.60, vRest.y) * 0.16
+float mudH = smoothstep(0.60, 0.0, vRest.y) * 0.62 + smoothstep(0.95, 0.60, vRest.y) * 0.16
   + smoothstep(-0.75, -1.2, vRest.z) * smoothstep(1.25, 0.8, vRest.y) * 0.20;
-float mud = smoothstep(0.56, 0.86, mudH * uAmount.w + mudN * 0.62 + strand * 0.10) * (1.0 - cowMask.r);
+float mud = smoothstep(0.60, 0.92, mudH * uAmount.w + mudN * 0.95 - 0.10 + strand * 0.18) * (1.0 - cowMask.r);
 float mudTone = 0.7 + 0.6 * mudB;
 cowCol = mix(cowCol, vec3(0.110, 0.086, 0.058) * mudTone, mud * 0.80);
 float cowEye = 1.0 - smoothstep(0.08, 0.16, cowArm.g);
@@ -196,7 +196,7 @@ if (cowEye > 0.01) {
   vec3 toEye = normalize(vViewPosition);
   vec3 r = reflect(-toEye, normal);
   vec3 sky = normalize((viewMatrix * vec4(0.25, 1.0, 0.15, 0.0)).xyz + toEye * 0.75);
-  float g = smoothstep(0.955, 0.985, dot(r, sky)) + 0.10 * smoothstep(0.2, 0.9, dot(r, sky));
+  float g = smoothstep(0.955, 0.985, dot(r, sky)) + 0.03 * smoothstep(0.2, 0.9, dot(r, sky));
   outgoingLight += vec3(0.85, 0.93, 1.0) * g * uGlint * cowEye;
 }
 #include <opaque_fragment>
@@ -308,7 +308,7 @@ export async function loadCowKit(assets: Assets): Promise<CowKit> {
         shadowSide: THREE.FrontSide,
         sheen: 1,
         sheenRoughness: 0.45,
-        sheenColor: new THREE.Color(0.1, 0.095, 0.085),
+        sheenColor: new THREE.Color(0.055, 0.05, 0.043),
         specularIntensity: 0.7,
       });
       mat.name = "cow_hide";

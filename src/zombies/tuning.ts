@@ -24,7 +24,7 @@ export const TUNE = {
   waveIntervalMin: 55,
   waveCountBase: 3,
   waveCountPerNight: 2,
-  waveCountPerWave: 2.2,
+  waveCountPerWave: 1.6,
   waveCountMax: 30,
   runnerFromWave: 1, // 0-based wave index (= "wave 2")
   groupSize: 6,
@@ -35,7 +35,7 @@ export const TUNE = {
   /** Villagers out in the open are seen from here (m); lit homes are noticed within `homeRange`. */
   villagerRange: 24,
   homeRange: 11,
-  homeChance: 0.012, // per think
+  homeChance: 0.004, // per think
   /** A zombie busy with a villager or a door turns on the player inside this distance (m). */
   preyDropRange: 7,
   raidPace: 2.4, // m/s at most while still far from the home
