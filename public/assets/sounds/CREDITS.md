@@ -6,6 +6,8 @@ The recordings were published on Freesound under CC0 and taken from FSD50K (Free
 
 They were cut, filtered, levelled, pitched and in part layered, then saved as mono Ogg Vorbis. Synthesised in code, with no file: the heartbeat, the tension bed, leaf hiss, nocking, pickup, holster, menu sounds and all fallbacks.
 
+The river loops (`bed_river1`, `bed_river2`) are not one field recording: thousands of short pieces of the water recordings below, slowed or sped up, laid over shaped noise and small synthesised bubbles on a closed ring, so that the loop has no seam.
+
 | Freesound id                              | Title                                                       | Author                    | Licence | Used in                                                                |
 | ----------------------------------------- | ----------------------------------------------------------- | ------------------------- | ------- | ---------------------------------------------------------------------- |
 | [28326](https://freesound.org/s/28326/)   | sheep_1-2.aif                                               | ftha                      | CC0 1.0 | sheep4                                                                 |
@@ -66,7 +68,7 @@ They were cut, filtered, levelled, pitched and in part layered, then saved as mo
 | [241591](https://freesound.org/s/241591/) | pandoramachineannalisaloefflerscreams_03.flac               | pushkin                   | CC0 1.0 | cry_woman4                                                             |
 | [248103](https://freesound.org/s/248103/) | Night Ambiance - 44.1k, 16-Bit Depth.aif                    | DidntGoToFilmSchool       | CC0 1.0 | bed_crickets2                                                          |
 | [253945](https://freesound.org/s/253945/) | Foulreptiliangirth.aif                                      | SARGENT_SOUND             | CC0 1.0 | z_rasp5, z_scream3                                                     |
-| [256316](https://freesound.org/s/256316/) | Splashing bath .aif                                         | lostphosphene             | CC0 1.0 | step_water1, step_water2, step_water3                                  |
+| [256316](https://freesound.org/s/256316/) | Splashing bath .aif                                         | lostphosphene             | CC0 1.0 | bed_river1, bed_river2, step_water1, step_water2, step_water3          |
 | [259559](https://freesound.org/s/259559/) | knife stabs.wav                                             | nicktermer                | CC0 1.0 | hit_flesh3, knife_hit1, knife_hit2                                     |
 | [261286](https://freesound.org/s/261286/) | dog-bark.WAV                                                | mcginnster                | CC0 1.0 | dog_bark3                                                              |
 | [261336](https://freesound.org/s/261336/) | Slowmo Voice Growl.wav                                      | Stereo Surgeon            | CC0 1.0 | z_groan7                                                               |
@@ -75,7 +77,7 @@ They were cut, filtered, levelled, pitched and in part layered, then saved as mo
 | [268018](https://freesound.org/s/268018/) | Rooster - single cry.wav                                    | luckylittleraven          | CC0 1.0 | rooster4                                                               |
 | [273466](https://freesound.org/s/273466/) | Big door creak.wav                                          | jemburyturner             | CC0 1.0 | door_creak1                                                            |
 | [276577](https://freesound.org/s/276577/) | Dragons Dying Breath                                        | MickBoere                 | CC0 1.0 | z_death2                                                               |
-| [316579](https://freesound.org/s/316579/) | Water_Paddle_med_017.wav                                    | EpicWizard                | CC0 1.0 | step_water4                                                            |
+| [316579](https://freesound.org/s/316579/) | Water_Paddle_med_017.wav                                    | EpicWizard                | CC0 1.0 | bed_river1, bed_river2, step_water4                                    |
 | [316920](https://freesound.org/s/316920/) | Chicken Single Alarm Call                                   | Rudmer_Rotteveel          | CC0 1.0 | hen4                                                                   |
 | [319206](https://freesound.org/s/319206/) | Dry Grass Crunch.wav                                        | worthahep88               | CC0 1.0 | step_grass4, step_grass5                                               |
 | [326743](https://freesound.org/s/326743/) | Beast Roar from raw to finish.wav                           | cylon8472                 | CC0 1.0 | z_attack1, z_attack2, z_attack3, z_death4, z_scream1                   |
@@ -106,7 +108,7 @@ They were cut, filtered, levelled, pitched and in part layered, then saved as mo
 | [390805](https://freesound.org/s/390805/) | DogBarks01.wav                                              | nickyg11p                 | CC0 1.0 | dog_bark4                                                              |
 | [391313](https://freesound.org/s/391313/) | Rooster Crowing_27112016 [Processed]                        | cabled_mess               | CC0 1.0 | rooster2                                                               |
 | [391362](https://freesound.org/s/391362/) | Cry of fear - Man.wav                                       | guamorims                 | CC0 1.0 | cry_man1, cry_man2                                                     |
-| [391948](https://freesound.org/s/391948/) | small splash                                                | ssierra1202               | CC0 1.0 | splash3                                                                |
+| [391948](https://freesound.org/s/391948/) | small splash                                                | ssierra1202               | CC0 1.0 | bed_river1, bed_river2, splash3                                        |
 | [392635](https://freesound.org/s/392635/) | birds.wav                                                   | romabelenya               | CC0 1.0 | bed_birds2, bird3, bird5                                               |
 | [394178](https://freesound.org/s/394178/) | Longbow Release 1.wav                                       | saturdaysoundguy          | CC0 1.0 | bow_loose1                                                             |
 | [394180](https://freesound.org/s/394180/) | Arrow Loose and Flyby                                       | saturdaysoundguy          | CC0 1.0 | bow_loose3                                                             |
@@ -116,11 +118,11 @@ They were cut, filtered, levelled, pitched and in part layered, then saved as mo
 | [394877](https://freesound.org/s/394877/) | Single Clean Light Sword Whoosh                             | deleted_user_6479820      | CC0 1.0 | knife_swish2                                                           |
 | [396048](https://freesound.org/s/396048/) | hard breath.wav                                             | rezidentevil              | CC0 1.0 | z_groan3                                                               |
 | [396799](https://freesound.org/s/396799/) | Male Death 2                                                | scorpion67890             | CC0 1.0 | z_attack4, z_death2                                                    |
-| [398038](https://freesound.org/s/398038/) | water splash 1                                              | swordofkings128           | CC0 1.0 | splash2                                                                |
+| [398038](https://freesound.org/s/398038/) | water splash 1                                              | swordofkings128           | CC0 1.0 | bed_river1, bed_river2, splash2                                        |
 | [399626](https://freesound.org/s/399626/) | Male grunt.MP3                                              | SoundsForHim              | CC0 1.0 | hurt4, z_hurt4                                                         |
 | [399665](https://freesound.org/s/399665/) | Knock on door #2.MP3                                        | SoundsForHim              | CC0 1.0 | door_hit5                                                              |
 | [402402](https://freesound.org/s/402402/) | splatter.wav                                                | MattLeschuck              | CC0 1.0 | hit_flesh2                                                             |
-| [404829](https://freesound.org/s/404829/) | Water splash                                                | nilbul                    | CC0 1.0 | splash1                                                                |
+| [404829](https://freesound.org/s/404829/) | Water splash                                                | nilbul                    | CC0 1.0 | bed_river1, bed_river2, splash1                                        |
 | [405112](https://freesound.org/s/405112/) | WoodType_1_Footstep_LeatherBoot.wav                         | monte32                   | CC0 1.0 | step_wood1, step_wood2, step_wood3, step_wood4, step_wood5             |
 | [405135](https://freesound.org/s/405135/) | Autumn forest - leaves falling close to pond III (loopable) | Mjeno                     | CC0 1.0 | bed_wind1                                                              |
 | [406274](https://freesound.org/s/406274/) | hit - wooden 08.wav                                         | Anthousai                 | CC0 1.0 | hit_wood1, knock1                                                      |

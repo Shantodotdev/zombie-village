@@ -26,6 +26,8 @@ export const BANK = {
   bed_wind2: s(0, 1, 0, 3),
   bed_birds1: s(0, 1, 0, 3),
   bed_birds2: s(0, 1, 0, 3),
+  bed_river1: s(0, 1, 0, 3),
+  bed_river2: s(0, 1, 0, 3),
   bow_creak: s(3, 0.5, 0.08, 2),
   bow_loose: s(3, 0.85, 0.05, 3),
   arrow_fly: s(3, 0.5, 0.08, 2),
