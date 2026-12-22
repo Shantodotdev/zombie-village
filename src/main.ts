@@ -3,6 +3,7 @@ import { EventBus } from "./core/events";
 import { CollisionWorld } from "./core/collision";
 import { Assets } from "./core/assets";
 import { warmUp } from "./core/warmup";
+import { texturePress } from "./core/texturePress";
 import { skipDarkLights } from "./core/shaderTweaks";
 import type { GameContext, Quality, System } from "./core/types";
 import { PLAY_HALF } from "./world/layout";
@@ -71,11 +72,15 @@ async function boot() {
   renderer.setSize(innerWidth, innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  // reading back every shader's log holds up the start; wanted only when working on them
+  renderer.debug.checkShaderErrors = DEBUG;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   // The composer renders several passes per frame; reset once per frame so the
   // debug overlay shows whole-frame totals.
   renderer.info.autoReset = false;
+
+  void texturePress(renderer); // starts building its shader now
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
@@ -112,7 +117,10 @@ async function boot() {
     make: () => Promise<T>,
   ): Promise<T | null> {
     try {
+      const t = performance.now();
       const s = await make();
+      if (DEBUG)
+        console.info(`[boot] ${name} ${(performance.now() - t).toFixed(0)} ms`);
       systems.push(s);
       return s;
     } catch (err) {

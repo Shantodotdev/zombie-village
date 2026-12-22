@@ -22,11 +22,14 @@ export interface PondMirror {
   dispose(): void;
 }
 
-/** Too small, too far behind the trees or too costly to matter in rippled water. */
+/**
+ * Too small, too far behind the trees or too costly to matter in rippled water. Never a group with
+ * a lamp in it: a different number of lamps makes three rebuild every shader.
+ */
 const SKIP =
-  /grass|flower|cover_|^rock_|^shrub|^bush|^pond|halos|^terrain|garden|^prop_|pebble|woodpile|hay_|^fence|lamp_posts|ivy|^pads|^litter/i;
+  /grass|flower|cover_|^rock_|^shrub|^bush|^pond|halos|^terrain|garden|^prop_|pebble|woodpile|hay_|^fence|lamp_posts|ivy|^pads|^litter|foam|dragonfl|impact|^well_|house_ivy|house_door/i;
 /** People and beasts are drawn only when they stand by the water. */
-const FOLK = /cow|villager|zombie/i;
+const FOLK = /cow|villager|zombie|^beast/i;
 const FOLK_R2 = 34 * 34;
 const FAR = 85;
 /** The river is narrow: from further off it shows too little to be worth a mirror. */

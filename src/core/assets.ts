@@ -7,6 +7,8 @@ import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.j
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 
+import { texturePress } from "./texturePress";
+
 /** A PBR texture set as produced by tools/: diff.jpg (sRGB), nor.jpg (OpenGL normal), arm.jpg (R=AO, G=rough, B=metal). */
 export interface PbrSet {
   map: THREE.Texture;
@@ -34,6 +36,16 @@ export class Assets {
       .setTranscoderPath("/basis/")
       .detectSupport(renderer);
     this.gltfLoader.setKTX2Loader(ktx2);
+  }
+
+  /** Work after the files have arrived counts towards the progress shown, too. */
+  expect(n: number): void {
+    this.pending += n;
+    this.onProgress?.(this.done, this.pending);
+  }
+  arrived(): void {
+    this.done++;
+    this.onProgress?.(this.done, this.pending);
   }
 
   private track<T>(key: string, make: () => Promise<T>): Promise<T> {
@@ -68,6 +80,7 @@ export class Assets {
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.repeat.set(repeat, repeat);
       t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      void texturePress(this.renderer).then((press) => press?.ahead(t));
       return t;
     });
   }

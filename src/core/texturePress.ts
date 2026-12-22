@@ -3,15 +3,30 @@ import * as THREE from "three";
 /**
  * Compresses finished textures to BC7 on the graphics card itself, while the loading screen is up.
  *
- * three uploads a texture as usual (same decoding, same mip maps); every mip level is then encoded
- * by a fragment shader and copied into a compressed texture of the same size, which takes its
- * place. That is a quarter of the memory, and less memory traffic whenever it is read. Per 4x4
- * block the best of four encodings is kept: one 16-step ramp through all channels (mode 6), or a
- * ramp for two channels plus one of its own for the third (mode 5), which suits normal maps.
+ * The picture is decoded off the main thread and uploaded the way three would do it, mip maps
+ * included; every level is then encoded by a fragment shader and copied into a compressed texture
+ * of the same size, which three uses from then on. That is a quarter of the memory, and less memory
+ * traffic whenever it is read. Per 4x4 block the best of four encodings is kept: one 16-step ramp
+ * through all channels (mode 6), or a ramp for two channels plus one of its own for the third
+ * (mode 5), which suits normal maps.
  */
 export interface TexturePress {
-  /** Uploads the texture and swaps in the compressed copy. False: left as three uploaded it. */
-  press(tex: THREE.Texture): boolean;
+  /** Whether this texture can and should be compressed. */
+  wants(tex: THREE.Texture): boolean;
+  /** Compresses a texture that has just been loaded, while the rest of the game is being built. */
+  ahead(tex: THREE.Texture): void;
+  /** Resolves once nothing asked for ahead of time is under way. */
+  settled(): Promise<void>;
+  /** Starts decoding; hand the result to press(). */
+  decode(tex: THREE.Texture): Promise<ImageBitmap | null>;
+  /** Swaps in a compressed copy. False: nothing changed, three uploads it itself. */
+  press(tex: THREE.Texture, picture: ImageBitmap | null): boolean;
+  /** Same-sized pictures as the layers of one compressed array texture, repeating. */
+  pressLayers(
+    pictures: ImageBitmap[],
+    srgb: boolean,
+    anisotropy: number,
+  ): THREE.Texture | null;
   /** Bytes the pressed textures would have taken, and what they take now. */
   readonly before: number;
   readonly after: number;
@@ -208,9 +223,23 @@ void main() {
   outBlock = block;
 }`;
 
-export function createTexturePress(
+/** One press per renderer: it is wanted early, for the ground, and again by the warm-up. */
+const presses = new WeakMap<
+  THREE.WebGLRenderer,
+  Promise<TexturePress | null>
+>();
+export function texturePress(
   renderer: THREE.WebGLRenderer,
-): TexturePress | null {
+): Promise<TexturePress | null> {
+  let p = presses.get(renderer);
+  if (!p) presses.set(renderer, (p = createTexturePress(renderer)));
+  return p;
+}
+
+async function createTexturePress(
+  renderer: THREE.WebGLRenderer,
+): Promise<TexturePress | null> {
+  if (new URLSearchParams(location.search).has("nopress")) return null;
   const gl = renderer.getContext() as WebGL2RenderingContext;
   const bptc = gl.getExtension("EXT_texture_compression_bptc");
   if (!bptc) return null;
@@ -227,6 +256,14 @@ export function createTexturePress(
     gl.deleteShader(s);
   }
   gl.linkProgram(program);
+  // a long shader: let the driver work on it while the files arrive
+  const parallel = gl.getExtension("KHR_parallel_shader_compile");
+  while (
+    parallel &&
+    !gl.isContextLost() &&
+    !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)
+  )
+    await new Promise((r) => setTimeout(r, 15));
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     console.warn("[textures] no compression", gl.getProgramInfoLog(program));
     gl.deleteProgram(program);
@@ -237,65 +274,91 @@ export function createTexturePress(
   const vao = gl.createVertexArray();
   const fbo = gl.createFramebuffer();
   const buffer = gl.createBuffer();
+  const plain = new Map<string, WebGLTexture>();
   let target: WebGLTexture | null = null;
   let targetW = 0;
   let targetH = 0;
   const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
-  const copied: number[] = [
-    gl.TEXTURE_WRAP_S,
-    gl.TEXTURE_WRAP_T,
-    gl.TEXTURE_MIN_FILTER,
-    gl.TEXTURE_MAG_FILTER,
-  ];
+  const GL_OF: Record<number, number> = {
+    [THREE.RepeatWrapping]: gl.REPEAT,
+    [THREE.ClampToEdgeWrapping]: gl.CLAMP_TO_EDGE,
+    [THREE.MirroredRepeatWrapping]: gl.MIRRORED_REPEAT,
+    [THREE.NearestFilter]: gl.NEAREST,
+    [THREE.LinearFilter]: gl.LINEAR,
+    [THREE.NearestMipmapNearestFilter]: gl.NEAREST_MIPMAP_NEAREST,
+    [THREE.NearestMipmapLinearFilter]: gl.NEAREST_MIPMAP_LINEAR,
+    [THREE.LinearMipmapNearestFilter]: gl.LINEAR_MIPMAP_NEAREST,
+    [THREE.LinearMipmapLinearFilter]: gl.LINEAR_MIPMAP_LINEAR,
+  };
   /** Several three textures may share one picture and all its settings. */
   const done = new Map<string, WebGLTexture>();
   let before = 0;
   let after = 0;
+  let proven = false;
+  let broken = false;
 
   const adopt = (tex: THREE.Texture, to: WebGLTexture) => {
-    tex.dispose(); // frees the plain copy
+    tex.dispose(); // frees a plain copy, if three has made one already
     Object.assign(tex, { isExternalTexture: true, sourceTexture: to });
   };
+  const keyOf = (tex: THREE.Texture) =>
+    [
+      tex.source.uuid,
+      ...[tex.colorSpace, tex.flipY, tex.wrapS, tex.wrapT, tex.minFilter],
+      ...[tex.magFilter, tex.anisotropy, tex.generateMipmaps],
+    ].join();
 
-  function press(tex: THREE.Texture): boolean {
+  function wants(tex: THREE.Texture): boolean {
     const img = tex.image as { width?: number; height?: number } | null;
     const w = img?.width ?? 0;
     const h = img?.height ?? 0;
-    const plain =
+    return (
+      !broken &&
       tex.constructor === THREE.Texture &&
       tex.format === THREE.RGBAFormat &&
       tex.type === THREE.UnsignedByteType &&
       !tex.internalFormat &&
+      !tex.premultiplyAlpha &&
       !(tex as { isExternalTexture?: boolean }).isExternalTexture &&
-      !tex.userData.noPress;
-    if (!plain || w < 4 || h < 4 || w * h < MIN_SIZE * MIN_SIZE) return false;
-    if (w % 4 || h % 4) return false;
-    const srgb = tex.colorSpace === THREE.SRGBColorSpace;
-    const key = [
-      tex.source.uuid,
-      ...[srgb, tex.flipY, tex.wrapS, tex.wrapT, tex.minFilter],
-      ...[tex.magFilter, tex.anisotropy, tex.generateMipmaps],
-    ].join();
-    const known = done.get(key);
-    if (known) {
-      adopt(tex, known);
-      return true;
-    }
+      !tex.userData.noPress &&
+      (img instanceof HTMLImageElement ||
+        (img instanceof ImageBitmap && !tex.flipY)) &&
+      w * h >= MIN_SIZE * MIN_SIZE &&
+      w % 4 === 0 &&
+      h % 4 === 0
+    );
+  }
 
-    renderer.initTexture(tex);
-    const from = (
-      renderer.properties.get(tex) as { __webglTexture?: WebGLTexture }
-    ).__webglTexture;
-    if (!from) return false;
-    const levels = tex.generateMipmaps
-      ? Math.floor(Math.log2(Math.max(w, h))) + 1
-      : 1;
-    const format = srgb
-      ? bptc!.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT
-      : bptc!.COMPRESSED_RGBA_BPTC_UNORM_EXT;
+  async function decode(tex: THREE.Texture): Promise<ImageBitmap | null> {
+    if (done.has(keyOf(tex)) || early.has(pixelsOf(tex))) return null;
+    const img = tex.image as HTMLImageElement | ImageBitmap;
+    if (img instanceof ImageBitmap) return img;
+    // from the file, not the element: only then is it decoded on another thread
+    const file = await (await fetch(img.src)).blob();
+    // sheen and shading of people and the dead: half the size cannot be told apart
+    const k = /_(skin|cloth)_arm\./.test(img.src) && img.width >= 2048 ? 2 : 1;
+    return createImageBitmap(file, {
+      ...(k > 1 && {
+        resizeWidth: img.width / k,
+        resizeHeight: img.height / k,
+        resizeQuality: "high",
+      }),
+      imageOrientation: tex.flipY ? "flipY" : "none",
+      premultiplyAlpha: "none",
+      colorSpaceConversion: "none",
+    });
+  }
 
-    while (gl.getError() !== gl.NO_ERROR);
-    gl.activeTexture(gl.TEXTURE0);
+  /** Runs every mip level of a plain texture through the encoder; `store` takes the blocks from
+   *  the bound buffer. */
+  function encode(
+    from: WebGLTexture,
+    w: number,
+    h: number,
+    levels: number,
+    srgb: boolean,
+    store: (level: number, w: number, h: number, bytes: number) => void,
+  ): void {
     if (w / 4 > targetW || h / 4 > targetH) {
       gl.deleteTexture(target);
       targetW = Math.max(targetW, w / 4);
@@ -316,21 +379,6 @@ export function createTexturePress(
       );
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     }
-    gl.bindTexture(gl.TEXTURE_2D, from);
-    const settings = copied.map(
-      (p) => [p, gl.getTexParameter(gl.TEXTURE_2D, p)] as const,
-    );
-    const to = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, to);
-    gl.texStorage2D(gl.TEXTURE_2D, levels, format, w, h);
-    for (const [p, v] of settings) gl.texParameteri(gl.TEXTURE_2D, p, v);
-    if (aniso && tex.anisotropy > 1)
-      gl.texParameterf(
-        gl.TEXTURE_2D,
-        aniso.TEXTURE_MAX_ANISOTROPY_EXT,
-        tex.anisotropy,
-      );
-
     gl.useProgram(program);
     gl.uniform1i(uSrgb, srgb ? 1 : 0);
     gl.bindVertexArray(vao);
@@ -340,7 +388,6 @@ export function createTexturePress(
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.STENCIL_TEST);
     gl.colorMask(true, true, true, true);
-    let bytes = 0;
     for (let l = 0; l < levels; l++) {
       const lw = Math.max(1, w >> l);
       const lh = Math.max(1, h >> l);
@@ -355,31 +402,210 @@ export function createTexturePress(
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
       gl.readPixels(0, 0, bw, bh, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      gl.bindTexture(gl.TEXTURE_2D, to);
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buffer);
-      gl.compressedTexSubImage2D(
-        ...([gl.TEXTURE_2D, l, 0, 0, lw, lh, format, size, 0] as const),
-      );
+      store(l, lw, lh, size);
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
-      bytes += size;
+      before += size * 4;
+      after += size;
     }
-    const failed = gl.getError() !== gl.NO_ERROR;
+  }
+
+  /** The plain picture with its mip maps, in a texture that serves all of the same kind in turn. */
+  function unpack(
+    picture: ImageBitmap,
+    levels: number,
+    srgb: boolean,
+  ): WebGLTexture {
+    const { width: w, height: h } = picture;
+    const kind = `${w}x${h}x${levels}${srgb}`;
+    let from = plain.get(kind);
+    if (!from) {
+      from = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, from);
+      gl.texStorage2D(
+        ...([gl.TEXTURE_2D, levels] as const),
+        ...([srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, w, h] as const),
+      );
+      plain.set(kind, from);
+    } else gl.bindTexture(gl.TEXTURE_2D, from);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texSubImage2D(
+      ...([gl.TEXTURE_2D, 0, 0, 0] as const),
+      ...([gl.RGBA, gl.UNSIGNED_BYTE, picture] as const),
+    );
+    if (levels > 1) gl.generateMipmap(gl.TEXTURE_2D);
+    return from;
+  }
+
+  function finish(to: WebGLTexture): boolean {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindVertexArray(null);
     renderer.resetState();
-    if (failed) {
-      gl.deleteTexture(to);
-      return false;
+    if (proven) return true;
+    // asking waits for the card, so only the first one is checked
+    proven = true;
+    broken = gl.getError() !== gl.NO_ERROR;
+    if (broken) gl.deleteTexture(to);
+    return !broken;
+  }
+
+  /** Same-sized pictures as the layers of one compressed array texture, repeating. */
+  function pressLayers(
+    pictures: ImageBitmap[],
+    srgb: boolean,
+    anisotropy: number,
+  ): THREE.Texture | null {
+    const { width: w, height: h } = pictures[0];
+    if (broken || w % 4 || h % 4) return null;
+    if (!proven) while (gl.getError() !== gl.NO_ERROR);
+    const levels = Math.floor(Math.log2(Math.max(w, h))) + 1;
+    const format = srgb
+      ? bptc!.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT
+      : bptc!.COMPRESSED_RGBA_BPTC_UNORM_EXT;
+    const A = gl.TEXTURE_2D_ARRAY;
+    gl.activeTexture(gl.TEXTURE0);
+    const to = gl.createTexture();
+    gl.bindTexture(A, to);
+    gl.texStorage3D(A, levels, format, w, h, pictures.length);
+    gl.texParameteri(A, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(A, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texParameteri(A, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(A, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    if (aniso)
+      gl.texParameterf(A, aniso.TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
+    pictures.forEach((picture, layer) => {
+      const from = unpack(picture, levels, srgb);
+      encode(from, w, h, levels, srgb, (l, lw, lh, size) => {
+        gl.bindTexture(A, to);
+        gl.compressedTexSubImage3D(
+          ...([A, l, 0, 0, layer, lw, lh, 1, format, size, 0] as const),
+        );
+      });
+    });
+    if (!finish(to)) return null;
+    const tex = new THREE.DataArrayTexture(null, w, h, pictures.length);
+    Object.assign(tex, { isExternalTexture: true, sourceTexture: to });
+    return tex;
+  }
+
+  /** What has to be settled before the pixels are encoded. The rest can be set afterwards. */
+  const pixelsOf = (tex: THREE.Texture) =>
+    [tex.source.uuid, tex.colorSpace, tex.flipY, tex.generateMipmaps].join();
+
+  /** A compressed copy of the picture, without its wrapping and filtering. */
+  function make(tex: THREE.Texture, picture: ImageBitmap): WebGLTexture | null {
+    const w = picture.width;
+    const h = picture.height;
+    const srgb = tex.colorSpace === THREE.SRGBColorSpace;
+    const levels = tex.generateMipmaps
+      ? Math.floor(Math.log2(Math.max(w, h))) + 1
+      : 1;
+    const format = srgb
+      ? bptc!.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT
+      : bptc!.COMPRESSED_RGBA_BPTC_UNORM_EXT;
+    if (!proven) while (gl.getError() !== gl.NO_ERROR);
+    gl.activeTexture(gl.TEXTURE0);
+    const from = unpack(picture, levels, srgb);
+    const to = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, to);
+    gl.texStorage2D(gl.TEXTURE_2D, levels, format, w, h);
+    encode(from, w, h, levels, srgb, (l, lw, lh, size) => {
+      gl.bindTexture(gl.TEXTURE_2D, to);
+      gl.compressedTexSubImage2D(
+        ...([gl.TEXTURE_2D, l, 0, 0, lw, lh, format, size, 0] as const),
+      );
+    });
+    return finish(to) ? to : null;
+  }
+
+  // ---- while the game is still being built ------------------------------------------------------
+  const early = new Map<string, WebGLTexture>();
+  const queue: { tex: THREE.Texture; at: number }[] = [];
+  /** Whoever asked for a file sets it up a little later, once all of its files are there. */
+  const PATIENCE = 700;
+  let hurry = false;
+  let running = 0;
+  let idle: (() => void)[] = [];
+
+  async function pump(): Promise<void> {
+    if (running >= 4) return;
+    running++;
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const { tex, at } = next;
+      try {
+        while (!hurry && performance.now() - at < PATIENCE)
+          await new Promise((r) => setTimeout(r, 50));
+        if (!wants(tex) || early.has(pixelsOf(tex))) continue;
+        const key = pixelsOf(tex);
+        const picture = await decode(tex);
+        // set up later than expected: the warm-up does this one
+        if (!picture || key !== pixelsOf(tex) || broken) continue;
+        const to = make(tex, picture);
+        if (to) early.set(key, to);
+        if (picture !== tex.image) picture.close();
+      } catch (err) {
+        console.warn("[textures]", err);
+      }
     }
-    before += bytes * 4;
-    after += bytes;
-    done.set(key, to);
+    if (--running === 0) {
+      for (const done of idle) done();
+      idle = [];
+    }
+  }
+
+  function ahead(tex: THREE.Texture): void {
+    queue.push({ tex, at: performance.now() });
+    void pump();
+  }
+
+  const settled = () =>
+    new Promise<void>((done) => {
+      hurry = true;
+      if (running) idle.push(done);
+      else done();
+    });
+
+  function press(tex: THREE.Texture, picture: ImageBitmap | null): boolean {
+    const key = keyOf(tex);
+    let to = done.get(key);
+    if (!to) {
+      const pixels = pixelsOf(tex);
+      to = early.get(pixels);
+      early.delete(pixels);
+      to ??= (picture && make(tex, picture)) || undefined;
+      if (!to) return false;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, to);
+      for (const [p, v] of [
+        [gl.TEXTURE_WRAP_S, tex.wrapS],
+        [gl.TEXTURE_WRAP_T, tex.wrapT],
+        [gl.TEXTURE_MIN_FILTER, tex.minFilter],
+        [gl.TEXTURE_MAG_FILTER, tex.magFilter],
+      ])
+        gl.texParameteri(gl.TEXTURE_2D, p, GL_OF[v]);
+      if (aniso && tex.anisotropy > 1)
+        gl.texParameterf(
+          gl.TEXTURE_2D,
+          aniso.TEXTURE_MAX_ANISOTROPY_EXT,
+          Math.min(tex.anisotropy, renderer.capabilities.getMaxAnisotropy()),
+        );
+      renderer.resetState();
+      done.set(key, to);
+    }
     adopt(tex, to);
     return true;
   }
 
   return {
+    wants,
+    ahead,
+    settled,
+    decode,
     press,
+    pressLayers,
     get before() {
       return before;
     },
@@ -392,6 +618,10 @@ export function createTexturePress(
       gl.deleteFramebuffer(fbo);
       gl.deleteBuffer(buffer);
       gl.deleteTexture(target);
+      for (const t of plain.values()) gl.deleteTexture(t);
+      for (const t of early.values()) gl.deleteTexture(t);
+      early.clear();
+      plain.clear();
       target = null;
     },
   };

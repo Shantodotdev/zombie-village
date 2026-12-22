@@ -1,17 +1,10 @@
 import * as THREE from "three";
 import type { GameContext } from "./types";
-import { createTexturePress } from "./texturePress";
+import { texturePress } from "./texturePress";
+import { skipEmptyDraws, tuneDrawing } from "./drawTuning";
 
-/** Lets the loading screen move on: the next frame, or at once in a hidden tab. */
-const breathe = () =>
-  new Promise<void>((done) => {
-    if (document.hidden) return void setTimeout(done, 0);
-    const t = setTimeout(done, 60);
-    requestAnimationFrame(() => {
-      clearTimeout(t);
-      setTimeout(done, 0);
-    });
-  });
+/** Lets the browser draw the loading screen if it is due, and go on at once if not. */
+const breathe = () => new Promise<void>((done) => setTimeout(done, 0));
 
 /** How long a stretch of work may hold up the loading screen, in milliseconds. */
 const SLICE = 24;
@@ -42,6 +35,51 @@ function texturesOf(
   for (const u of Object.values(uniforms ?? {})) add(u?.value);
 }
 
+/** The shaders of the shadow pass, asked for the way that pass will: no lights, no fog. */
+function compileShadows(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+): void {
+  const swapped: [THREE.Mesh, THREE.Material | THREE.Material[]][] = [];
+  const shown = scene.visible;
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    const mat = m.material as THREE.MeshStandardMaterial | undefined;
+    if (!mat) return;
+    swapped.push([m, m.material]);
+    const depth = m.customDepthMaterial as THREE.MeshDepthMaterial | undefined;
+    if (!m.isMesh || !depth || !m.castShadow || Array.isArray(mat)) {
+      m.material = [];
+      return;
+    }
+    // as WebGLShadowMap sets it up
+    const flipped = [THREE.BackSide, THREE.FrontSide, THREE.DoubleSide];
+    depth.side = mat.shadowSide ?? flipped[mat.side];
+    depth.map = mat.map;
+    depth.alphaTest = mat.alphaToCoverage ? 0.5 : (mat.alphaTest ?? 0);
+    m.material = depth;
+  });
+  scene.visible = false; // keeps the lights out
+  try {
+    renderer.compile(scene, camera, new THREE.Scene());
+  } finally {
+    scene.visible = shown;
+    for (const [m, mat] of swapped) m.material = mat;
+  }
+}
+
+/** Resolves when the driver has built every shader asked for so far. */
+async function allReady(renderer: THREE.WebGLRenderer): Promise<void> {
+  type Program = { isReady?(): boolean };
+  const waiting = new Set((renderer.info.programs ?? []) as Program[]);
+  const until = performance.now() + 30000;
+  while (waiting.size && performance.now() < until) {
+    for (const p of waiting) if (p.isReady?.() ?? true) waiting.delete(p);
+    if (waiting.size) await new Promise((r) => setTimeout(r, 15));
+  }
+}
+
 /**
  * Does everything a first sight of something costs while the loading screen is still up: builds
  * all shaders, uploads (and compresses) all textures and meshes, and draws every object once,
@@ -52,10 +90,15 @@ export async function warmUp(ctx: GameContext): Promise<void> {
   const extra = new THREE.Group();
   extra.add(...ctx.warm);
   scene.add(extra);
+  tuneDrawing(scene);
   // people, beasts and the dead cast a shadow only when near
   const casts: [THREE.Object3D, boolean][] = [];
   scene.traverse((o) => {
-    if ((o as THREE.SkinnedMesh).isSkinnedMesh) casts.push([o, o.castShadow]);
+    // and so does what they hold
+    let held = o.parent;
+    while (held && !(held as THREE.Bone).isBone) held = held.parent;
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh || held)
+      casts.push([o, o.castShadow]);
   });
   for (const [o] of casts) o.castShadow = true;
   const rt = smallTarget();
@@ -64,8 +107,10 @@ export async function warmUp(ctx: GameContext): Promise<void> {
   // ---- shaders, built in the background by the driver -----------------------------------------
   scene.updateMatrixWorld(true);
   renderer.setRenderTarget(rt);
-  const shaders = renderer.compileAsync(scene, camera);
+  renderer.compile(scene, camera);
+  compileShadows(renderer, scene, camera);
   renderer.setRenderTarget(null);
+  const shaders = allReady(renderer);
   await breathe();
 
   // ---- textures ---------------------------------------------------------------------------------
@@ -76,28 +121,49 @@ export async function warmUp(ctx: GameContext): Promise<void> {
     for (const one of Array.isArray(m) ? m : [m])
       texturesOf(renderer, one, textures);
   });
-  const plain = new URLSearchParams(location.search).has("nopress");
-  const press = plain ? null : createTexturePress(renderer);
+  const press = await texturePress(renderer);
+  await press?.settled();
   let slice = performance.now();
-  for (const t of textures) {
+  const pause = async () => {
+    if (performance.now() - slice < SLICE) return;
+    await breathe();
+    slice = performance.now();
+  };
+  const ready = [...textures].filter((t) => {
     const img = t.image as { complete?: boolean } | null;
-    if (!img || img.complete === false || t.version === 0) continue;
+    return img && img.complete !== false && t.version > 0;
+  });
+  ctx.assets.expect(ready.length);
+  // a few pictures are always being decoded on other threads, ahead of the one being uploaded
+  const coming: Promise<ImageBitmap | null>[] = [];
+  const AHEAD = 8;
+  for (let i = 0; i < ready.length; i++) {
+    for (let k = coming.length; k < Math.min(i + AHEAD, ready.length); k++)
+      coming.push(
+        press?.wants(ready[k])
+          ? press.decode(ready[k]).catch(() => null)
+          : Promise.resolve(null),
+      );
+    const t = ready[i];
     try {
-      if (!press?.press(t)) renderer.initTexture(t);
+      const picture = await coming[i];
+      const own = picture !== t.image;
+      if (!press?.wants(t) || !press.press(t, picture)) renderer.initTexture(t);
+      if (own) picture?.close();
     } catch (err) {
       console.warn("[warm-up] texture", err);
     }
-    if (performance.now() - slice > SLICE) {
-      await breathe();
-      slice = performance.now();
-    }
+    ctx.assets.arrived();
+    await pause();
   }
   if (press)
     console.info(
       `[textures] ${(press.before / 1e6).toFixed(0)} MB pressed to ${(press.after / 1e6).toFixed(0)} MB`,
     );
   press?.dispose();
+  const t1 = performance.now();
   await shaders;
+  const t2 = performance.now();
 
   // ---- one drawing of everything, a few objects at a time ---------------------------------------
   const parts: THREE.Object3D[] = [];
@@ -124,10 +190,7 @@ export async function warmUp(ctx: GameContext): Promise<void> {
       renderer.setRenderTarget(null);
       for (let k = i; k < Math.min(i + BATCH, parts.length); k++)
         parts[k].layers.mask = 0;
-      if (performance.now() - slice > SLICE) {
-        await breathe();
-        slice = performance.now();
-      }
+      await pause();
     }
   } catch (err) {
     console.warn("[warm-up] drawing", err);
@@ -142,9 +205,10 @@ export async function warmUp(ctx: GameContext): Promise<void> {
     scene.remove(extra);
     extra.clear();
     ctx.warm.length = 0;
+    skipEmptyDraws(renderer);
     rt.dispose();
   }
   console.info(
-    `[warm-up] ${textures.size} textures, ${parts.length} objects, ${renderer.info.programs?.length} shaders in ${(performance.now() - t0).toFixed(0)} ms`,
+    `[warm-up] ${textures.size} textures, ${parts.length} objects, ${renderer.info.programs?.length} shaders in ${(performance.now() - t0).toFixed(0)} ms (textures ${(t1 - t0).toFixed(0)}, shaders ${(t2 - t1).toFixed(0)}, drawing ${(performance.now() - t2).toFixed(0)})`,
   );
 }

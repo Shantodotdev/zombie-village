@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { texturePress } from "../core/texturePress";
 import type { GameContext, System } from "../core/types";
 import { MAP_HALF, PATHS } from "./layout";
 import { chunksPresent } from "./ground/glsl";
@@ -32,38 +33,53 @@ const TEX_RES = 1024;
 const CHUNK = 50; // cells per chunk side
 
 async function buildArrays(ctx: GameContext) {
-  const sets = await Promise.all(LAYERS.map((n) => ctx.assets.pbr(n)));
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = TEX_RES;
-  const c2d = canvas.getContext("2d", { willReadFrequently: true })!;
-  c2d.imageSmoothingEnabled = true;
-  c2d.imageSmoothingQuality = "high";
-  const layerBytes = TEX_RES * TEX_RES * 4;
-  const mk = (key: "map" | "normalMap" | "arm", srgb: boolean) => {
-    const data = new Uint8Array(layerBytes * LAYERS.length);
-    sets.forEach((s, i) => {
-      const img = s[key].image as CanvasImageSource;
-      c2d.clearRect(0, 0, TEX_RES, TEX_RES);
-      c2d.drawImage(img, 0, 0, TEX_RES, TEX_RES);
-      data.set(c2d.getImageData(0, 0, TEX_RES, TEX_RES).data, i * layerBytes);
-    });
-    const t = new THREE.DataArrayTexture(data, TEX_RES, TEX_RES, LAYERS.length);
-    t.format = THREE.RGBAFormat;
-    t.type = THREE.UnsignedByteType;
-    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.magFilter = THREE.LinearFilter;
-    t.generateMipmaps = true;
-    t.anisotropy = Math.min(8, ctx.renderer.capabilities.getMaxAnisotropy());
-    t.needsUpdate = true;
+  const { renderer } = ctx;
+  const press = await texturePress(renderer);
+  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const make = async (file: string, srgb: boolean) => {
+    // decoded and scaled on other threads
+    const pictures = await Promise.all(
+      LAYERS.map(async (n) => {
+        const url = `/assets/textures/${n}/${file}.jpg`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`${url}: ${res.status}`);
+        return createImageBitmap(await res.blob(), {
+          resizeWidth: TEX_RES,
+          resizeHeight: TEX_RES,
+          resizeQuality: "high",
+          premultiplyAlpha: "none",
+          colorSpaceConversion: "none",
+        });
+      }),
+    );
+    let t = press?.pressLayers(pictures, srgb, anisotropy) ?? null;
+    if (!t) {
+      const canvas = new OffscreenCanvas(TEX_RES, TEX_RES);
+      const c2d = canvas.getContext("2d", { willReadFrequently: true })!;
+      const bytes = TEX_RES * TEX_RES * 4;
+      const data = new Uint8Array(bytes * LAYERS.length);
+      pictures.forEach((img, i) => {
+        c2d.drawImage(img, 0, 0);
+        data.set(c2d.getImageData(0, 0, TEX_RES, TEX_RES).data, i * bytes);
+      });
+      t = new THREE.DataArrayTexture(data, TEX_RES, TEX_RES, LAYERS.length);
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.magFilter = THREE.LinearFilter;
+      t.generateMipmaps = true;
+      t.anisotropy = anisotropy;
+      t.needsUpdate = true;
+    }
+    for (const p of pictures) p.close();
     return t;
   };
-  return {
-    diff: mk("map", true),
-    nor: mk("normalMap", false),
-    arm: mk("arm", false),
-  };
+  const [diff, nor, arm] = await Promise.all([
+    make("diff", true),
+    make("nor", false),
+    make("arm", false),
+  ]);
+  return { diff, nor, arm };
 }
 
 /** Path segments wide enough to carry cart ruts, as (ax, az, bx, bz). */
