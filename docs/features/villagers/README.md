@@ -13,6 +13,8 @@ Seven people who work in and around the village by day and must be kept alive th
 - **Morning**: `bury` removes a body and `Graveyard` (`src/features/villagers/graves.ts`) adds a grave with the name.
 - **Bodies** (`src/features/villagers/models.ts`): `loadBody` loads a model and its textures, `FALLBACK` covers missing clips, `FIT` holds walk and run ground speed and how a tool sits in the hand.
 - **Owalis** (`src/features/villagers/iris.ts`): her hair and skin shaders, the things she carries (`irisTools`, `carry`) and the lantern light on her (`lampLight`).
+- **Owalis's face** (`tools/villagers/`): `iris_paint.py` paints her skin and eyes, with the lashes on the cloth texture. `iris_glb.py` finishes the face after baking and sets the resting position of the lids and lashes together. Check both the blink and the smile after a change.
+  A fresh run of `iris.py` can move the UV islands. Use the mesh and textures from the same bake, or match the bake to the existing mesh's UVs before repainting.
 
 ## Rules that must hold
 
@@ -48,6 +50,7 @@ Seven people who work in and around the village by day and must be kept alive th
 - `./game play home`: everybody finds the way home around the animals at the bell.
 - `./game play owalis`: Owalis strays and is led home, or tends the lamps.
 - `./game play portraits`: pictures of the villagers where they work.
+- `./game play portraits iris` shows Owalis from 1.6 metres and in close-up by day and by lantern light.
 - `./game play burst`: a door goes down and those inside run.
 
 <!-- structure:code-map:start (generated from feature.yaml) -->
