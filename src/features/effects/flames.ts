@@ -4,18 +4,30 @@ import { noise } from "../player/audio";
 import { playerStatus } from "../player/status";
 import { createSmoke } from "./smoke";
 
+/** `uGain` of a flame material, by night and by day. */
+export const FLAME_GAIN = { night: 0.44, day: 1.15 };
+
 /**
- * Torn tongues of fire on camera-facing cards. `licking`: soft sheets that run into each other, for
- * fire that clings to something; otherwise single tongues, as over logs.
+ * Fire on camera-facing cards: a burning body with a soft, torn edge, which partly hides what is
+ * behind it, yellow-hot at the foot and red at the rim. `licking`: sheets that run into each other,
+ * for fire that clings to something; otherwise single tongues, as over logs.
  */
 export function flameMaterial(licking = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     defines: licking ? { LICKING: 1 } : {},
     transparent: true,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    // premultiplied "over": flame covers, and only its faint glow adds to what is behind
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
     side: THREE.DoubleSide,
-    uniforms: { uTime: { value: 0 }, uHeat: { value: 0 } },
+    // uGain: how bright it burns; the eye is opened wide at night, so more of it by day
+    uniforms: {
+      uTime: { value: 0 },
+      uHeat: { value: 0 },
+      uGain: { value: FLAME_GAIN.night },
+    },
     vertexShader: /* glsl */ `
       // which way the tip is blown (m); w = 0 for a flame on a body, which stands clear of it.
       // Without the attribute it reads 0, 0, 0, 1.
@@ -41,7 +53,7 @@ export function flameMaterial(licking = false): THREE.ShaderMaterial {
       }`,
     fragmentShader: /* glsl */ `
       varying vec2 vUv; varying float vSeed;
-      uniform float uTime; uniform float uHeat;
+      uniform float uTime; uniform float uHeat; uniform float uGain;
       float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
       float vn(vec2 p) {
         vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -49,34 +61,37 @@ export function flameMaterial(licking = false): THREE.ShaderMaterial {
       }
       float fbm(vec2 p) { return vn(p) * 0.55 + vn(p * 2.1 + 7.3) * 0.3 + vn(p * 4.3 + 1.7) * 0.15; }
       void main() {
-        vec2 p = vec2((vUv.x - 0.5) * 2.0, vUv.y);
+        // how many tongues across and up, how fast they narrow and how high they reach
         #ifdef LICKING
-        float s = uTime * (1.5 + vSeed * 0.6) + vSeed * 31.0;
-        vec2 q = vec2(p.x * 1.5 + vSeed * 17.0, p.y * 1.7 - s * 1.5);
-        q.x += (fbm(q * 1.4 + 3.1) - 0.5) * (0.5 + p.y * 1.3);
-        // long in the way it streams, with holes that open as it rises
-        float v = fbm(q * vec2(2.3, 1.15));
-        float ridge = 1.0 - abs(fbm(q * vec2(3.4, 1.5) + 11.0) * 2.0 - 1.0);
-        float mask = exp(-p.x * p.x * (2.2 + 4.5 * p.y)) * smoothstep(0.0, 0.22, p.y) * pow(1.0 - p.y, 0.7);
-        mask *= smoothstep(1.0, 0.7, abs(p.x));
-        float g = mask * (0.25 + v * 0.95 + ridge * 0.45) - p.y * 0.22;
-        float b = smoothstep(0.2, 0.62, g) * uHeat;
-        vec3 hue = mix(vec3(0.85, 0.055, 0.004), vec3(1.0, 0.2, 0.014), smoothstep(0.22, 0.5, g));
-        hue = mix(hue, vec3(1.0, 0.36, 0.045), smoothstep(0.6, 0.95, g));
-        gl_FragColor = vec4(hue * b * 0.27, b);
+        const vec2 GRAIN = vec2(3.4, 2.2);
+        const float SLIM = 1.35, FALL = 0.62, SOLID = 0.82;
         #else
-        float t = uTime * 1.35 + vSeed * 20.0;
-        p.x += (fbm(vec2(p.y * 1.6 - t * 1.1, vSeed * 9.0)) - 0.5) * 0.75 * p.y;
-        float n = fbm(vec2(p.x * 2.4 + vSeed * 5.0, p.y * 2.2 - t * 1.7));
-        // a tongue: wide at the foot, torn towards the tip
-        float body = 1.0 - abs(p.x) * (1.25 + p.y * 1.9);
-        float f = body - p.y * 0.85 + (n - 0.5) * (0.55 + p.y * 1.5);
-        f *= smoothstep(0.0, 0.1, vUv.y) * smoothstep(1.0, 0.8, vUv.y);
-        float a = smoothstep(0.08, 0.5, f) * uHeat;
-        vec3 col = mix(vec3(1.0, 0.1, 0.008), vec3(1.0, 0.3, 0.035), smoothstep(0.1, 0.45, f));
-        col = mix(col, vec3(1.0, 0.6, 0.19), smoothstep(0.42, 0.95, f));
-        gl_FragColor = vec4(col * a * 0.42, a);
+        const vec2 GRAIN = vec2(2.7, 2.0);
+        const float SLIM = 1.15, FALL = 0.7, SOLID = 1.0;
         #endif
+        vec2 p = vec2((vUv.x - 0.5) * 2.0, vUv.y);
+        float t = uTime * (1.0 + vSeed * 0.35) + vSeed * 31.0;
+        // the rising air twists it, the more the higher it gets
+        vec2 q = p;
+        q.x += (fbm(vec2(p.x * 1.7 + vSeed * 9.0, p.y * 2.0 - t * 1.9)) - 0.5) * (0.2 + 1.0 * p.y);
+        q.y += (fbm(vec2(p.x * 2.3 - vSeed * 5.0, p.y * 1.6 - t * 2.6)) - 0.5) * 0.4 * p.y;
+        // stretched upwards and streaming, with sharp creases between the tongues
+        float n = fbm(vec2(q.x * GRAIN.x + vSeed * 13.0, q.y * GRAIN.y - t * 2.9));
+        float crease = 1.0 - abs(fbm(vec2(q.x * GRAIN.x * 2.0 + 4.0, q.y * GRAIN.y * 1.4 - t * 4.1)) * 2.0 - 1.0);
+        float f = 1.0 - abs(q.x) * (SLIM + q.y * 1.5) - q.y * FALL;
+        f += (n - 0.55) * (1.1 + q.y * 1.5) + (crease - 0.75) * 0.4;
+        // nothing may reach the sides of the card
+        float card = smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.82, vUv.y) * smoothstep(1.0, 0.72, abs(p.x));
+        f *= card;
+        float body = smoothstep(0.07, 0.36, f);
+        float hot = clamp((f - 0.15) * 1.0 + (n - 0.5) * 0.7 + (crease - 0.7) * 0.2 - p.y * 0.2, 0.0, 1.0);
+        vec3 col = mix(vec3(0.45, 0.03, 0.0), vec3(0.8, 0.09, 0.002), smoothstep(0.0, 0.25, hot));
+        col = mix(col, vec3(1.0, 0.24, 0.01), smoothstep(0.2, 0.55, hot));
+        col = mix(col, vec3(1.08, 0.45, 0.04), smoothstep(0.5, 0.82, hot));
+        col = mix(col, vec3(1.15, 0.72, 0.24), smoothstep(0.8, 1.0, hot));
+        float cover = body * mix(0.6, 0.86, hot) * SOLID * uHeat;
+        float glow = smoothstep(-0.45, 0.3, f) * (1.0 - body) * card * 0.06 * uHeat;
+        gl_FragColor = vec4(col * cover * uGain + vec3(1.0, 0.2, 0.015) * glow, cover);
         #include <colorspace_fragment>
       }`,
   });
@@ -369,7 +384,7 @@ export function createFlames(ctx: GameContext): System {
         const puls = 0.86 + 0.2 * Math.sin(time * (5 + (s % 7)) + s * 1.7);
         const run = Math.hypot(f.vx, f.vz);
         const high = k * puls * (1 - Math.min(0.35, run * 0.07));
-        m.makeScale(k * 1.05, high * 1.5, 1).setPosition(
+        m.makeScale(k * 0.9, high * 1.4, 1).setPosition(
           f.at.x,
           f.at.y - k * 0.12,
           f.at.z,
@@ -400,6 +415,11 @@ export function createFlames(ctx: GameContext): System {
       if (shown) {
         im.instanceMatrix.needsUpdate = lean.needsUpdate = true;
         mat.uniforms.uTime!.value = time;
+        mat.uniforms.uGain!.value = THREE.MathUtils.lerp(
+          FLAME_GAIN.day,
+          FLAME_GAIN.night,
+          ctx.time?.nightFactor ?? 1,
+        );
       }
       if (near) {
         // the whole blaze it belongs to

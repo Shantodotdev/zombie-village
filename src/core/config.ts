@@ -28,11 +28,11 @@ export const BOW = {
 };
 
 export const KNIFE = {
-  range: 1.9,
-  damage: 40,
-  cooldown: 0.45,
-  backstabMultiplier: 3,
-  headMultiplier: 2,
+  range: 1.7,
+  damage: 26,
+  cooldown: 0.75,
+  backstabMultiplier: 2.2,
+  headMultiplier: 1.6,
 };
 
 export const ZOMBIE_KINDS = {
@@ -40,7 +40,7 @@ export const ZOMBIE_KINDS = {
     health: 100,
     speed: 1.1,
     chaseSpeed: 1.5,
-    damage: 15,
+    damage: 25,
     attackRange: 1.4,
     attackCooldown: 1.6,
   },
@@ -48,7 +48,7 @@ export const ZOMBIE_KINDS = {
     health: 60,
     speed: 2.0,
     chaseSpeed: 5.2,
-    damage: 10,
+    damage: 17,
     attackRange: 1.3,
     attackCooldown: 1.0,
   },
@@ -56,7 +56,7 @@ export const ZOMBIE_KINDS = {
     health: 70,
     speed: 0.6,
     chaseSpeed: 0.9,
-    damage: 20,
+    damage: 32,
     attackRange: 1.1,
     attackCooldown: 1.8,
   },

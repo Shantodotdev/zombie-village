@@ -6,10 +6,10 @@ What makes the night worse as it goes on: banks of thick fog, figures far out in
 
 - **Director.** `createHorror` (`src/features/horror/horror.ts`) decides what happens when. `ctx.time.horror` (0 to 1, computed in `src/features/sky/time-of-day.ts`) sets the pace.
 - **Turns of the night.** `TURNS` shows notices (and rings the bell) at fixed shares of the night. They are skipped, not made up for, if the clock jumps.
-- **Voices and scares.** Two lists of `Event`s with `from` (horror needed) and `weight`. `pick` chooses one that is not the last one; `run` returns false when it cannot happen here. Scares wait while there is a fight (`dread.level`).
+- **Voices and scares.** Two lists of `Event`s with `from` (horror needed) and `weight`. `pick` chooses one that is not the last one; `run` returns false when it cannot happen here. Scares wait while there is a fight (`dread.level`); the figures do not.
 - **Lamps.** It writes `unrest` (`src/features/village/unrest.ts`): the level, and a dip that sinks every lamp. The village draws it.
-- **Fog.** `fogBank.thick` and `updateFog` (`src/features/horror/fog-bank.ts`). `src/features/sky/environment.ts` reads `thick` every frame.
-- **Figures in the fog.** `createShades` (`shades.ts`) builds them from the human zombie models with stretched bones, horns and spines. In thick fog `appear` picks open land in sight of the player; they stand or walk across, then fade. `update` also removes them when someone comes near or the fog lifts.
+- **Fog.** `fogBank.thick` and `updateFog` (`src/features/horror/fog-bank.ts`). It comes early in the night, stays until dawn and grows denser with the night's progress; over 1 only the air gets denser. `src/features/sky/environment.ts` reads `thick` every frame.
+- **Figures in the fog.** `createShades` (`shades.ts`) builds them from the human zombie models with stretched bones, horns and spines. All night in the fog `appear` picks open land in sight of the player; they stand or walk across, then fade. `update` also removes them when someone comes near or the fog lifts.
 - **Watcher.** `createWatcher` (`watcher.ts`): a single dark shape placed outside the view, gone when the player looks away again or comes close.
 - **Crows.** `createCrows` (`crows.ts`): one instanced draw, animated entirely in its shader.
 - **By day.** The system calms: `reset` clears everything, fog lifts, lamps steady.
@@ -18,7 +18,8 @@ What makes the night worse as it goes on: banks of thick fog, figures far out in
 
 - Fear comes from fog, sound, failing lamps and the unexpected, not from loud noises (`docs/GAME.md`).
 - The figures appear only in thick fog at night, far out in the fields, never near the houses (`docs/GAME.md`). `LAND`, `SHADES.home` and `good` keep them out there.
-- They are larger than people and almost human, but part monster. They do nothing, last a few seconds, and nobody is there when the player arrives (`docs/GAME.md`). Keep `SHADES.shy`, no hit proxies, no damageable entry.
+- They keep coming all night, fight or no fight (`docs/GAME.md`).
+- They are much larger than people and almost human, but part monster. They do nothing, last a few seconds, and nobody is there when the player arrives (`docs/GAME.md`). Keep `SHADES.shy`, no hit proxies, no damageable entry.
 - Neither figures nor watcher may be hit or shown on the map.
 - Their materials turn scene fog off so the outline holds; `shades.update` colours them from the fog colour instead.
 - Per figure the order is `warp.undo`, `mixer.update`, `warp.bend`. The mixer only rewrites bones whose value changes, so without `undo` the bending piles up. `place` calls `undo` too.

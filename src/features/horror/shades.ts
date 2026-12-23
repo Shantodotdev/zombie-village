@@ -23,11 +23,11 @@ const SHADES = {
   stay: [4, 9],
   pause: [4, 11],
   /** They come when the fog is at least this thick, and go when it lifts. */
-  fog: 0.8,
-  lift: 0.45,
+  fog: 0.5,
+  lift: 0.3,
   walk: 1.4,
-  /** All of them are larger than people. */
-  big: 1.35,
+  /** All of them are much larger than people. */
+  big: 1.9,
 };
 
 /** How each is out of shape: once people, but it has been a long time. */
@@ -417,12 +417,15 @@ export async function createShades(ctx: GameContext) {
     appear,
     shades,
     rules: SHADES,
-    /** `h` is how bad the night is, `thick` the fog. True when somebody comes into view. */
-    update(dt: number, h: number, thick: number, busy: boolean): boolean {
+    /**
+     * `h` is how bad the night is, `thick` the fog; with `hold` no new ones come. True when
+     * somebody comes into view.
+     */
+    update(dt: number, h: number, thick: number, hold: boolean): boolean {
       let came = false;
       if (thick >= SHADES.fog) {
         next -= dt;
-        if (next <= 0 && !busy) {
+        if (next <= 0 && !hold) {
           came = appear(h < 0.3 ? 2 : h < 0.6 ? 3 : 5);
           next = came ? between(SHADES.pause[0]!, SHADES.pause[1]!) : 0.15;
         }

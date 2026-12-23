@@ -2,7 +2,13 @@ import * as THREE from "three";
 import type { GameContext, System } from "../../core/types";
 import { noise } from "../player/audio";
 import { SQUARE } from "../ground/layout";
-import { flameGeometry, flameMaterial, hearths } from "../effects/flames";
+import {
+  FLAME_GAIN,
+  flameGeometry,
+  flameMaterial,
+  hearths,
+} from "../effects/flames";
+import { smoke } from "../effects/smoke";
 import { MeshBuilder, toMesh, type Mats } from "./util";
 
 /** The fire in the square: lit at dusk, burning down to embers after dawn. */
@@ -112,6 +118,7 @@ export function createBonfire(ctx: GameContext, mats: Mats): System {
 
   const mat = fl.material as THREE.ShaderMaterial;
   let heat = 0;
+  let smokeIn = 0;
   return {
     update(dt, time) {
       if (dt <= 0) return;
@@ -138,9 +145,24 @@ export function createBonfire(ctx: GameContext, mats: Mats): System {
           dur: 0.012 + Math.random() * 0.03,
           gain: ((0.05 + Math.random() ** 3 * 0.22) * heat) / (1 + d * 0.35),
         });
+      smokeIn -= dt;
+      if (smokeIn <= 0 && d < 85) {
+        smokeIn = 0.2;
+        smoke.puff(
+          FIRE.x + (Math.random() - 0.5) * 0.35,
+          y + FIRE.height * 0.9,
+          FIRE.z + (Math.random() - 0.5) * 0.35,
+          { size: 0.2, thick: 0.45 * heat, heat: 0.75, life: 4.5 },
+        );
+      }
       light.position.x = Math.sin(time * 6.1) * 0.05;
       light.position.z = Math.cos(time * 7.3) * 0.05;
       mat.uniforms.uTime!.value = time;
+      mat.uniforms.uGain!.value = THREE.MathUtils.lerp(
+        FLAME_GAIN.day,
+        FLAME_GAIN.night,
+        ctx.time?.nightFactor ?? 1,
+      );
       mat.uniforms.uHeat!.value = Math.min(1, heat * 1.15);
       (coal.material as THREE.MeshBasicMaterial).color.setRGB(
         0.3 * heat * flick,

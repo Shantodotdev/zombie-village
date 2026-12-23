@@ -32,7 +32,8 @@ const GAIT: Record<BeastName | "lamb", Gait> = {
     radius: 0.15,
   },
   pig: { walk: 0.7, run: 3, arc: 0.6, accel: 2, half: 0.32, radius: 0.26 },
-  dog: { walk: 1.7, run: 5.4, arc: 0.45, accel: 5, half: 0.24, radius: 0.17 },
+  // faster than the player runs, or it could not stay with them
+  dog: { walk: 1.7, run: 6.8, arc: 0.45, accel: 7, half: 0.24, radius: 0.17 },
 };
 
 const FLOCK: FlockRules = {

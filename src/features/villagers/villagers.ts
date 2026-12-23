@@ -550,6 +550,7 @@ export async function createVillagers(ctx: GameContext): Promise<Villagers> {
       const besieged =
         v.state === "inside" &&
         (v.door.broken ||
+          v.door.alight ||
           (v.door.damage > 0 && !!threat(v.door.step.x, v.door.step.z, 3.5)));
       const hunted =
         v.held || v.state === "panic" || (world.night && v.state === "flee");

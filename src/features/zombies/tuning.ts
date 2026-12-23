@@ -61,6 +61,9 @@ export const TUNE = {
   frenzy: 2.75,
   raidPace: 2.4, // m/s at most while still far from the home
 
+  /** A cut lighter than this does not stop a blow that is already coming. */
+  cutStops: 40,
+
   /** On fire: seconds, health lost per second, chance per second to pass it on by touch. */
   fire: { time: 5, damage: 17, spread: 0.35, reach: 0.95 },
 
@@ -124,3 +127,10 @@ export const TUNE = {
   navLookAhead: 8, // cells traced ahead for a smooth heading
   laneWidth: 1.0, // max sideways offset so a group fans out (m)
 };
+
+/** Give of the upper body when hit: how much each bone takes. */
+export const FLINCH: [string, number][] = [
+  ["spine_01", 0.35],
+  ["spine_02", 0.45],
+  ["neck_01", 0.5],
+];

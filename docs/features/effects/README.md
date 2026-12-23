@@ -26,7 +26,7 @@ What fire, smoke and blows look like: flames with their sparks, light and roar, 
 ## Tuning
 
 - Damage and reach of fire on the player: `BURNS` in `flames.ts`.
-- Flame and spark limits: `MAX`, `SPARKS` in `flames.ts`. Flame colours and shape: `flameMaterial`.
+- Flame and spark limits: `MAX`, `SPARKS` in `flames.ts`. Flame colours and shape: `flameMaterial`; brightness by night and day: `FLAME_GAIN` (the material's `uGain`). The owner asked for fire with body, but not harsh: keep the edges soft.
 - Smoke limit and wind: `MAX`, `WIND` in `smoke.ts`; rise, growth and fading: `createSmoke` and `smoke.puff`.
 - Look of each burst (colour, size, life, speed, gravity): `LOOK` in `impact.ts`; ring count: `RING_COUNT`.
 - How a body burns (where flames sit, spread, charring): `src/features/zombies/ablaze.ts`.

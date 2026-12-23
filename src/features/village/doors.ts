@@ -4,6 +4,8 @@ import type RAPIER from "@dimforge/rapier3d-compat";
 import { GROUP } from "../physics/groups";
 import { sfx } from "../player/audio";
 import { impact } from "../effects/impact";
+import { flames, type Flame } from "../effects/flames";
+import { smoke } from "../effects/smoke";
 import type { Leaf, Part } from "./door-wood";
 import { HALL } from "./house-parts";
 
@@ -44,6 +46,13 @@ export const DOOR = {
   ] as [number, "crack" | "hole" | "hinge"][],
   /** Pieces that have not come to rest after this long are stopped (s). */
   settle: 9,
+  /** Health an arrow takes out of it. */
+  arrow: 30,
+  /**
+   * Set alight by a fire arrow: seconds it burns and health lost per second (most of a whole
+   * door: a second arrow finishes it), and how many tongues of fire spread over it.
+   */
+  burn: { time: 14, damage: 32, flames: 11 },
 };
 
 /** A door nobody opened hangs ajar this long before it slams (s). */
@@ -101,6 +110,13 @@ export class HouseDoor {
   broken = false;
   /** Barred from inside. */
   locked = false;
+  /** Seconds the wood still burns, and the fire on it. */
+  private burning = 0;
+  private fires: Flame[] = [];
+  private spreadIn = 0;
+  private burnIn = 0;
+  private smokeIn = 0;
+  private charred = false;
   private angle = 0;
   private want = 0;
   private posed = "";
@@ -180,8 +196,23 @@ export class HouseDoor {
     if (d < 40) sfx.doorMove(on, 0.25 / (1 + d * 0.1), this.spec.sill);
   }
 
-  /** A blow from outside, by someone standing at `from`. True if this one broke it down. */
-  hit(amount: number, from?: THREE.Vector3): boolean {
+  get alight(): boolean {
+    return this.burning > 0;
+  }
+
+  /** An arrow of the player's strikes it at `at`; a burning one sets the wood alight. */
+  arrow(at: THREE.Vector3, fire: boolean): void {
+    if (this.broken) return;
+    if (fire) this.ignite(at);
+    if (this.hit(DOOR.arrow, at, false))
+      this.lost("Your arrows went through it.");
+  }
+
+  /**
+   * Damage from outside, by someone standing at `from`. `blow` is false for what does not beat
+   * on it: an arrow, or fire. True if this one broke it down.
+   */
+  hit(amount: number, from?: THREE.Vector3, blow = true): boolean {
     if (this.broken) return false;
     this.health -= amount;
     const { sill, width } = this.spec;
@@ -201,13 +232,15 @@ export class HouseDoor {
     at.y += 0.85 + Math.random() * 0.65;
 
     // it gives against the bar, more so the worse it holds
-    const force = Math.min(1.6, 0.6 + amount * 0.05) * (0.7 + hurt * 1.5);
-    this.kick.v += force * (0.5 + (across / width) * 0.7);
-    this.lean.v += force * (0.45 - (across / width) * 0.3);
+    if (blow) {
+      const force = Math.min(1.6, 0.6 + amount * 0.05) * (0.7 + hurt * 1.5);
+      this.kick.v += force * (0.5 + (across / width) * 0.7);
+      this.lean.v += force * (0.45 - (across / width) * 0.3);
 
-    sfx.doorHit(vol, hurt, sill);
-    impact.burst("chips", at, this.out, 4 + Math.round(hurt * 7));
-    this.dusty(2 + Math.round(hurt * 4), this.far > 40 ? 0 : 1);
+      sfx.doorHit(vol, hurt, sill);
+      impact.burst("chips", at, this.out, 4 + Math.round(hurt * 7));
+      this.dusty(2 + Math.round(hurt * 4), this.far > 40 ? 0 : 1);
+    }
 
     this.shedRough(hurt);
     if (this.health <= 0) {
@@ -226,7 +259,7 @@ export class HouseDoor {
       impact.burst("chips", at, this.out, 8);
     }
     // what is cracked is driven in further by every blow
-    for (let b = 0; b < this.bent.length; b++)
+    for (let b = 0; blow && b < this.bent.length; b++)
       if (this.bent[b]! > 0 && this.is("mid", b)) {
         this.bent[b] = Math.min(
           0.17,
@@ -237,8 +270,100 @@ export class HouseDoor {
     return false;
   }
 
+  /* ------------------------------------------------------------- fire */
+
+  /** A place on the street side of the leaf, `across` from the middle and `up` from the sill. */
+  private onFace(across: number, up: number): THREE.Vector3 {
+    const p = this.spec.sill.clone().addScaledVector(this.side, across);
+    p.addScaledVector(this.out, 0.09).y += up;
+    return p;
+  }
+
+  private tongue(across: number, up: number, size: number): void {
+    const f = flames.light(this.onFace(across, up), size, this.burning);
+    // whoever stands in it is burnt
+    f.body = this;
+    this.fires.push(f);
+  }
+
+  private ignite(at: THREE.Vector3): void {
+    if (!this.alight)
+      this.ctx.events.emit("notice", {
+        title: "A door is on fire",
+        text: "The wood has caught from your arrow.",
+        tone: "bad",
+      });
+    this.burning = DOOR.burn.time;
+    for (const f of this.fires) f.left = this.burning;
+    const half = this.spec.width / 2 - 0.1;
+    this.tongue(
+      THREE.MathUtils.clamp(
+        _v.copy(at).sub(this.spec.sill).dot(this.side),
+        -half,
+        half,
+      ),
+      THREE.MathUtils.clamp(at.y - this.spec.sill.y - 0.15, 0.05, 1.6),
+      0.65,
+    );
+  }
+
+  private douse(): void {
+    for (const f of this.fires) f.left = 0;
+    this.fires.length = 0;
+    this.burning = 0;
+  }
+
+  /** The fire spreads over it, blackens it and eats it away. */
+  private burn(dt: number): void {
+    this.burning -= dt;
+    if (this.burning <= 0) return this.douse();
+    const { width } = this.spec;
+    this.spreadIn -= dt;
+    if (this.spreadIn <= 0 && this.fires.length < DOOR.burn.flames) {
+      this.spreadIn = 0.55;
+      this.tongue(
+        (Math.random() - 0.5) * (width - 0.15),
+        0.05 + Math.random() * 1.55,
+        0.55 + Math.random() * 0.4,
+      );
+    }
+    this.smokeIn -= dt;
+    if (this.smokeIn <= 0 && this.far < 85) {
+      this.smokeIn = 0.16;
+      const p = this.onFace((Math.random() - 0.5) * width, 1.7);
+      smoke.puff(p.x, p.y, p.z, { size: 0.2, thick: 0.6, heat: 0.8 });
+    }
+    this.burnIn -= dt;
+    if (this.burnIn > 0) return;
+    this.burnIn = 0.3;
+    this.char(0.975);
+    if (this.hit(DOOR.burn.damage * 0.3, undefined, false))
+      this.lost("The fire has eaten through it.");
+  }
+
+  private char(k: number): void {
+    const a = this.spec.leaf.geometry.getAttribute(
+      "color",
+    ) as THREE.BufferAttribute;
+    const c = a.array as Float32Array;
+    for (let i = 0; i < c.length; i++) c[i]! *= k;
+    a.needsUpdate = true;
+    this.charred = true;
+  }
+
+  /** Brought down by the player, not by the dead. */
+  private lost(how: string): void {
+    this.ctx.events.emit("notice", {
+      title: "A door is down",
+      text: how,
+      tone: "bad",
+    });
+  }
+
   /** Boards nailed across, from the street side. Closes a broken doorway again. */
   mend(amount: number): void {
+    // the first board goes to beating out the flames
+    this.douse();
     if (this.broken) this.propUp();
     const { parts } = this.spec.leaf;
     const n = this.rough.length;
@@ -277,7 +402,9 @@ export class HouseDoor {
   }
 
   repair(): void {
-    const used = this.stage > 0 || this.broken || this.rough.length > 0;
+    const used =
+      this.stage > 0 || this.broken || this.rough.length > 0 || this.charred;
+    this.douse();
     this.health = DOOR.health;
     this.broken = false;
     this.want = this.angle = 0;
@@ -313,6 +440,7 @@ export class HouseDoor {
   /** As the joiner left it. */
   private whole(): void {
     const { leaf, curtain, sill, out } = this.spec;
+    this.charred = false;
     leaf.parts.forEach((p, i) => {
       this.there[i] =
         p.kind !== "stub" && p.kind !== "shard" && p.kind !== "rough";
@@ -459,6 +587,15 @@ export class HouseDoor {
     this.lookIn();
     this.broken = true;
     this.health = 0;
+    if (this.alight) {
+      // what was burning lies on the floor and dies there
+      this.douse();
+      for (const across of [-0.2, 0.25]) {
+        const f = flames.light(this.onFace(across, 0.02), 0.34, 7);
+        f.body = this;
+        this.fires.push(f);
+      }
+    }
     sfx.doorBreak(1 / (1 + this.far * 0.03), sill);
     this.letArrowsGo();
 
@@ -902,6 +1039,7 @@ export class HouseDoor {
 
   update(dt: number): void {
     this.clock += dt;
+    if (this.alight && !this.broken) this.burn(dt);
     if (!this.broken) {
       if (this.ghost < 10) {
         this.ghost += dt;

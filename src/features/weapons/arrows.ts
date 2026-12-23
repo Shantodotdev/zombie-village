@@ -665,6 +665,9 @@ export function createArrows(
     }
     a.vel.set(0, 0, 0);
     stick(a, hit.point, dir, n, s, speed, hit.kind === "solid");
+    ctx.doors?.list
+      .find((d) => d.spec.mesh === hit.object)
+      ?.arrow(hit.point, !!a.fire);
   }
 
   const surfaceCache = new WeakMap<THREE.Object3D, { s: Surface | null }>();

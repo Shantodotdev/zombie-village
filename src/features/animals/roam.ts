@@ -40,6 +40,9 @@ export class Roamer {
   owed = 0;
   skip = 0;
   body?: Body;
+  /** Where this one may go, if not where the others do. */
+  ground?: Ground;
+  range?: number;
   constructor(
     readonly rig: BeastRig,
     readonly gait: Gait,
@@ -169,7 +172,7 @@ export class Pasture {
   /** Points the roamer at its target, round obstacles and past the others. */
   steer(r: Roamer, room: number): void {
     const p = r.position;
-    const { ground } = this;
+    const ground = r.ground ?? this.ground;
     const dist = Math.max(r.left, 1e-3);
     let sx = (r.tx - p.x) / dist;
     let sz = (r.tz - p.z) / dist;
@@ -265,7 +268,8 @@ export class Pasture {
   /** Walls, trees, water's edge. */
   private solid(r: Roamer): void {
     const { half, radius } = r.gait;
-    const { probe, range } = this;
+    const { probe } = this;
+    const range = r.range ?? this.range;
     for (let k = -1; k <= 1; k += 2) {
       const x = r.position.x + Math.sin(r.yaw) * half * k;
       const z = r.position.z + Math.cos(r.yaw) * half * k;

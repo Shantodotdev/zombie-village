@@ -23,29 +23,35 @@ Every line under "Decided" was asked for by the owner, most of them after playin
 
 - Day 3 minutes, night 12 minutes. The night grows darker, and about half of the lamps go out, but it is never so dark that the player sees nothing.
 - The moon is small, far away, yellowish and a little unclear. Late in a bad night it turns red.
+- Once the night fog has come it does not lift before dawn; it only grows denser.
 
 **The dead**
 
 - Walkers and runners attack homes, villagers and the player. **Only crawlers** want nobody but the player. One that crawls because it lost a leg counts as a crawler.
 - Crawlers are possessed women on hands and feet, some bent over backwards, as in horror films. They are not soldiers crawling. They are always dressed.
 - Deaths are brutal: blood, and heads and limbs that come off where they were hit. The same goes for villagers who are caught.
+- Their blows are heavy. The knife is weak: a last resort, not a way to fight.
 - Bodies stay all night, with the arrows in them. Only the morning sun burns them away.
 - Burning bodies smoke, at night too.
 
 **The figures in the fog**
 
 - They appear only in thick fog at night, far out in the fields, never near the houses.
-- They are larger than people and almost human in shape, but part monster. They do nothing, last a few seconds, and nobody is there when the player arrives.
+- They keep coming all night, whether or not there is a fight.
+- They are much larger than people and almost human in shape, but part monster. They do nothing, last a few seconds, and nobody is there when the player arrives.
 
 **Villagers**
 
 - When a door gives way, everybody inside runs, and the dead chase them.
 - Animals walk around freely outside, and people, animals and the player bump into each other.
+- The dog follows the player and barks towards any of the dead nearby.
 - One of the seven is called Owalis.
 
 **Weapons**
 
 - Holding right click draws the bow, letting go lowers it, and left click shoots. There is no separate key for unloading.
+- Arrows damage house doors. A fire arrow sets one alight, which does drastic damage.
+- Fire looks real: a body of flame, not a glow of light, and not harsh either.
 - Arrows stay in what they hit and are easy to see there. One never hangs in the air when its target moves or breaks.
 - Picking up an arrow makes a sound.
 

@@ -1,49 +1,50 @@
 /**
- * Thick fog that rolls in over the fields for a while and lifts again. env/horror.ts decides when;
- * the environment reads `thick` every frame, and what walks in the fog waits for it.
+ * Thick fog that rolls in over the fields early in the night and does not lift again before the
+ * sky pales: it only grows denser. env/horror.ts drives it; the environment reads `thick` every
+ * frame, and what walks in the fog waits for it.
  */
 export const fogBank = {
-  /** 0..1. */
+  /** 0 = none; 1 = the environment's thick fog; over 1 is denser still. */
   thick: 0,
 };
 
 const FOG = {
-  /** Seconds it takes to close in and to lift. */
+  /** Seconds into the night before it comes. */
+  first: [45, 75],
+  /** Seconds it takes to close in and, at dawn, to lift. */
   rise: 11,
   fall: 14,
-  /** Seconds it stays, and the clear time between two, early and late in the night. */
-  stay: [38, 62],
-  gap: [105, 60],
+  /** `thick` when it has just come in, and at the end of the night. */
+  early: 0.65,
+  late: 1.35,
 };
 
-let until = 0;
-let next = 60;
+let wait = 60;
+let here = false;
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** Clear air, and some time before the first one comes. */
+/** A new night: the air is clear for a while. */
 export function liftFog(): void {
-  until = 0;
-  next = mix(45, 75, Math.random());
+  here = false;
+  wait = mix(FOG.first[0]!, FOG.first[1]!, Math.random());
 }
 
-/** Fog now, for `seconds`. */
-export function callFog(seconds: number): void {
-  until = seconds;
+/** Fog now. */
+export function callFog(): void {
+  here = true;
 }
 
-/** `h` is how bad the night is, 0 by day. True when a bank begins to roll in. */
-export function updateFog(dt: number, h: number): boolean {
+/** `u` is how much of the night has passed, or below 0 by day. True when the fog begins to roll in. */
+export function updateFog(dt: number, u: number): boolean {
   let came = false;
-  if (h <= 0) until = 0;
-  else if (until > 0) until -= dt;
-  else if ((next -= dt) <= 0) {
-    const vary = mix(0.75, 1.3, Math.random());
-    until = FOG.rise + mix(FOG.stay[0]!, FOG.stay[1]!, h) * vary;
-    next = FOG.fall + mix(FOG.gap[0]!, FOG.gap[1]!, h) * vary;
-    came = true;
-  }
-  const step = until > 0 ? dt / FOG.rise : -dt / FOG.fall;
-  fogBank.thick = Math.min(1, Math.max(0, fogBank.thick + step));
+  if (u < 0) here = false;
+  else if (!here && (wait -= dt) <= 0) here = came = true;
+  const want = here ? mix(FOG.early, FOG.late, Math.max(0, u)) : 0;
+  const k = fogBank.thick;
+  fogBank.thick =
+    want > k
+      ? Math.min(want, k + dt / FOG.rise)
+      : Math.max(want, k - dt / FOG.fall);
   return came;
 }

@@ -275,7 +275,7 @@ export async function createHorror(ctx: GameContext): Promise<System> {
         if (!calm) reset();
         unrest.level = t.horror * 0.6;
         lastU = 0;
-        updateFog(dt, 0);
+        updateFog(dt, -1);
         shades.update(dt, 0, fogBank.thick, true);
         return;
       }
@@ -301,12 +301,13 @@ export async function createHorror(ctx: GameContext): Promise<System> {
 
       // in the middle of a fight nobody would notice, and it would not be fair
       const busy = dread.level > 0.72;
-      if (updateFog(dt, h) && !foggy) {
+      if (updateFog(dt, u) && !foggy) {
         foggy = true;
         const [title, text] = FOGGY[(t.nightNumber - 1) % FOGGY.length]!;
         ctx.events.emit("notice", { title, text, tone: "info" });
       }
-      shades.update(dt, h, fogBank.thick, busy);
+      // the figures keep coming through a fight, or there would be none late in the night
+      shades.update(dt, h, fogBank.thick, false);
       voiceIn -= dt;
       if (voiceIn <= 0) {
         voiceIn = mix(34, 11, h) * between(0.6, 1.5);

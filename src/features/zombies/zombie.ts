@@ -9,7 +9,7 @@ import type { ClipKey, Template } from "./models";
 import type { ZombieAudio } from "./audio";
 import type { NavField } from "./navfield";
 import type { Prey } from "./prey";
-import { TUNE } from "./tuning";
+import { FLINCH, TUNE } from "./tuning";
 import { sfx } from "../player/audio";
 import { impact } from "../effects/impact";
 import { PLAY_HALF } from "../ground/layout";
@@ -72,13 +72,6 @@ const _pq = new THREE.Quaternion();
 /** What a zombie brings to bear when it walks into a barrel. */
 const MOVER = { mass: 75, radius: 0.33, height: 1.5 };
 const MOVER_LOW = { mass: 60, radius: 0.35, height: 0.5 };
-
-/** Give of the upper body when hit: how much each bone takes. */
-const FLINCH: [string, number][] = [
-  ["spine_01", 0.35],
-  ["spine_02", 0.45],
-  ["neck_01", 0.5],
-];
 
 interface FlinchBone {
   bone: THREE.Object3D;
@@ -420,9 +413,9 @@ export class Zombie implements Damageable {
     if (!this.alive) return false;
     const sh = this.sh;
     this.health -= amount;
-    // an arrow to the head drops walkers and runners outright
-    const headKill =
-      isHead && this.kind !== "crawler" && amount >= this.cfg.health * 0.45;
+    // an arrow to the head drops walkers and runners outright, a blade has to do the damage
+    const drops = by === "arrow" && isHead && this.kind !== "crawler";
+    const headKill = drops && amount >= this.cfg.health * 0.45;
     const fatal = this.health <= 0 || headKill;
     // out at the back, and some of it back at whoever struck
     sh.fx.burst(hitPoint, dir, fatal ? 46 : 26, isHead ? 1.15 : 0.95);
@@ -447,8 +440,10 @@ export class Zombie implements Damageable {
       this.meal = null;
       this.makeAggro(false);
     }
-    // knockback + flinch
-    const kb = Math.min(2.2, 0.6 + amount * 0.025);
+    // knockback + flinch, but a light cut does not stop one that is already striking
+    const busy = by === "blade" && this.state === S.Attack;
+    const shrugged = busy && amount < TUNE.cutStops;
+    const kb = shrugged ? 0 : Math.min(2.2, 0.6 + amount * 0.025);
     const len = Math.hypot(dir.x, dir.z) || 1;
     this.kbx += (dir.x / len) * kb;
     this.kbz += (dir.z / len) * kb;
@@ -465,7 +460,7 @@ export class Zombie implements Damageable {
       this.dropDown();
       return false;
     }
-    if (this.hitCd <= 0 && this.state !== S.Dead) {
+    if (!shrugged && this.hitCd <= 0 && this.state !== S.Dead) {
       this.hitCd = 0.5;
       this.state = S.Hit;
       this.stateT = 0;

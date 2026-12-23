@@ -282,13 +282,15 @@ export async function createEnvironment(
     const blood = smoothstep(0.3, 0.95, bad);
     const { flash } = storm;
     const thick = fogBank.thick * nightSky;
+    // past 1 only the air itself gets denser; the sky and the moon are as veiled as they get
+    const veil = Math.min(1, thick);
 
     // fog colour + density
     fogColor.copy(FOG_DAY).lerp(FOG_GOLD, gold);
     fogColor.lerp(FOG_TWI, tw);
     fogColor.lerp(FOG_NIGHT, smoothstep(-0.04, -0.2, sunY));
     fogColor.lerp(FOG_BLOOD, blood * nightSky);
-    fogColor.multiplyScalar(1 - 0.25 * thick);
+    fogColor.multiplyScalar(1 - 0.25 * veil);
     fogColor.lerp(FLASH_FOG, flash);
     fog.density = lerp(
       lerp(T.fogDay, T.fogGold, gold),
@@ -306,7 +308,7 @@ export async function createEnvironment(
       T.moonIntensity *
       smoothstep(-0.02, -0.2, sunY) *
       smoothstep(0, 0.15, moonY) *
-      (1 - 0.35 * thick);
+      (1 - 0.35 * veil);
     if (sunI >= moonI) {
       lightDir.copy(t.sunDir);
       light.intensity = sunI;
@@ -358,8 +360,8 @@ export async function createEnvironment(
     const moonR = aimMoon(dome, t.moonDir, moonBehind, blood);
     du.uFlash.value.copy(FLASH_FOG).multiplyScalar(flash * 0.7);
     const moonVis =
-      smoothstep(-0.02, 0.06, moonY) * nightSky * (1 - 0.6 * thick);
-    du.uVeil.value = 0.9 * thick;
+      smoothstep(-0.02, 0.06, moonY) * nightSky * (1 - 0.6 * veil);
+    du.uVeil.value = 0.9 * veil;
     du.uMoonVis.value = moonVis;
     du.uTime.value = elapsed;
 
@@ -387,7 +389,7 @@ export async function createEnvironment(
         .lerp(CLOUD_SHADE_GOLD, gold)
         .lerp(CLOUD_SHADE_NIGHT, nightSky)
         .lerp(CLOUD_SHADE_BLOOD, nightSky * blood);
-      clouds.setOpacity(lerp(1, 0.86, nightSky) * (1 - 0.88 * thick));
+      clouds.setOpacity(lerp(1, 0.86, nightSky) * (1 - 0.88 * veil));
       moonAura
         .copy(MOON_AURA)
         .lerp(MOON_AURA_BLOOD, blood)
@@ -407,7 +409,7 @@ export async function createEnvironment(
         .lerp(SHAFT_GOLD, gold)
         .multiplyScalar(smoothstep(-0.02, 0.08, sunY));
       post.ao.mist =
-        nightSky * Math.max(smoothstep(0.12, 0.9, bad), thick) * T.mistHorror;
+        nightSky * Math.max(smoothstep(0.12, 0.9, bad), veil) * T.mistHorror;
       post.ao.mistTime = elapsed;
       // droplets are white: the mist is paler than the fog behind it
       post.ao.mistColor.copy(fogColor).lerp(light.color, 0.045 * nightSky);

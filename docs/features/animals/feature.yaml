@@ -10,7 +10,6 @@ dependsOn:
   - effects
   - ground
   - player
-  - village
 assets:
   - public/assets/models/cow.glb
   - public/assets/models/sheep.glb

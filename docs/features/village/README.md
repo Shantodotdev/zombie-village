@@ -8,6 +8,7 @@ The houses, barn and sheds with their front doors, fences, well, square fire, la
 - **Houses are code, not models** (`houses.ts`, `house-parts.ts`, `house-roofs.ts`, `house-mesh.ts`, all in `src/features/village/`): geometry from every building is merged into one mesh per material (`KEYS`). Positions come from `HOUSES` in the ground layout.
 - **Front doors** are separate. The builder pushes a `DoorSpec` into `doorSpecs`; `createDoors` (`doors.ts`) later turns each into a `HouseDoor`. `door-wood.ts` (`buildLeaf`) makes the leaf as breakable pieces in one geometry.
 - **Door damage** (`HouseDoor.hit`): at the thresholds in `DOOR.stages` boards crack, get stove in or the upper hinge tears out; at zero health `smash`. `write` rebuilds the index and vertices from the pieces still there. Thrown pieces are rigid bodies until `freeze` merges them. `mend` nails boards on, `repair` restores it.
+- **Arrows and fire** (`HouseDoor.arrow`, called by the arrows): an arrow takes `DOOR.arrow`; a burning one sets the door alight (`DOOR.burn`), which spreads flames, chars the wood and eats health. `mend` and `repair` put it out.
 - **Lamps** (`lights.ts`): a fixed pool of point lights moves to the lamps nearest the camera; halos and cores show all lamps. `tend` marks a lamp as seen to.
 - **Failing lamps** (`unrest.ts`): the horror code sets `unrest.level`, `dip` and `night`; `lampMood` turns them into brightness for lamps and windows.
 - **Scatter** (`scatter.ts`): `buildScatter` places trees, bushes, pebbles, rocks and ground cover from seeded streams; `NearField` and `buildCover` redraw only what is near the player.
@@ -60,7 +61,7 @@ The houses, barn and sheds with their front doors, fences, well, square fire, la
 
 **Uses:** [Fire, smoke and impacts](../effects/README.md), [Ground](../ground/README.md), [Physics](../physics/README.md), [Trees and grass](../plants/README.md), [Player](../player/README.md), [River, pond, bridge and mill](../river/README.md).
 
-**Used by:** [Animals](../animals/README.md), [Horror](../horror/README.md), [Trees and grass](../plants/README.md), [River, pond, bridge and mill](../river/README.md), [Villagers](../villagers/README.md), [Bow and knife](../weapons/README.md).
+**Used by:** [Horror](../horror/README.md), [Trees and grass](../plants/README.md), [River, pond, bridge and mill](../river/README.md), [Villagers](../villagers/README.md), [Bow and knife](../weapons/README.md).
 
 **Big files (search them, don't read them whole):**
 

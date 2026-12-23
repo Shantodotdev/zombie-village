@@ -114,7 +114,11 @@ export class Husk {
       const full = this.full[i];
       return full && coarse(full, m.geometry.attributes.position!.array);
     });
-    if (!heap || !c.every((x) => !!x)) return false;
+    // a mesh without all that the heap holds stays drawn on its own
+    const whole = this.meshes.every((m) =>
+      ["position", "normal", "uv"].every((n) => m.geometry.attributes[n]),
+    );
+    if (!heap || !whole || !c.every((x) => !!x)) return false;
     this.meshes.forEach((m, i) => m.geometry.setIndex(this.full[i]!));
     this.plots = this.meshes.map((m, i) => heap.add(m, c[i]!));
     return true;
