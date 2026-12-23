@@ -44,7 +44,7 @@ Every line under "Decided" was asked for by the owner, most of them after playin
 
 - When a door gives way, everybody inside runs, and the dead chase them.
 - Animals walk around freely outside, and people, animals and the player bump into each other.
-- The dog follows the player and barks towards any of the dead nearby.
+- The dog stays with the player at night and barks towards any of the dead nearby. By day it lives its own life and only tags along now and then.
 - One of the seven is called Owalis.
 
 **Weapons**

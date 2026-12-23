@@ -12,12 +12,21 @@ import {
 import type { BeastRig } from "./beast-rig";
 
 /**
- * The farm dog. It stays with the player, day and night. When one of the dead comes near, it puts
- * itself a few steps out towards it, faces that way and barks; if the thing closes in, it gets
- * behind the player and goes on barking.
+ * The farm dog. By day it trots about, calls on villagers and cows, and tags along with the player
+ * for a while; at night it stays with them. When one of the dead comes near, it puts itself a few
+ * steps out towards it, faces that way and barks; if the thing closes in, it gets behind the
+ * player and goes on barking.
  */
 
-type State = "follow" | "bark";
+type State =
+  | "stand"
+  | "trot" // to somewhere
+  | "visit" // to someone, then a while with them
+  | "sniff"
+  | "sit"
+  | "lie"
+  | "follow"
+  | "bark";
 
 const RULE = {
   hears: 25, // m from the player, zombies it barks at
@@ -25,6 +34,9 @@ const RULE = {
   post: 2.2, // m it stands out from the player towards what it barks at
   crumb: 1.5, // m between places of the player's way that it remembers
   crumbs: 60,
+  calls: 12, // m, player it comes to by day
+  company: [28, 55] as const, // s
+  apart: [45, 100] as const, // s until it comes again
   lost: 45, // m behind, or held up this long (s), and it catches up unseen
   held: 6,
 };
@@ -33,7 +45,11 @@ const foe: Danger = { x: 0, y: 0, z: 0, d: 0 };
 const close: Danger = { x: 0, y: 0, z: 0, d: 0 };
 
 export class Dog extends Roamer {
-  private state: State = "follow";
+  private state: State = "stand";
+  private timer = 3;
+  private alone = 8; // s until it seeks the player
+  private friend: { x: number; z: number } | null = null;
+  private hush = 0;
   private barks = 0;
   private barkIn = 0;
   /** Which way the last barking pointed. */
@@ -55,9 +71,74 @@ export class Dog extends Roamer {
     this.ground = createGround(field.ctx, this.range);
   }
 
-  private bark(): void {
-    sfx.animal("dog", this.position, 1);
+  private enter(state: State, time: number): void {
+    this.state = state;
+    this.timer = time;
+    this.stuck = 0;
+    const { rig } = this;
+    rig.sit = state === "sit" ? 1 : 0;
+    rig.lie = state === "lie" ? 1 : 0;
+    rig.graze = state === "sniff" ? 1 : 0;
+    rig.sleepy = 0;
+    rig.hurry = state === "bark" ? 2.5 : 1;
+    if (state !== "trot" && state !== "visit" && state !== "follow")
+      this.want = 0;
+  }
+
+  private bark(gain = 1): void {
+    sfx.animal("dog", this.position, gain);
     this.rig.call(0.26);
+  }
+
+  /** Something to do by itself: somebody to call on, somewhere to trot to. */
+  private wander(): void {
+    const { ctx } = this.field;
+    const ground = this.ground!;
+    const p = this.position;
+    this.friend = null;
+    const r = Math.random();
+    if (r < 0.45 && ctx.villagers) {
+      const out = ctx.villagers.people.filter(
+        (v) =>
+          (v.state === "busy" || v.state === "walk") &&
+          v.position.distanceTo(p) < 70,
+      );
+      const v = out[Math.floor(Math.random() * out.length)];
+      if (v) {
+        this.friend = v.position;
+        return this.enter("visit", 40);
+      }
+    }
+    if (r > 0.88 && ctx.herd?.length) {
+      const c = ctx.herd[Math.floor(Math.random() * ctx.herd.length)]!;
+      if (c.position.distanceTo(p) < 50) {
+        this.friend = c.position;
+        return this.enter("visit", 30);
+      }
+    }
+    for (let i = 0; i < 16; i++) {
+      const home = Math.hypot(p.x, p.z) > 38 && Math.random() < 0.7;
+      const a = home
+        ? Math.atan2(-p.x, -p.z) + rand(-0.8, 0.8)
+        : rand(-3.1, 3.1);
+      const d = rand(6, 22);
+      const x = p.x + Math.sin(a) * d;
+      const z = p.z + Math.cos(a) * d;
+      if (!ground.stopping(x, z, 0.6)) continue;
+      if (i < 12 && !ground.open(p.x, p.z, x, z, 0.35)) continue;
+      this.tx = x;
+      this.tz = z;
+      return this.enter("trot", 5 + d);
+    }
+    this.enter("sniff", 3);
+  }
+
+  private rest(): void {
+    const r = Math.random();
+    if (r < 0.4) this.enter("sniff", rand(3, 7));
+    else if (r < 0.7) this.enter("sit", rand(6, 16));
+    else if (r < 0.82) this.enter("lie", rand(12, 25));
+    else this.enter("stand", rand(2, 5));
   }
 
   private remember(x: number, z: number): void {
@@ -126,9 +207,11 @@ export class Dog extends Roamer {
     const behind =
       (p.x - q.x) * ctx.player.forward.x + (p.z - q.z) * ctx.player.forward.z <
       0;
-    this.held = this.stuck > 0.5 || dp > 20 ? this.held + THINK : 0;
-    if (dp > RULE.lost || (this.held > RULE.held && (behind || dp > 30)))
-      this.catchUp();
+    // only when it means to be at the player's side does it make up lost ground
+    const bound = this.state === "follow" || this.state === "bark";
+    this.held = bound && (this.stuck > 0.5 || dp > 20) ? this.held + THINK : 0;
+    const lost = field.night && dp > RULE.lost;
+    if (lost || (this.held > RULE.held && (behind || dp > 30))) this.catchUp();
 
     // ---- zombies come first
     if (field.zombie(q.x, q.z, RULE.hears, foe)) {
@@ -140,7 +223,7 @@ export class Dog extends Roamer {
       const out = shy ? -1.6 : Math.min(RULE.post, foe.d - 2.5);
       const bearing = Math.atan2(dx, dz);
       if (this.state !== "bark") {
-        this.state = "bark";
+        this.enter("bark", 0);
         this.barks = 3;
         this.barkIn = 0.15;
       } else if (Math.abs(wrap(bearing - this.bearing)) > 1.2)
@@ -151,8 +234,6 @@ export class Dog extends Roamer {
       rig.lookOn = true;
       rig.alert = 1;
       rig.pant = 0;
-      rig.sit = 0;
-      rig.hurry = 2.5;
       const x = q.x + dx * out;
       const z = q.z + dz * out;
       const far = Math.hypot(x - p.x, z - p.z);
@@ -163,11 +244,24 @@ export class Dog extends Roamer {
       if (this.want > 0) field.steer(this, 0.7);
       return;
     }
-    this.state = "follow";
-    rig.hurry = 1;
+    if (this.state === "bark") this.enter("stand", rand(2, 4));
+
+    // ---- the player: always at night, now and then by day
+    this.still = player.speed < 0.4 ? this.still + THINK : 0;
+    const comes = field.night || (this.alone <= 0 && dp < RULE.calls);
+    if (comes && this.state !== "follow") {
+      this.enter("follow", rand(...RULE.company));
+      this.side = Math.random() < 0.5 ? 1 : -1;
+      if (this.hush <= 0) this.bark(0.7);
+      this.hush = 20;
+    }
+    if (this.state !== "follow") return this.ownWay(dp);
+    if (!field.night && (this.timer <= 0 || dp > 40)) {
+      this.alone = rand(...RULE.apart);
+      return this.wander();
+    }
 
     // ---- at heel, a little behind and to one side
-    this.still = player.speed < 0.4 ? this.still + THINK : 0;
     const calm = player.speed < 0.4;
     rig.look.copy(q);
     if (calm && dp < 3) {
@@ -204,8 +298,45 @@ export class Dog extends Roamer {
     field.steer(this, 0.7);
   }
 
+  private ownWay(dp: number): void {
+    const { field, rig, position: p } = this;
+    if (dp < 5 && this.state !== "trot") {
+      rig.look.copy(field.ctx.player.position);
+      rig.lookOn = this.state !== "sniff";
+      rig.wag = 0.7;
+    }
+    if (this.state === "visit" && this.friend) {
+      this.tx = this.friend.x;
+      this.tz = this.friend.z;
+      if (this.left < 1.9) {
+        this.want = 0;
+        rig.look.set(this.tx, p.y + 1.5, this.tz);
+        rig.lookOn = true;
+        rig.wag = 1;
+        rig.sit = this.v < 0.1 && this.timer < 30 ? 1 : 0;
+        if (this.timer > 14) this.timer = Math.min(this.timer, rand(14, 24));
+      } else {
+        rig.sit = 0;
+        this.want = Math.min(this.gait.walk, 0.6 + this.left * 0.4);
+        field.steer(this, 0.8);
+        if (this.stuck > 1.2) this.wander();
+      }
+    } else if (this.state === "trot") {
+      field.steer(this, 0.8);
+      this.want = this.gait.walk * Math.min(1, 0.35 + this.left * 0.5);
+      if (this.left < 0.5 || this.stuck > 1.2) {
+        if (this.stuck > 1.2) this.wander();
+        else this.rest();
+      }
+    }
+    if (this.timer <= 0) this.wander();
+  }
+
   update(dt: number): void {
     const { field, rig } = this;
+    this.timer -= dt;
+    this.alone -= dt;
+    this.hush -= dt;
     this.think -= dt;
     if (this.think <= 0) {
       this.think += THINK;
@@ -224,7 +355,12 @@ export class Dog extends Roamer {
           this.barkIn = rand(2, 4.5);
         }
       }
-    } else if (this.want === 0 && this.v < 0.1 && rig.sitting < 0.1)
+    } else if (
+      (this.state === "follow" || this.state === "visit") &&
+      this.want === 0 &&
+      this.v < 0.1 &&
+      rig.sitting < 0.1
+    )
       field.face(this, rig.look.x, rig.look.z, dt, 1.8);
     field.move(this, dt);
   }
