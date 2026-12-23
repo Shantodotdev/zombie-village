@@ -7,8 +7,8 @@ import { CROP_FIELD, HOUSES, PASTURE } from "../ground/layout";
  * Dark figures far out in the fields, nearly human: the arms are too long, the backs bent, some
  * have horns. They keep to the open land
  * far from the houses, come with the thick fog and are
- * no more than shadows in it. They stand and look, or walk by, one alone or a few in a
- * row, for some seconds, and then there is nobody. They do nothing, cannot be hit, are on no map
+ * no more than shadows in it. Mostly they stand and look; now and then they walk by, slowly. One
+ * alone or a few in a row, for some seconds, and then there is nobody. They do nothing, cannot be hit, are on no map
  * and never let anyone come near.
  */
 
@@ -20,15 +20,23 @@ const SHADES = {
   /** ... and how far they keep from every house. */
   home: 34,
   /** Seconds one stays, and the pause between two sightings, while the fog is thick. */
-  stay: [4, 9],
+  stay: [9, 18],
   pause: [4, 11],
   /** They come when the fog is at least this thick, and go when it lifts. */
   fog: 0.5,
   lift: 0.3,
-  walk: 1.4,
-  /** All of them are much larger than people. */
-  big: 1.9,
+  /** The share of sightings that walk instead of standing, and how fast (m/s). */
+  walking: 0.2,
+  walk: 1,
+  /** Ground speed of the walk clip on these bodies at a person's size (m/s), by the planted foot. */
+  stride: 0.7,
+  /** All of them tower over people. */
+  big: 2.8,
 };
+
+/** Drawn a little larger the farther out it is, so distance does not shrink it away. */
+const drawnSize = (size: number, far: number) =>
+  size * SHADES.big * (1 + 0.45 * Math.min(1, far / SHADES.far));
 
 /** How each is out of shape: once people, but it has been a long time. */
 interface Shape {
@@ -129,6 +137,8 @@ interface Shade {
   /** 0 = nobody there. */
   shown: number;
   size: number;
+  /** Length of the legs against a person's. */
+  leg: number;
   /** Seconds until it goes. */
   left: number;
   /** Seconds until it comes: the ones in a row do not all appear at once. */
@@ -287,6 +297,7 @@ export async function createShades(ctx: GameContext) {
       left: 0,
       wait: 0,
       size: shape.size,
+      leg: shape.leg,
       warp: misshape(body, shape, mat),
       vx: 0,
       vz: 0,
@@ -337,7 +348,11 @@ export async function createShades(ctx: GameContext) {
     if (a) {
       a.reset().play();
       a.time = Math.random() * a.getClip().duration;
-      a.timeScale = going ? 1 : 0.3;
+      // long legs take slow steps: played any faster the feet slide and it scurries
+      const far = Math.hypot(x - e.x, z - e.z);
+      a.timeScale = going
+        ? Math.hypot(vx, vz) / (SHADES.stride * drawnSize(s.size, far) * s.leg)
+        : 0.3;
     }
   };
 
@@ -388,7 +403,7 @@ export async function createShades(ctx: GameContext) {
       const way = a + side * between(1.35, 1.85);
       const dx = Math.sin(way);
       const dz = Math.cos(way);
-      let walks = Math.random() < 0.6;
+      let walks = Math.random() < SHADES.walking;
       const reach = SHADES.walk * (stay + 2);
       for (let q = 1.5; walks && q < reach; q += 1.5)
         walks = good(x + dx * q, z + dz * q);
@@ -396,7 +411,7 @@ export async function createShades(ctx: GameContext) {
       let put = 0;
       for (let i = 0; i < n; i++) {
         // one behind the other when they walk, a loose line when they stand
-        const back = i * between(4, 6.5) * (walks ? 1 : side);
+        const back = i * between(6, 10) * (walks ? 1 : side);
         const px = x - dx * back + between(-0.5, 0.5);
         const pz = z - dz * back + between(-0.5, 0.5);
         if (i && !good(px, pz)) break;
@@ -461,10 +476,7 @@ export async function createShades(ctx: GameContext) {
           s.mat.color
             .copy(fog.color)
             .multiplyScalar(0.1 + 0.42 * Math.min(1, far / SHADES.far));
-        // and drawn a little larger than they are
-        s.root.scale.setScalar(
-          s.size * SHADES.big * (1 + 0.45 * Math.min(1, far / SHADES.far)),
-        );
+        s.root.scale.setScalar(drawnSize(s.size, far));
         s.warp.undo();
         s.mixer.update(dt);
         s.warp.bend(dt);

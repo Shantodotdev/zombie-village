@@ -38,7 +38,7 @@ Every line under "Decided" was asked for by the owner, most of them after playin
 
 - They appear only in thick fog at night, far out in the fields, never near the houses.
 - They keep coming all night, whether or not there is a fight.
-- They are much larger than people and almost human in shape, but part monster. They do nothing, last a few seconds, and nobody is there when the player arrives.
+- They tower over people and are almost human in shape, but part monster. Mostly they stand; now and then they walk, slowly. They do nothing, are gone before long, and nobody is there when the player arrives.
 
 **Villagers**
 
