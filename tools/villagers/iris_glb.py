@@ -1,6 +1,6 @@
 """
 Last stage for Iris: sew the hair and the wreath (iris_hair.py) into the finished GLB as a third skinned mesh, and give the
-face a second morph target, "smile".
+face a final sculpt and a second morph target, "smile".
 
   python3 tools/villagers/iris_glb.py <workdir> <outdir>      (<outdir>/iris.glb is rewritten; safe to run again)
 """
@@ -14,9 +14,15 @@ WORK, OUT = sys.argv[1:3]; DT = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 
 SMILE = {"expression/units/caucasian/mouth-corner-puller": 0.30, "expression/units/caucasian/mouth-open": -0.10, "mouth/mouth-angles-up": 0.22, "cheek/l-cheek-volume-incr": 0.18, "cheek/r-cheek-volume-incr": 0.18, "cheek/l-cheek-trans-up": 0.25, "cheek/r-cheek-trans-up": 0.25}
 TARGETS = glob.glob(os.path.expanduser("~/.config/blender/*/extensions/user_default/mpfb/data/targets"))[-1]
 gl = lambda P: np.stack([P[:, 0], P[:, 2], -P[:, 1]], 1)
-path = os.path.join(OUT, "iris.glb"); keep = os.path.join(WORK, "iris_nohair.glb"); src = path
-if os.path.exists(keep) and os.path.getmtime(keep) > os.path.getmtime(os.path.join(WORK, "iris.blend")) and b"villager_hair" in open(path, "rb").read(): src = keep
-raw = open(src, "rb").read(); open(keep, "wb").write(raw)
+path = os.path.join(OUT, "iris.glb"); keep = os.path.join(WORK, "iris_nohair.glb")
+raw = open(path, "rb").read()
+if b"villager_hair" in raw:
+    # The sculpt and the resting blink must never be applied a second time.
+    if not os.path.exists(keep):
+        raise SystemExit("Rebuild iris.glb with animate.py first")
+    raw = open(keep, "rb").read()
+else:
+    open(keep, "wb").write(raw)
 jl = struct.unpack("<I", raw[12:16])[0]; g = json.loads(raw[20:20 + jl]); out = bytearray(raw[28 + jl:]); d = np.load(os.path.join(WORK, "iris_head.npz")); H = dict(zip([str(b) for b in d["bones"]], d["heads"]))
 
 
@@ -81,7 +87,69 @@ def normals(V):
     return s / np.maximum(np.linalg.norm(s, axis=1, keepdims=True), 1e-12)
 
 
-dn = (normals(U_ + Du) - normals(U_)); dn[np.abs(dn).max(1) < 2e-3] = 0; p["targets"].append({"POSITION": sparse(gl(Du[inv])), "NORMAL": sparse(gl(dn[inv]))}); skin["weights"] = [0, 0]; skin["extras"]["targetNames"] = ["blink", "smile"]
+def sculpt(points, mouth):
+    """Finish the face after the UV bake. Distances in mm, relative to the mouth."""
+    x, y, z = ((points - mouth) * 1000).T
+    ax = np.abs(x)
+
+    def brush(cx, cz, rx, rz):
+        return np.exp(-(((ax - cx) / rx) ** 2 + ((z - cz) / rz) ** 2))
+
+    # Keep the chin rounded, with the fullness of the cheek higher than the mouth.
+    dx = x * (0.14 * brush(0, -33, 25, 15) - 0.055 * brush(48, 11, 18, 19))
+    dy = 1.7 * brush(39, 9, 18, 17) - 1.9 * brush(35, 33, 16, 11)
+    dz = 2.9 * brush(0, -40, 18, 12)
+    # Lengthen the bridge and soften the upward turn of the nose.
+    dx += x * 0.16 * brush(0, 27, 17, 12)
+    dy -= 1.8 * brush(0, 42, 8, 11)
+    dz -= 2.5 * brush(0, 30, 14, 12)
+    # A relaxed mouth between smiles, with one corner slightly higher.
+    dx += x * 0.08 * brush(0, 0, 28, 14)
+    dz += 1.8 * brush(0, 0, 23, 14) - (1.6 + x * 0.014) * brush(19, 4, 9, 10)
+    face = HAIR.ss(77, 33, y) * HAIR.ss(51, 41, z) * HAIR.ss(-62, -44, z)
+    return np.stack((dx, dy, dz), 1) * (face[:, None] * 0.001)
+
+
+def data(section, dtype, width, count):
+    """Writable view of a tightly packed attribute from pack_glb.py or blink.py."""
+    offset = g["bufferViews"][section["bufferView"]]["byteOffset"]
+    return np.frombuffer(out, dtype, count * width, offset).reshape(count, width)
+
+
+def relax_lids(primitive, amount, lashes):
+    """Settle lids and lashes together, preserving the full range to closed."""
+    for key, index in primitive["targets"][0].items():
+        attr = g["accessors"][primitive["attributes"][key]]
+        target = g["accessors"][index]
+        sparse_data = target["sparse"]
+
+        base = data(attr, np.float32, 3, attr["count"])
+        rows = data(sparse_data["indices"], np.uint16, 1, sparse_data["count"]).ravel()
+        delta = data(sparse_data["values"], np.float32, 3, sparse_data["count"])
+        if lashes and key == "POSITION":
+            # The long lash cards overshoot the lid by 3–5 mm at full closure.
+            delta[:, 1] *= 0.74
+        closed = base[rows] + delta
+        base[rows] += amount * delta
+        if key == "NORMAL":
+            base[rows] = HAIR.nz(base[rows])
+        delta[:] = closed - base[rows]
+        target["min"] = np.minimum(0, delta.min(0)).tolist()
+        target["max"] = np.maximum(0, delta.max(0)).tolist()
+
+
+# Carry the original artist normals through the sculpt, keeping UV seams smooth.
+offset = sculpt(U_, mouth)
+rest = U_ + offset
+data(g["accessors"][p["attributes"]["POSITION"]], np.float32, 3, len(Q))[:] += gl(offset[inv])
+ns = data(g["accessors"][p["attributes"]["NORMAL"]], np.float32, 3, len(Q))
+ns[:] = HAIR.nz(ns + gl((normals(rest) - normals(U_))[inv]))
+del ns  # release the view before appending smile data to the buffer
+for mesh in g["meshes"]:
+    if "blink" in mesh.get("extras", {}).get("targetNames", []):
+        relax_lids(mesh["primitives"][0], 0.10, lashes="cloth" in mesh["name"])
+Du *= 0.55
+dn = normals(rest + Du) - normals(rest); dn[np.abs(dn).max(1) < 2e-3] = 0; p["targets"].append({"POSITION": sparse(gl(Du[inv])), "NORMAL": sparse(gl(dn[inv]))}); skin["weights"] = [0, 0]; skin["extras"]["targetNames"] = ["blink", "smile"]
 while len(out) % 4: out.append(0)
 g["buffers"][0]["byteLength"] = len(out); js = json.dumps(g, separators=(",", ":")).encode(); js += b" " * (-len(js) % 4)
 open(path, "wb").write(struct.pack("<4sII", b"glTF", 2, 28 + len(js) + len(out)) + struct.pack("<I4s", len(js), b"JSON") + js + struct.pack("<I4s", len(out), b"BIN\0") + bytes(out)); print("HAIR", len(F), "tris", len(P), "verts; smile moves", int((np.abs(D).max(1) > 0).sum()), "verts;", os.path.getsize(path) // 1024, "KB")
